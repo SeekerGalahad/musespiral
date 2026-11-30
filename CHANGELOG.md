@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- CI（Python 3.10）：`tomllib`（3.11 才进标准库）的使用点改为如实跳过——`package-data` 声明核对在 3.10 矩阵上 skip，文件存在性核对在任何版本都跑。
 - CI：缺 playwright 的环境里 `browser` 标记的用例现在自动跳过而不是失败（规则此前只写在标记说明里，未落实成钩子；Release/CI 工作流自 0.6.0 起因此常红）。pytest 9 起函数内的 `importorskip` 会直接报错，用例不必再各自设防。
 
 ## [0.7.0] - 2026-12-01

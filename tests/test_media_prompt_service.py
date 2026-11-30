@@ -1791,22 +1791,33 @@ def test_seed_templates_are_six_valid_records_without_model_names() -> None:
         assert token not in text, f"起步模板出现了模型/供应商名: {token!r}"
 
 
-def test_seed_data_is_shipped_as_package_data() -> None:
-    """随包分发：pyproject 的 package-data **列表**里有这一条 glob（解析出来判，不做
-    子串匹配——注释里提到同一个串不算数）；读取走 importlib.resources（zip 安装态
-    同一条路径）；文件名就是模板 id（幂等按 id 认的落点）。"""
-    import tomllib
+def test_seed_data_files_exist_via_resources() -> None:
+    """起步模板随包可读：走 importlib.resources（zip 安装态同一条路径），文件名就是模板 id
+    （幂等按 id 认的落点）。不依赖 TOML 解析，任何 Python 版本都跑。"""
+    names = sorted(entry.name for entry in store.seed_dir().iterdir())
+    assert len(names) == 6 and all(name.endswith(".json") for name in names), names
+    assert [item["id"] for item in store.read_seed_templates()] == [
+        name[:-len(".json")] for name in names
+    ]
 
+
+def test_seed_data_is_declared_as_package_data() -> None:
+    """pyproject 的 package-data **列表**里有这一条 glob（解析出来判，不做子串匹配——
+    注释里提到同一个串不算数）。编辑安装态下文件本来就在磁盘上，所以只有这条声明能
+    保证打进 wheel；上面那条资源测试证明不了它。
+
+    `tomllib` 是 3.11 才进标准库的，而项目声明 `requires-python >= 3.10`、CI 矩阵含 3.10：
+    那里没有它就如实跳过这一条（不能 importorskip——pytest 9 起函数内用会直接报错）。
+    """
+    try:
+        import tomllib
+    except ImportError:
+        pytest.skip("Python < 3.11 标准库无 tomllib：package-data 声明未核（3.11+ 的矩阵里核）")
     pyproject = tomllib.loads(
         (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
     )
     patterns = pyproject["tool"]["setuptools"]["package-data"]["musespiral"]
     assert "core/prompts/seed_data/*.json" in patterns, patterns
-    names = sorted(entry.name for entry in store.seed_dir().iterdir())
-    assert len(names) == 6 and all(name.endswith(".json") for name in names)
-    assert [item["id"] for item in store.read_seed_templates()] == [
-        name[:-len(".json")] for name in names
-    ]
 
 
 def test_seed_prompts_loads_all_six_and_is_idempotent() -> None:
