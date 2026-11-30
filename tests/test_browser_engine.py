@@ -122,6 +122,7 @@ def test_search_url_template_both_syntaxes():
     assert be.search_url(src, "三 体") == "https://x/search?q=%E4%B8%89%20%E4%BD%93&k2=%E4%B8%89%20%E4%BD%93"
 
 @pytest.mark.browser
+@pytest.mark.browser
 def test_search_end_to_end(client, fake_site):
     result = client.search("三体")
     assert result["ok"] and result["searched"] == 1

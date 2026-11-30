@@ -65,6 +65,30 @@ except ImportError:
     collect_ignore.append("e2e")
 
 
+def _playwright_importable() -> bool:
+    try:
+        import playwright  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def pytest_collection_modifyitems(config, items):
+    """把 `browser` 标记写明的规则落实：缺 playwright 时自动 skip，而不是 fail。
+
+    此前这条规则只存在于标记说明里；用例各自在函数体开头写 `pytest.importorskip`
+    兜底——但 pytest 9 起函数内的 importorskip 直接报错，且 2026-11-24 进来的
+    test_browser_engine 两条端到端用例根本没写兜底，于是 Release/CI 工作流自
+    0.6.0 起一直红。统一在这里判定一次，用例本身不必再各自设防。
+    """
+    if _playwright_importable():
+        return
+    skip = pytest.mark.skip(reason="需真实浏览器（playwright）：pip install '.[browser]'")
+    for item in items:
+        if "browser" in item.keywords:
+            item.add_marker(skip)
+
+
 # ── ARCH-5 增量索引钩子默认关闭（2026-11-22）─────────────────────────
 # services/materials 写面（add/add_many/delete）挂了向量索引钩子，默认异步
 # 守护线程会探测 127.0.0.1:11434——开发机 Ollama 在线时，无关测试的每次
