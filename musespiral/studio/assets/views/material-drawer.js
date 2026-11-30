@@ -34,6 +34,7 @@ $('mat-drawer-body').innerHTML=
 h+
 '<p class="drawer-meta">'+licBadge(m)+'<span class="tag">'+esc(MTY[m.type]||m.type)+Z+'<span class="src-badge">'+esc(o.source_id||'—')+'</span> · '+esc(String(m.fetched_at||'').replace('T',' '))+'</p>'+
 (meta.book?'<p class="drawer-meta bk-line">来源 <a href="#books?search='+encodeURIComponent(meta.book.name||'')+'">《'+esc(meta.book.name||'')+'》</a> · '+esc(meta.book.author||'')+(meta.book.chapter_index?' · 第 '+meta.book.chapter_index+' 章 '+esc(meta.book.chapter_title||''):'')+(meta.book.synthesis?' · 全书综述（'+(meta.book.chapters||0)+' 章）':'')+'</p>':'')+
+(meta.prompt_id?'<p class="drawer-meta bk-line">提示词 <a href="#prompts?pick='+encodeURIComponent(meta.prompt_id)+'">'+esc(meta.prompt_id)+(meta.prompt_version?' · v'+meta.prompt_version:'')+'</a>'+Object.keys(meta.values||{}).map(function(k){return ' · '+esc(k)+'：'+esc(meta.values[k]);}).join('')+'</p>':'')+
 '<div class="action-title" style="font-size:13px">血统链</div>'+lineageHtml(m)+
 (casc.length?'<p class="action-hint">被 '+casc.length+' 条衍生素材引用（删除连坐面）</p>':'')+
 matRelatedHtml(d.related)+

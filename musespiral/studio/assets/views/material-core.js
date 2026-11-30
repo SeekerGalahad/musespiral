@@ -149,6 +149,7 @@ fillMatType();
 renderCollRail();
 renderMaterials();
 if(mid){await matPart('drawer');await openMatDrawer(mid);}
+if(state.gen.fromLib){await matPart('media');gFromLib();}
 },repaint:renderMaterials};
 function bindMaterial(){
 document.addEventListener('click',function(e){

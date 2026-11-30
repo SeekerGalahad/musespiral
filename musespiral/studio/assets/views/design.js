@@ -1,7 +1,7 @@
 var DV={art:'',kind:'social',tpl:'xhs-card',spec:'xhs-3x4',params:{},svg:'',w:0,h:0,k:1,st:'idle',dirty:false,sel:-1,dpos:{},order:null,undo:[],redo:[],q:0,h:0,drag:null,pendSpec:'',slots:[],slotHexes:{},recent:[],loadedOnce:false,slotFail:'',tplFail:'',tpls:[],tmeta:{},bg:null,lprops:{},pick:null};
 var DSPECS=['xhs-3x4','xhs-4x5','square'],DSIZE={'xhs-3x4':[1242,1656],'xhs-4x5':[1242,1553],'square':[1080,1080]};
 var DTXT={'xhs-card':{1:'tag',2:'title',3:'hook'}};
-var DBGTS=['solid','linear','radial','pattern','image'],DBG_LABEL={solid:'纯色',linear:'线性渐变',radial:'径向渐变',pattern:'纹样',image:'图片'};
+var DBG_LABEL={solid:'纯色',linear:'线性渐变',radial:'径向渐变',pattern:'纹样',image:'图片'};
 var DPATS=['dots','grid','waves','paper'];
 var DFITS=['cover','contain'],DMASKS=['none','rounded','circle','arch'];
 var DBLENDS=['normal','multiply','screen','overlay'];

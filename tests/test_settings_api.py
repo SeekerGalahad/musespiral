@@ -98,13 +98,15 @@ def test_settings_get_kb_builtin_defaults(server) -> None:
 
 
 def test_settings_get_ai_domain_shape(server) -> None:
-    """ai 域三面：profiles（key 布尔）/style（内容+habits 条数）/prompts（任务+覆盖+插槽）。"""
+    """ai 域四面：profiles（key 布尔）/media（媒体档案，D3 生成面板下拉的数据面）/
+    style（内容+habits 条数）/prompts（任务+覆盖+插槽）。"""
     code, d = _request(server, "GET", "/api/settings")
     assert code == 200
     ai = d["ai"]
-    assert set(ai) == {"profiles", "style", "prompts"}
+    assert set(ai) == {"profiles", "media", "style", "prompts"}
     st = ai["profiles"]
     assert st["profiles"] == {} and st["default"] is None
+    assert ai["media"] == {"default": None, "profiles": {}}  # media 域独立命名空间
     assert "compose" in st["tasks"]  # 创作台任务键在可覆盖清单
     assert ai["style"] == {"content": "", "habits_count": 0}
     pr = ai["prompts"]
@@ -301,6 +303,33 @@ def test_settings_ai_prompt_dialect_gate_and_cascade(server) -> None:
 def test_settings_ai_unknown_action(server) -> None:
     code, _ = _request(server, "POST", "/api/settings/ai", {"action": "nuke", "confirm": True})
     assert code == 400
+
+
+def test_settings_media_domain_masks_key_and_names_default(server) -> None:
+    """media 子域（D3）：档案与默认名可见、key 只出 has_key 布尔——与 chat 档案
+    同款零回显；media 域独立（chat 档案不进 media 清单，反之亦然）。"""
+    from musespiral.infra.ai.profiles import (
+        save_ai_profile,
+        save_media_profile,
+    )
+
+    secret = "sk-media-SECRET-abcdef"
+    save_ai_profile("chatonly", "https://chat.example/v1", "sk-chat-key", "chat-m")
+    save_media_profile("fluxbox", "https://api.siliconflow.cn/v1", secret, "FLUX.1-schnell")
+    code, d = _request(server, "GET", "/api/settings")
+    assert code == 200
+    media = d["ai"]["media"]
+    assert media["default"] == "fluxbox"
+    assert set(media["profiles"]) == {"fluxbox"}  # chat 档案不混入生成档案表
+    prof = media["profiles"]["fluxbox"]
+    assert prof == {
+        "base_url": "https://api.siliconflow.cn/v1",
+        "model": "FLUX.1-schnell",
+        "has_key": True,
+        "configured": True,
+    }
+    assert "api_key" not in prof and secret not in json.dumps(d)  # key 零回显
+    assert "fluxbox" not in d["ai"]["profiles"]["profiles"]  # 反向：media 不混入 chat 表
 
 
 # ── 方法纪律 ───────────────────────────────────────────────

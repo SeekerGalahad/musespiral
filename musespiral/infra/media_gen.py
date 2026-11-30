@@ -19,7 +19,9 @@ SSRF 门 + https + 8MiB 字节门 + 魔数复核，不信任 Content-Type）。
 
 参数面（A-3）：`seed` 可选（复现微调的关键参数）+ `params` 透传 dict
 （Open WebUI 扩展位同款——未来 steps/negative_prompt 免改 schema）；
-`model`/`prompt`/`response_format` 三键为安全键，透传不覆盖。
+`model`/`prompt`/`response_format` 三键为安全键，透传不覆盖。**入参白名单在
+Studio 动作层（studio/media_actions._optional_params，P-2 2026-11-29）：只认
+negative_prompt——本层保留通用透传能力，W2 方言表在此之上决定是否发送负向。**
 
 超时 120s（与 chat 同量级）。失败抛 MediaGenError（可读中文；异常文本
 永不携带 api_key——canary 红线，tests/test_media_gen.py 断言零回显）。

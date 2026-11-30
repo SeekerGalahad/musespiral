@@ -60,7 +60,7 @@ cmWork:null,
 offline:false,
 diskLow:false,
 rfail:'',
-credsOK:null,gen:{size:'1024x1024',model:''}
+credsOK:null,gen:{size:'1024x1024',profile:''}
 };
 var toastTimer=null,toastLeft=0,toastHover=false,toastBound=false,toastAct=null;
 function $(id){ return document.getElementById(id);}
@@ -308,9 +308,19 @@ function closeDlg(id){var el=$(id);if(!el||el.hidden)return;el.hidden=true;var s
 // Esc 兜底登记表：只收「纯 hidden 关闭」的弹窗（壳 clip-form + 视图 src-form/
 // src-aicfg/coll-form/cv-pm/sc-modal/cm-ch-modal）；有专属收尾态的（#im 状态机、
 // design 双层、askConfirm、cp/kbd）由各自处理器收口，不进登记——防 Esc 双关或漏状态复位。
-var DM_ESC=['clip-form','src-form','src-aicfg','coll-form','mat-cm-pick','cv-pm','sc-modal','cm-ch-modal'];
+var DM_ESC=['clip-form','src-form','src-aicfg','coll-form','mat-cm-pick','cv-pm','sc-modal','cm-ch-modal','pm-imp-dlg'];
+// 当前挂起的确认框结算函数（askConfirm 登记，finish 摘除）。**收口弹层时必须先按
+// 「取消」结算**：只把 #modal 置 hidden 会把 onOk 留在共用的 #modal-confirm 上，
+// 之后任意一个无关确认框点「确认」，这个悬挂的 true 就会执行已离开上下文的动作
+// （判例：确认「删除提示词」时切视图→确认框消失→回来点「新建」→「放弃更改」→
+// 「切走」，结果真发了 prompt_delete 把记录删掉——用户确认的从来不是删除）。
+var _confirmAbort=null;
 function askConfirm(options){
 return new Promise(function(resolve){
+// 确认框是单值槽位（_confirmAbort）：上一个还没结算就再开一个，两个 onOk 会同时挂在
+// #modal-confirm 上——点一次「确认」触发两个回调（真浏览器复现，提示词中心 R3）。
+// 与 closeOverlays 同款处置：先把未决的那个按「取消」结算，它自己的 finish 会摘掉全部监听。
+if(_confirmAbort)_confirmAbort(false);
 var modal=$('modal'),from=document.activeElement;
 $('modal-title').textContent=options.title||'确认操作';
 $('modal-message').textContent=options.message||'';
@@ -319,6 +329,7 @@ modal.hidden=false;
 MC.focus();
 function finish(value){
 modal.hidden=true;
+_confirmAbort=null;
 if(from&&from.focus&&from!==MC)from.focus({preventScroll:true}); // UIX-3：焦点还给触发者
 MC.removeEventListener('click',onOk);
 $('modal-cancel').removeEventListener('click',onCancel);
@@ -326,6 +337,7 @@ modal.removeEventListener('click',onOverlay);
 document.removeEventListener('keydown',onKey);
 resolve(value);
 }
+_confirmAbort=finish;
 function onOk(){ finish(true);}
 function onCancel(){ finish(false);}
 function onOverlay(event){ if(event.target===modal) finish(false);}
@@ -424,7 +436,7 @@ var label=(state.meta&&state.meta.root)||rootLabel();
 $('root-path').textContent=label;
 }
 // 视图标题（重构设计 §2.1 顶栏 breadcrumb；与各视图 h1.view-title 同名）
-var CRUMBS={sources:'源中枢',material:'素材库',books:'书籍',compose:'创作工坊',design:'视觉编辑',publish:'发布中心',insight:'洞察',settings:'设置',article:'文章详情',plugins:'插件','plugin-run':'流水线'};
+var CRUMBS={sources:'源中枢',material:'素材库',books:'书籍',compose:'创作工坊',design:'视觉编辑',publish:'发布中心',insight:'洞察',settings:'设置',article:'文章详情',plugins:'插件','plugin-run':'流水线',prompts:'提示词'};
 function renderNav(view){
 QA('[data-nav]').forEach(function(el){
 var on=el.getAttribute('data-nav')===view;
@@ -440,7 +452,7 @@ var el=$(id);if(!el)return;
 el.hidden=!(count>0);
 el.textContent=count>0?count:'';
 }
-var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run'];
+var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run','prompts'];
 // 旧 hash 别名（P1 视图重命名，深链兼容）：queue→publish / dashboard→insight / discover→material
 // PL-3：plugin-pipeline（画布按流水线定义打开）别名到 plugin-run 视图（插件系统设计 §八/评审 §2.3 拆分）
 var HALIAS={queue:'publish',dashboard:'insight',discover:'material','plugin-pipeline':'plugin-run'};
@@ -465,8 +477,9 @@ renderNav(view);
 // 跳过前两步不触发懒加载。样式/骨架产物由 build_ui.py 每懒视图一份（缺文件即
 // 装载失败走 catch 清缓存可重试，与脚本缺文件同语义）。
 var __viewPromises={};
-// UIX-3 视图子拆分首载映射：material 三拆后首载 -core（drawer/media 由视图内 matPart 按需拉取）
-var VJS={material:'material-core.js'};
+// UIX-3 视图子拆分首载映射：material 三拆后首载 -core（drawer/media 由视图内 matPart 按需拉取）；
+// 提示词中心 W3 两拆后同理（prompts 首载 -core，copilot 由 VAPI.prompts.enter 里 pmPart 拉取）
+var VJS={material:'material-core.js',prompts:'prompts-core.js'};
 function __loadScript(src){return new Promise(function(res,rej){
 var s=document.createElement("script");s.src=src;
 s.onload=res;s.onerror=function(){rej(new Error("脚本加载失败: "+src));};
@@ -516,9 +529,10 @@ var VAPI={};
 // coll-form/cv-pm/sc-modal/cm-ch-modal/im/dv-sw/dv-ex + 两抽屉 src-drawer/mat-drawer
 // + material 两面板 syn-panel/gen-panel——懒视图未注入时 closeDlg 自带 null 守卫
 // 即 no-op）；阅读面板经 VAPI.reader.close（跨视图治理契约：rdClose 真身在
-// reader 视图块内，core 不直呼）。#modal（askConfirm）同收口：其 onKey 监听仍在
-// 档，下一次 Esc 按 false 落幕（悬挂 Promise 无害）——全屏遮罩残留压住新视图
-// 比悬挂更伤。im 有状态机但 imOpen 首态自清（§3.3），纯 hidden 复位安全。
+// reader 视图块内，core 不直呼）。#modal（askConfirm）先按「取消」结算再收口：
+// 悬挂的确认一旦被后续无关确认的「确认」点触发，就会执行已离开上下文的动作
+// （判例见 _confirmAbort 注释）；结算后 onOk/onCancel 已摘除，之后点不到。
+// im 有状态机但 imOpen 首态自清（§3.3），纯 hidden 复位安全。
 var OVERLAY_DLGS=['modal','clip-form','viewer','kbd-modal','src-form','src-aicfg','coll-form','mat-cm-pick','cv-pm','sc-modal','cm-ch-modal','im','dv-sw','dv-ex','src-drawer','mat-drawer','syn-panel','gen-panel'];
 var CURVIEW='';
 function closeOverlays(){
@@ -528,6 +542,7 @@ if(rp&&!rp.hidden&&vr&&vr.close)vr.close();
 if(sparkBox)sparkClose();
 ctxHide();
 if(!JM.hidden){JM.hidden=true;jobsPollStop();}
+if(_confirmAbort)_confirmAbort(false);
 OVERLAY_DLGS.forEach(closeDlg);
 }
 // 返回 repaint 结果（Promise 或同步返回值）——调用方可 await（refreshArticleState
@@ -1063,7 +1078,6 @@ return out+esc(s.slice(last));
 // ── FEAT-1 语义搜索前端数据面（core 共享块；2026-11-22）────────────────
 // 三模式：auto=自然语言（含空格/≥6 字中文描述）走 hybrid，其余走 keyword；
 // keyword/semantic 手动锁定。semanticReady=false 时所有模式自动降级 keyword。
-var SEARCH_MODES={auto:'自动',keyword:'关键词',semantic:'语义'};
 function effectiveMode(q){
 if(!state.searchMode||state.searchMode==='auto')return looksNatural(q)?'hybrid':'keyword';
 return state.searchMode; // keyword | semantic
@@ -1241,6 +1255,7 @@ $('refresh-btn').addEventListener('click',onRefresh);
 document.addEventListener('keydown',function(e){
 if(e.isComposing||e.keyCode===229)return;
 if(e.defaultPrevented)return;
+if(!$('modal').hidden)return;
 if((e.metaKey||e.ctrlKey)&&(e.key==='k'||e.key==='K')){e.preventDefault();$('cp').hidden?cpOpen():cpClose();return;}
 if(!(e.target.closest&&e.target.closest('input,select,textarea,[contenteditable]'))&&(e.metaKey||e.ctrlKey)&&e.shiftKey&&(e.key==='i'||e.key==='I')){e.preventDefault();sparkBox?sparkClose():sparkOpen();return;}
 if((e.metaKey||e.ctrlKey)&&e.key>='1'&&e.key<='7'){

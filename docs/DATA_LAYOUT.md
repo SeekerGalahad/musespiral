@@ -11,11 +11,17 @@
 | `token.json` | 公众号 access_token 缓存（有有效期） | ✅ 可删 | 下次发布自动重取 |
 | `ai.json` | AI 档案制配置（default/profiles/routing，key 只进不出） | ❌ | 按模块 README 重配 |
 | `imagehost.json` | 图床配置（github/local） | ❌ | 同上 |
+| `prompts.d/` | 任务底座模板覆盖（`<task>.txt` 存在即整体覆盖该任务的代码内置模板，插槽 `{{style}}` 等由消费方填充） | ✅ 可删 | 删后回内置缺省；重建=设置面「风格与底座 → 保存覆盖」或手写落盘 |
+| `media_prompts.d/` | **提示词库**（Studio「提示词」视图；与上一行的 LLM 任务模板无关）：`<id>.json` 一条记录一个文件（kebab id 即文件名；标题 / 各版正文·负向·画幅与档案键 / 标签 / 备注 / 变量声明 / 星标 / 使用统计，追加式版本链上限 50 版：**保存 / 恢复时超出即把最旧一版出列**；导入与手工编辑不受此限（读宽，文件里可以是 60 版），下一次保存才收敛回 50。人工可编辑的 JSON，读不到的坏文件只是被跳过）+ `_index.json` 派生索引（标签计数与更新时间，下次写操作自动重建） | ❌（`_index.json` 除外，可删） | 用户手写资产：随周 backup 覆盖；无备份时可用导出接口留下的 JSON 经导入接口找回（提示词视图头部的 `导出` / `导入` 按钮，背后是 `GET /api/prompts/export` → `POST /api/action/prompt_import`，动作接口须带 `confirm:true`）。内置的 6 条起步模板可由 `POST /api/action/prompt_seed` 重新载入（按 id 幂等） |
+| `habits.json` | 改稿习惯学习（AI 底稿↔终稿段落 diff 提取的六类习惯，JSON 数组，人工可编辑） | ✅ 可删 | 删后 rewrite 不再注入偏好；重建=后续改稿比对自动重新累积（历史样本丢失） |
+| `style_samples.md` | 范文资产（style 块注入 rewrite 提示词的风格样本原文） | ✅ 可删 | 删后注入空串（功能不报错）；重建=设置面「风格与底座 → 保存风格资产」 |
+| `plugins/` | **用户插件安装区**（每个插件一目录含 manifest.json/plugin.py；与包内 `plugins_builtin/` 并列，同 id 以用户区为准） | ⚠ 可重装 | 删了丢失本地插件及其状态；重建=重新安装插件包或从周 backup 恢复 |
 | `materials/` | **素材库**：materials.jsonl 索引（1194 条）+ 变体文件（thumb/full） | ❌ | 周 backup 覆盖；无备份时不可重建 |
 | `booksources/` | 书源库：2583 源规则包 + index.json 投影 + 订阅表 | ⚠ 可再导入 | 重新 import 订阅源即可（aoaostar 等） |
 | `agent_runs/` | Phase D 智能体运行存证（run.json/采纳记录） | ⚠ 存证建议留 | 删了丢失血统链历史 |
 | `jobs.jsonl` | 后台任务队列台账（Studio 动作记录） | ✅ 归档可删 | 历史用途，删不影响功能 |
 | `cache/` | 提炼/语义搜索缓存（可再生的加速层） | ✅ | 删后自动重建（首次变慢） |
+| `media_preview/` | 文生图预览临时文件（`<preview_id>.<ext>` + `<id>.json` sidecar；采纳时搬正进素材库并从本目录消失） | ✅ 可删 | 无需重建；未采纳的预览本就该 24 小时内消失，陈旧件由下一次生成顺带 GC |
 | `discovered.json` | 选题引擎候选台账 | ✅ | 重新 discover scan 生成 |
 | `topic_radar/` | 选题雷达快照史（≤20 份） | ✅ | topic-radar --refresh 重算 |
 | `kb_root.txt` | 知识库目录指针（选题引擎数据源） | ❌ | 指向 docs/ai-knowledge-base |

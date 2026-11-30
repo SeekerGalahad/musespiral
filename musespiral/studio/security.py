@@ -27,6 +27,17 @@ _MAX_ERROR_CHARS = 200  # 异常文本落响应前的截断上限（脱敏红线
 # 敏感参数值打码：access_token/appid/secret/api_key/token 等的 =value 形态
 _SECRET_RE = re.compile(r"(?i)\b(access_token|appid|secret|api_key|token)=([^&\s'\"),]+)")
 
+# 裸 token 打码（评审 2026-11-30 第 5 条）：上游 401 的文案常是
+# 「Incorrect API key provided: sk-xxxxxxxx」——键名都没有，上面那条 =value 形态抓不到。
+# `infra/ai/client.py` 会把上游响应体前 300 字符塞进 AIError 回给浏览器，所以这类
+# 裸 token 必须在这里遮住。只认厂商签发的前缀形态（sk-/ak-/Bearer + 足够长的串），
+# 不碰普通英文（避免把「task-123」这类正常词误伤）。
+_SECRET_TOKEN_RE = re.compile(
+    r"(?i)\b(?:sk|ak|rk)-[A-Za-z0-9_\-]{8,}"          # sk-xxxx / ak-xxxx / rk-xxxx
+    r"|(?i:\bBearer\s+)[A-Za-z0-9_\-.]{8,}"           # Authorization: Bearer xxxxx
+)
+_SECRET_TOKEN_MASK = "***"
+
 # F19 路径打码的候选 token：/ 开头绝对路径与 ~/ 开头家目录路径。
 # 字符面取常见路径成分（\w 外加 .-+@ 与转义空格 \ ），遇空白/引号/括号/CJK 等
 # 定界即止；lookbehind 排除非文件系统斜杠——URL（https:// 的 ://、foo/bar 的 o/）
@@ -89,9 +100,15 @@ def _mask_paths(text: str, root: Path | None) -> str:
 
 
 def _sanitize_error(err: BaseException, root: Path | None = None) -> str:
-    """异常 → 可读错误文本：敏感值打码 + root 外路径打码 + 截断（§15.3/F19）。"""
+    """异常 → 可读错误文本：敏感值打码 + root 外路径打码 + 截断（§15.3/F19）。
+
+    两趟脱敏：`_SECRET_RE` 管 `api_key=` 这类键值形态，`_SECRET_TOKEN_RE` 管上游 401
+    文案里那种没有键名的裸 token（`sk-…` / `Bearer …`）。顺序上键值先做（它会吃掉
+    `api_key=` 后面的整段），再做裸 token，最后路径打码。
+    """
     text = str(err).strip() or err.__class__.__name__
     text = _SECRET_RE.sub(r"\1=***", text)
+    text = _SECRET_TOKEN_RE.sub(_SECRET_TOKEN_MASK, text)
     text = _mask_paths(text, root)
     if len(text) > _MAX_ERROR_CHARS:
         text = text[:_MAX_ERROR_CHARS] + "…"

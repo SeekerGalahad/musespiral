@@ -151,6 +151,20 @@ TASKS: tuple[str, ...] = (
     # F79 per_task 预算（`per_task.plugin_refine_segment.daily_calls` 等键直接
     # 生效）。cache=True（确定性校对变换，同段重跑零成本）。
     "plugin_refine_segment",
+    # ── 提示词中心 W3 AI 起草（2026-11-30，正典=《musespiral-提示词中心-功能与后端
+    # 设计-2026-11-29》§6.3）：27 键 → 29 键——prompt_compose=一句话想法 → 2–3 条
+    # 候选提示词；prompt_refine=现有提示词 → 改进点 + 改写版（服务面=
+    # services/media_prompt_copilot.py，走 chat_policed）。两键都是 **chat 键**
+    # （真走 chat() 端点经治理层）。扩键即自动继承任务面全套机制（同 Phase D /
+    # E-3 批注）：ai.json routing 按任务路由 / prompts.d/<task>.txt 覆盖级联 /
+    # ai check 逐任务探测 / F45 方言守门（copilot 服务文件本批登记进
+    # DIALECT_SCAN_FILES——模板里不出现任何模型或厂商名，模型差异以数据形式拼进
+    # 用户消息，设计 §6.4）/ F79 per_task 预算（`per_task.prompt_compose.daily_calls`
+    # 等键直接生效）。缓存：起草首调 cache=True（同一想法重放零成本）；「换一批」
+    # 与打磨走 gateway.bypass_cache()（带反馈的再生成命中缓存等于没重做，与流水线
+    # 重生成同一纪律）。
+    "prompt_compose",
+    "prompt_refine",
     # G1 评审修正（2026-11-17，组合批评审点 1）：media 生成（image_generate）
     # **不进 TASKS**——media 走 /images/generations 不经 chat()，进 TASKS 会导致
     # ai check 用 chat 端点探测图像任务（check.run_check 逐 TASKS 键发 chat 请求）

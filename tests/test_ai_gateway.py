@@ -404,3 +404,37 @@ def test_template_none_falls_back_to_override_only(env):
     r2 = chat_policed(MSGS, task="tag_suggest", cache=True, chat_fn=spy,
                       now="2026-11-17T10:01:00")
     assert r2["cache_hit"] is False, "覆盖文件变更仍使 key 变（None 回退口径不变）"
+
+
+# ── drop_cached：坏产出出列（评审 2026-11-30 第 1 条）──────────────────────
+
+
+def test_drop_cached_deletes_the_entry_this_call_would_have_written(env):
+    """`drop_cached` 与 `chat_policed` 算同一个 key：删掉之后同请求再调 → 真调模型。
+
+    这是「LLM 回了不可用的产出」那条修复的机器面：不删的话第二次恒命中、真模型一次
+    都不再调（消费方校验失败后必须能把它请出缓存）。
+    """
+    spy = Spy("坏稿")
+    chat_policed(MSGS, task="tag_suggest", cache=True, chat_fn=spy, now="2026-11-17T10:00:00")
+    assert cache.stats()["entries"] == 1
+    assert gateway.drop_cached(MSGS, task="tag_suggest", temperature=0.6) is True
+    assert cache.stats()["entries"] == 0
+    r = chat_policed(MSGS, task="tag_suggest", cache=True, chat_fn=spy, now="2026-11-17T10:01:00")
+    assert r["cache_hit"] is False and len(spy.calls) == 2
+
+
+def test_drop_cached_honours_template_override_and_model(env):
+    """key 分量逐项参与：覆盖模板 / model 覆盖下算出的 key 与写入时一致（参数必须同名同义）。"""
+    spy = Spy("x")
+    chat_policed(MSGS, task="tag_suggest", cache=True, chat_fn=spy,
+                 template="模板 A", now="2026-11-17T10:00:00")
+    # 模板不同 → 删的是另一个 key：这一步什么都不该删
+    assert gateway.drop_cached(MSGS, task="tag_suggest", temperature=0.6, template="模板 B") is False
+    assert cache.stats()["entries"] == 1
+    assert gateway.drop_cached(MSGS, task="tag_suggest", temperature=0.6, template="模板 A") is True
+    assert cache.stats()["entries"] == 0
+
+
+def test_drop_cached_nothing_cached_is_false(env):
+    assert gateway.drop_cached(MSGS, task="tag_suggest", temperature=0.6) is False

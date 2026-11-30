@@ -40,15 +40,6 @@ if(now){p.hidden=true;hideHost();rdScroll().innerHTML='';rdFoot().innerHTML='';r
 setTimeout(function(){if(!RD.pane){p.hidden=true;hideHost();rdScroll().innerHTML='';rdFoot().innerHTML='';}},260);
 var o=RD.opener;if(o&&o.focus&&document.contains(o)&&o.offsetParent!==null)o.focus();
 }
-function rdTop(){
-var title=RD.pane==='book'?((RD.book&&RD.book.name)||'书籍'):'网页阅读';
-var backBtn=RD.pane==='book'?'<button class="btn btn-ghost btn-sm" data-rd="close" aria-label="返回列表"><span data-icon="arrow-left"></span>返回列表</button>':'';
-return '<div class="rd-head">'+backBtn+'<button class="btn btn-ghost btn-icon" data-rd="close" aria-label="关闭阅读面板"><span data-icon="close"></span></button>'+
-'<b class="rd-title">'+esc(title)+'</b><div class="rd-tools">'+
-'<div class="seg" role="group" aria-label="正文字号"><button data-rd="fs" data-d="-1" aria-label="缩小正文">A−</button><button data-rd="fs" data-d="1" aria-label="放大正文">A＋</button></div>'+
-'<div class="seg" role="group" aria-label="底色"><button data-rd="mode" data-v="paper" aria-pressed="'+(RD.mode==='paper')+'">纸张</button><button data-rd="mode" data-v="night" aria-pressed="'+(RD.mode==='night')+'">夜间</button></div>'+
-'<button class="btn btn-ghost btn-icon" data-rd="focus" aria-label="专注阅读"><span data-icon="external-link"></span></button></div></div>';
-}
 function rdApply(){
 var p=$('reader-pane');p.dataset.mode=RD.mode;p.classList.toggle('focus',RD.focus);
 p.style.setProperty('--read-scale',RD.fs);

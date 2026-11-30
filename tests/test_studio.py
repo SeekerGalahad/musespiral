@@ -1934,3 +1934,23 @@ def test_fetch_redirect_to_internal_blocked_in_job(server, monkeypatch) -> None:
     assert "127.0.0.1" in job["error"]
     # 内网目标从未被请求：仅初始一跳发出
     assert calls == ["https://mp.weixin.qq.com/s/redirect"]
+
+
+def test_sanitize_error_masks_bare_tokens_from_upstream_errors() -> None:
+    """评审 2026-11-30 第 5 条：上游 401 常回「Incorrect API key provided: sk-…」——
+    没有键名，`_SECRET_RE` 的 =value 形态抓不到；`client.py` 会把上游响应体塞进
+    AIError 回给浏览器，所以裸 token 也必须在脱敏管道里遮住。同时不许误伤普通英文
+    （`task-123` / `risk-averse` 原样保留）。"""
+    from musespiral.studio import _sanitize_error
+
+    out = _sanitize_error(RuntimeError("Incorrect API key provided: sk-abc123def456ghi"))
+    assert "sk-abc123def456ghi" not in out and "***" in out, out
+
+    out = _sanitize_error(RuntimeError("Authorization: Bearer sk-live-9876543210"))
+    assert "sk-live-9876543210" not in out and "***" in out, out
+
+    # 键值形态仍然照旧（既有面不回退）
+    assert _sanitize_error(RuntimeError("api_key=sk-realkey123456")) == "api_key=***"
+
+    keep = "上游做了 task-123 与 risk-averse 两件事"
+    assert _sanitize_error(RuntimeError(keep)) == keep

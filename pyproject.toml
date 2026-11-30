@@ -1,6 +1,6 @@
 [project]
 name = "musespiral"
-version = "0.6.0"
+version = "0.7.0"
 license = "MIT"
 license-files = ["LICENSE"]
 description = "Open content pipeline: media in, publishable drafts out — every AI judgement stays a suggestion you can accept, regenerate or discard"
@@ -123,4 +123,7 @@ include = ["musespiral*"]
 # glob `studio/assets/*` 实测只收一层（嵌套层漏装，wheel 解包探针验证过）
 # `plugins_builtin/**`（首插件族 2026-11-20）：官方内置插件随包分发（非 Python
 # 包目录，loader 按文件路径加载；递归 glob 收 manifest.json + plugin.py）
-musespiral = ["core/content/themes_data/*.yaml", "studio/ui.html", "studio/assets/**", "browser/selectors/*.yaml", "plugins_builtin/**"]
+# `core/prompts/seed_data/*.json`（W4 提示词中心 2026-11-30）：起步模板——一个
+# 文件一条记录（§4.4），infra/media_prompt_store 经 importlib.resources 读取，
+# 与 themes_data 同款单层 glob（目录下只有文件，没有子目录）
+musespiral = ["core/content/themes_data/*.yaml", "studio/ui.html", "studio/assets/**", "browser/selectors/*.yaml", "plugins_builtin/**", "core/prompts/seed_data/*.json"]

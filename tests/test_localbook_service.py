@@ -382,7 +382,12 @@ def test_contract_lock_membership() -> None:
         "/api/materials/from-local-chapters",
     ):
         assert path in CONTRACT_POST_EXACT and path in _ACTION_ROUTES
-    assert len(CONTRACT_GET_EXACT) == 56 and len(CONTRACT_POST_EXACT) == 91  # +render（素材查看器批）
+    # 提示词中心 W2 接入生成（2026-11-30，契约 §6.1）：POST 95→96
+    # （/api/action/prompt_from_preview）。面计数沿革：+render；W1 +2 GET / +4 POST；
+    # 提示词中心 W2 +1 POST；提示词中心 W3 AI 起草 +1 POST（prompt_copilot，96→97）；
+    # 提示词中心 W4 导入导出与起步模板 +2 POST（prompt_import / prompt_seed，97→99）+1 GET
+    # （prompts/export，58→59）
+    assert len(CONTRACT_GET_EXACT) == 59 and len(CONTRACT_POST_EXACT) == 99
 
 
 def test_job_kind_and_provenance_op_registered() -> None:

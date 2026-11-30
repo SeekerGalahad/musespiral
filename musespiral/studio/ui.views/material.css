@@ -99,6 +99,7 @@
 .syn-doc h1,.syn-doc h2,.syn-doc h3,.syn-doc h4{color:var(--indigo)}
 .gen-ai{color:var(--indigo)}
 #gen-result img{max-width:100%;max-height:240px}#gen-result .gen-fail{color:var(--crimson)}#gen-panel{grid-column:3}
+/* W2 §4.7：描述框 + 「从提示词库选」并排（textarea 占满剩余宽度） */
 .bk-line{font-size:var(--fs-caption);color:var(--ink-2)}
 .bk-line a{color:var(--indigo)}
 

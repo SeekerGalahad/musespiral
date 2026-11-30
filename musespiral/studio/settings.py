@@ -2,8 +2,9 @@
 
 - GET /api/settings：只读复用既有数据面——kb 域（config.load_kb_sources 级联：
   kb_sources.json → kb_root.txt → 内置默认源表）；ai 域（infra.ai.profiles.
-  list_profiles——key 恒为 has_key 布尔，明文/掩码不进响应；风格资产
-  style_samples+habits 条数；prompts.d 覆盖表与插槽清单）。
+  list_profiles——key 恒为 has_key 布尔，明文/掩码不进响应；**media 子域=
+  list_media_profiles 同款掩码口径**（2026-11-29 D3：文生图「档案」下拉的数据面，
+  模型由档案决定）；风格资产 style_samples+habits 条数；prompts.d 覆盖表与插槽清单）。
 - POST /api/settings/kb（confirm 已由 server 动作闸门统一强制）：root 与每条
   relpath 先过 config.validate_kb_root/validate_kb_source（存在性+越界）再落盘
   ——配置动作本身即放宽扫描边界，校验先于写，违规一律 400 可读错误。
@@ -94,11 +95,27 @@ def _settings_payload(ctx: _StudioContext) -> dict[str, Any]:
             for name, p in (st.get("profiles") or {}).items()
         },
     }
+    # media 子域（D3）：与 chat 档案同款掩码口径，media 域独立命名空间
+    # （media_profiles/media_default——chat 档案不可当生成档案，D6 评审修正同纪律）
+    media_st = ai_profiles.list_media_profiles()
+    media_payload = {
+        "default": media_st.get("default"),
+        "profiles": {
+            name: {
+                "base_url": p.get("base_url", ""),
+                "model": p.get("model", ""),
+                "has_key": bool(p.get("has_key")),
+                "configured": bool(p.get("configured")),
+            }
+            for name, p in (media_st.get("profiles") or {}).items()
+        },
+    }
     return {
         "kb": kb_payload,
         "sources": _sources_domain(),
         "ai": {
             "profiles": profiles_payload,
+            "media": media_payload,
             "style": {
                 "content": load_style_samples(),
                 "habits_count": len(load_habits()),

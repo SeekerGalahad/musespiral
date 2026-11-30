@@ -273,7 +273,7 @@ def test_novel_summary_task_key_is_chat_whitelisted() -> None:
     """TASKS 含 novel_summary（22→23）：routing/覆盖/ai check 自动继承。"""
     from musespiral.infra.ai.profiles import TASKS
 
-    assert "novel_summary" in TASKS and len(TASKS) == 27  # PL-6 24→25；N-2 25→26；插件 v2 验证批 26→27（plugin_refine_segment）
+    assert "novel_summary" in TASKS and len(TASKS) == 29  # PL-6 24→25；N-2 25→26；插件 v2 验证批 26→27（plugin_refine_segment）；提示词中心 W3 27→29（prompt_compose/prompt_refine）
 
 
 def test_prompt_slots_include_novel_and_characters() -> None:
@@ -682,8 +682,14 @@ def test_contract_lock_membership() -> None:
     # /api/materials/from-local-chapters），GET 51→55（list/info/toc/chapter）
     # B3 多媒体批（2026-11-26，同正典 §三）：POST 89→91（/api/materials/
     # register-local + /api/action/insert_media；GET 零新增）
-    assert len(CONTRACT_POST_EXACT) == 91  # W14b+4 / W6+2 / W2 +probe / B1 +4 / B3 +2（2026-11-26）
-    assert len(CONTRACT_GET_EXACT) == 56  # W2/W3 +chapter；B1 +4 localbook；素材查看器 +render（2026-11-26）
+    # 提示词中心 W2 接入生成（2026-11-30，契约 §6.1）：POST 95→96
+    # （/api/action/prompt_from_preview，素材库生成面板「存为提示词」）
+    # 提示词中心 W3 AI 起草（2026-11-30，契约 §6.1）：POST 96→97
+    # （/api/action/prompt_copilot，起草 / 打磨只回草稿）
+    # 提示词中心 W4 导入导出与起步模板（2026-11-30，契约 §6.1）：POST 97→99
+    # （/api/action/prompt_import、prompt_seed）；GET 58→59（/api/prompts/export）
+    assert len(CONTRACT_POST_EXACT) == 99  # W14b+4 / W6+2 / W2 +probe / B1 +4 / B3 +2 / W1 +4 / 提示词中心 W2 +1 / W3 +1 / W4 +2
+    assert len(CONTRACT_GET_EXACT) == 59  # W2/W3 +chapter；B1 +4 localbook；+render；W1 +2（prompts/prompt）；W4 +1（prompts/export）
 
 
 def test_kind_field_backward_compatible_with_legacy_session(root: Path) -> None:

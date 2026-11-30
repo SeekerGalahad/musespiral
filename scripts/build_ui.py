@@ -320,8 +320,15 @@ def _split_js(js: bytes) -> tuple[bytes, bytes]:
 # VJS[view] 首载 -core，其余 part 由视图内 matPart() 按需拉取——进抽屉/开面板才载）。
 # 登记表锁子段名与顺序：乱序/缺失/多余/错视图/未登记视图出现子标记，一律拒绝构建
 # （防静默漏拆；与 EXPECTED_VIEWS 同一纪律）。
+# prompts 两拆（提示词中心 W3，2026-11-30）：AI 起草面板落 prompts-copilot.js——单文件
+# prompts.js 在 W2 收官时 21,868B、距分档预算 22,700 只余 832B，注档明文「下次再超
+# 必须拆」。与 material 的差别在装载时机：面板常驻右栏，进视图即随 -core 之后装载
+# （VAPI.prompts.enter 里 await pmPart('copilot')），不是首触才拉。
 EXPECTED_SUBVIEWS: dict[str, tuple[str, ...]] = {
     "material": ("core", "drawer", "media"),
+    # W3 两拆（2026-11-30）：AI 起草面板 —— W4 三拆：导入 / 导出 / 载入起步模板
+    # 的界面入口放进 prompts-io.js（点按钮时才装载，库本身不背这份字节）
+    "prompts": ("core", "copilot", "io"),
 }
 _SUBVIEW_BEGIN_RE = re.compile(rb"^// @([a-z0-9-]+)$")
 _VIEW_BEGIN_RE = re.compile(rb"^// @view:([a-z0-9-]+)$", re.MULTILINE)
@@ -333,7 +340,10 @@ EXPECTED_VIEWS = ("sources", "material", "books", "compose", "design",
                   "publish", "insight", "article", "settings",
                   "plugins", "plugin-run",
                   # 2026-11-24 W3：阅读面板独立视图（源中枢统一搜索 → 书籍/网页阅读）
-                  "reader")
+                  "reader",
+                  # W1 提示词中心（2026-11-29）：提示词库视图（列表/搜索筛选/编辑器
+                  # /保存；设计 §10.2 六注册点之一）
+                  "prompts")
 
 
 def split_ui_js(js: bytes) -> tuple[bytes, dict[str, bytes]]:

@@ -31,6 +31,11 @@ MATERIALS_FILE = "materials.jsonl"
 # P19 星标旧存储（档A actions.py 同名文件；迁移只读不写）
 STARS_FILE = "discover_stars.json"
 
+# 幂等比较要忽略的行级时间戳（见 _same_character_row）。目前只有 fetched_at：
+# make_material 记的抓取时刻，与卡的内容无关。名单收在这里而不是就地 pop：
+# 将来若加 ingested_at/updated_at，改一处即可，且比较面与「内容」的边界可见。
+_ROW_TIMESTAMP_KEYS: tuple[str, ...] = ("fetched_at",)
+
 
 def materials_path() -> Path:
     """素材索引路径：~/.musespiral/materials/materials.jsonl（随 MUSESPIRAL_HOME）。"""
@@ -373,7 +378,12 @@ def _same_character_row(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
     FEAT-4 起卡 meta 新增 relations 键——存量卡没有该键，若逐字节比对会把
     「重复提交旧卡」误判成「内容不同」。归一化把缺省补齐（relations→[]）后
-    再比，幂等语义跨批次稳定；其余行键（origin/license/triage…）原样相等。
+    再比，幂等语义跨批次稳定。
+
+    **行级时间戳不参与比对**（D12 判例）：人物卡的「内容」是 meta 六键，不是抓取
+    时刻。整行比较含秒级 ``fetched_at``——同一张卡间隔跨秒重提（用户重试、网络
+    重发、批量重导）就会抛「内容不同」，这是纯粹的时间噪声。豁免只针对时间戳：
+    meta 或其余行键（origin/license/provenance/triage…）不同仍判异内容。
     """
     from ...core.composition import character_from_meta
 
@@ -383,6 +393,8 @@ def _same_character_row(a: dict[str, Any], b: dict[str, Any]) -> bool:
         if not (isinstance(meta, dict) and meta.get("sub_type") == "character"):
             return row
         out = dict(row)
+        for key in _ROW_TIMESTAMP_KEYS:
+            out.pop(key, None)
         out["payload"] = {**payload, "meta": {"sub_type": "character", **character_from_meta(meta)}}
         return out
 

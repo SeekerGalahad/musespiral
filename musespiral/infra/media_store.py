@@ -19,6 +19,7 @@ import io
 import os
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from PIL import Image
 
@@ -110,9 +111,15 @@ def inspect_image(data: bytes) -> dict[str, Any]:
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
-    """原子落盘：临时名写入 + rename；中途抛错清理临时文件（无 .tmp 残留）。"""
+    """原子落盘：临时名写入 + rename；中途抛错清理临时文件（无 .tmp 残留）。
+
+    临时名带 pid + 随机段（2026-11-30 评审）：同一目标被并发写时（同一预览的
+    双击采纳、同图并发放上传），固定临时名会让两方互相抢同一个 `.tmp`——一方
+    `os.replace` 走了，另一方 write/unlink 撞 FileNotFoundError（HTTP 500）。
+    每个写者各用各的临时名，目标文件仍由 rename 原子替换。
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.parent / f".{path.name}.tmp"
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{uuid4().hex[:8]}.tmp"
     try:
         tmp.write_bytes(data)
         os.replace(tmp, path)

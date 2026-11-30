@@ -152,6 +152,34 @@ def test_add_character_with_relations_and_legacy_dedup() -> None:
     assert card is not None and card["relations"] == RELATIONS
 
 
+def test_character_dedup_ignores_fetched_at_across_seconds() -> None:
+    """D12：同一张卡跨秒重提仍 dedup——行级时间戳不是人物卡的内容。
+
+    判例：`add_character` 幂等比较曾是整行相等，而行里有秒级 `fetched_at`；
+    用户重试/网络重发跨过一次秒边界就抛「人物卡已存在且内容不同」。人物卡的
+    内容只有 meta 六键，时间戳是抓取时刻，必须排除在比较之外。
+    """
+    from musespiral.services.materials import crud
+
+    # 只让时钟跨一秒（真实间隔就这么点），其余一切相同
+    clock = iter(["2026-11-29T10:00:00", "2026-11-29T10:00:01"])
+    original = crud._now_iso
+    crud._now_iso = lambda: next(clock)
+    try:
+        first = materials_service.add_character("萧衍", role="将军", relations=RELATIONS)
+        again = materials_service.add_character("萧衍", role="将军", relations=RELATIONS)
+    finally:
+        crud._now_iso = original
+    assert first["dedup"] is False
+    assert again["dedup"] is True, "跨秒重提同一张卡必须判为同一张（不得抛内容不同）"
+    assert again["material"]["id"] == first["material"]["id"]
+    assert again["material"]["fetched_at"] == "2026-11-29T10:00:00", "返回的是既有行，不产生第二行"
+    assert len([c for c in materials_service.list_characters() if c["name"] == "萧衍"]) == 1
+    # 反例仍成立：内容真变了（时间戳之外）必须拒绝——排除时间戳不是「什么都放行」
+    with pytest.raises(ValueError, match="内容不同"):
+        materials_service.add_character("萧衍", role="谋士", relations=RELATIONS)
+
+
 def test_relations_injected_into_generate_prompt(root: Path) -> None:
     """挂卡带关系 → generate prompt 含 `关系：`（AI 写作知道人物关系网）。"""
     compose_service.new_session("rel1", "关系测试", root=root, kind="novel")

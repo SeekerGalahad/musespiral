@@ -239,6 +239,26 @@ CONTRACT_PATHS = {
     # article.js 操作 tab 两动作组消费面
     "/api/action/quality_loop",
     "/api/action/title_ab",
+    # W1 提示词中心（2026-11-29，前端设计 §4.1–4.4 / §6.1）：库列表（筛选/搜索）
+    # + 单条详情两读面 + 保存/星标/恢复/删除四动作。生成/AI/导入导出的入口本批
+    # 不出现，故只登记这六个前端消费点。
+    "/api/prompts",
+    "/api/prompt",
+    # W4 导入导出（2026-11-30，契约 §6.1/§3.1 F7）：views/prompts-io.js 消费——导出信封
+    # （GET）与导入（POST 动作，冲突策略由 askConfirm 两段问）+ 载入起步模板
+    "/api/prompts/export",
+    "/api/action/prompt_import",
+    "/api/action/prompt_seed",
+    "/api/action/prompt_save",
+    "/api/action/prompt_star",
+    "/api/action/prompt_restore",  # 版本页「恢复」
+    "/api/action/prompt_delete",  # 编辑器「删除」（二次确认）
+    # W2 §4.7（2026-11-30）：素材库生成面板预览图下「存为提示词」——views/
+    # material-media.js 的 gToLib 消费面（POST /api/action/prompt_from_preview）
+    "/api/action/prompt_from_preview",
+    # W3 AI 起草（2026-11-30，前端设计 §4.6 / 后端设计 §7.2）：views/prompts-copilot.js
+    # 的 aiGo 消费面（POST /api/action/prompt_copilot——起草与打磨同一端点，只回草稿）
+    "/api/action/prompt_copilot",
 }
 
 # 38 个 monoline 图标（Phase 1 正典 §3.4 的 24 个 + Phase 2 追加 docs 空状态插画；
@@ -307,8 +327,10 @@ def _js() -> str:
     files = [CORE_JS] + sorted(
         p for p in VIEWS_JS.glob("*.js") if not p.name.endswith(".html.js"))
     # UIX-3（2026-11-22）：material 三拆；W3（2026-11-24）：+reader 独立视图
-    # → 15 行为脚本（10 单文件视图 + material 三子段 + reader）
-    assert len(files) == 15, f"视图产物应为 14 个，实为 {len(files) - 1}: {files}"
+    # W1（2026-11-29）：+prompts（提示词库）；提示词中心 W3（2026-11-30）：prompts 两拆
+    # 提示词中心 W4（2026-11-30）：+prompts-io（导入 / 导出 / 载入模板入口）
+    # → 17 行为脚本（10 单文件视图 + material 三子段 + reader + prompts 三子段）
+    assert len(files) == 18, f"视图产物应为 17 个，实为 {len(files) - 1}: {files}"
     return "\n".join(p.read_text(encoding="utf-8") for p in files)
 
 
@@ -1418,7 +1440,9 @@ def test_custom_confirm_modal_and_toast() -> None:
     # 四个动作（adapt/pack/publish/batch_adapt）+ F46 KB 设置保存 + F48 创作台
     # 「采纳入稿」+ P20 M3 删除素材两步 confirm（连坐声明/终确认各一）+ P2 源
     # 两步删除（终步=禁用下线，契约无删除端点）+ F-C 素材撤池（2026-11-18）都先走确认弹层
-    assert src.count("askConfirm({") == 13  # B1 本地书架「下架」+1（W3 阅读面板「存入素材库」为第 12）
+    # W3 AI 起草（2026-11-30）「采纳草稿」+1：编辑器里有未保存的改动时，采纳会覆盖正文——
+    # 与切记录同一道确认，不无确认换掉用户内容（views/prompts-copilot.js 的 aiTake）
+    assert src.count("askConfirm({") == 19  # B1 本地书架「下架」+1；W1 提示词切走确认两处（改动中/新建未存）+2；W3 采纳草稿 +1；W4 导入两段（先确认导入、同名再问改名）+ 载入模板 +3
     # 确认 + 无删除端点（契约仅启停）→ 老版「停用两步 + 源删除两步」共减 2 处；
     # 其余 11 处（四个动作 + KB 设置 + 采纳入稿 + 素材删除 + 源两步删除等）不动。
     for action in ("handleAdapt", "handlePack", "handlePublish", "handleBatch"):
@@ -1945,7 +1969,7 @@ def test_material_draft_button_and_drafted_state() -> None:
 def test_material_routing_and_palette_entry() -> None:
     """P1：路由纳入 material（VIEWS 白名单+HALIAS 别名+hash 五参数恢复）+ ⌘K「跳转：素材库」。"""
     src = _shell_js()
-    assert "var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run'];" in src
+    assert "var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run','prompts'];" in src
     # [锚预算 2026-11-26 棘轮] 本锚与 test_hash_routing_is_complete 同串（其语料域 ⊆ 本测域，删重复不删检查面）。
     assert (
         "VAPI.material={enter:async function(route){\n"
@@ -2603,7 +2627,8 @@ def test_p1_view_file_names_canonical() -> None:
     # R4 #books 批（2026-11-18）+1 视图文件；PL-3 批 +plugins +plugin-run；
     # ARCH-1 批（2026-11-21）+article（原 tmpl 硬编码骨架外移——十一视图源）
     assert names == ["article", "books", "compose", "design", "insight", "material",
-                     "plugin-run", "plugins", "publish", "reader", "settings", "sources"], names  # W3 +reader
+                     "plugin-run", "plugins", "prompts", "publish", "reader", "settings",
+                     "sources"], names  # W3 +reader；W1 +prompts（提示词库）
 
 
 def test_p1_nav_badges_wired() -> None:
@@ -2842,7 +2867,7 @@ def test_design_nav_seven_views_and_routing() -> None:
     # M1 分域读取后，否向断言的检查域回到全产物并集（=单文件时代的
     # 等价语料）：退役文案/旧类名从任一产物回流都必须被抓到。
     all_src = _all()
-    assert "var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run'];" in src
+    assert "var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run','prompts'];" in src
     assert '<a class="nav-item" data-nav="design" href="#design">' in src
     assert '<span class="nav-label">视觉编辑</span>' in src
     assert "var DNAV=['sources','material','design','compose','publish','insight','settings'];" in src
@@ -3591,9 +3616,10 @@ def test_syn_ai_indigo_marker_and_zero_autowrite() -> None:
 
 def _gen_src() -> str:
     # matIngest 已随 2026-11-20 修红迁 core 段；UIX-3（2026-11-22）起 gen 族落
-    # material-media 子段——切片端标记改用同段 bindMatMedia（覆盖 gPaint/gGo/gAdopt 不变）
+    # material-media 子段——切片端标记改用同段 bindMatMedia（覆盖 gPDrop/gPaint/
+    # gGo/gAdopt 不变；D3 2026-11-29 起档位表读取函数 gPDrop 在 gPaint 之前）
     body = _mat_part("media")
-    return body[body.index("function gPaint("):body.index("function bindMatMedia(){")]
+    return body[body.index("function gPDrop("):body.index("function bindMatMedia(){")]
 
 
 def _src_of(start: str, end: str) -> str:
@@ -3609,10 +3635,13 @@ def test_g1_gen_panel_structure_and_entry() -> None:
     assert 'id="mat-gen-btn"' in s and "AI 生成图" in s
     assert 'class="btn gen-ai"' in s
     assert 'id="gen-panel"' in s and 'class="drawer"' in s
-    # 面板要件：prompt textarea / 尺寸 chips / 模型 chips / 生成+取消
+    # 面板要件：prompt textarea / 尺寸 chips / 档案下拉 / 生成+取消
+    # D3（2026-11-29）：两个无效模型芯片换成「档案」下拉（模型由档案决定）
     assert 'id="gen-prompt"' in s
     assert 'data-size="1024x1024"' in s and 'data-size="1536x1024"' in s
-    assert 'data-model=""' in s and 'data-model="Qwen-Image"' in s
+    assert 'data-model' not in s, "模型芯片应已移除（D3：模型由档案决定）"
+    assert '<select id="gen-profile" class="input" aria-label="媒体档案"></select>' in s
+    assert 'aria-label="尺寸与档案"' in s
     assert 'id="gen-run"' in s and 'id="gen-cancel"' in s
     assert 'id="gen-result"' in s
     # 青黛=AI 标记样式在产物 CSS 内
@@ -3641,13 +3670,30 @@ def test_g1_preview_is_server_temp_url_not_b64() -> None:
 
 
 def test_g1_generate_request_shape() -> None:
-    """G1 请求形状：prompt/size/confirm 恒在；model 走 params 透传（A-3 扩展位）。"""
+    """G1 请求形状：prompt/size/confirm 恒在；档案名走 profile 字段（D3 2026-11-29：
+    模型由档案决定，不再发 params.model——旧芯片值被档案 model 强制覆盖，按钮无效）。"""
     body = _gen_src()
     assert "var n=++gN,b={prompt:p,size:g.size,confirm:true}" in body
-    assert "if(g.model)b.params={model:g.model}" in body
+    assert "if(g.profile)b.profile=g.profile" in body
+    assert "params" not in body, "前端不再发送 params（模型走档案）"
+    assert "data-model" not in body
     assert "fetch('/api/action/generate_image'" in body
     # 取消用 AbortController + 序号守卫（丢弃迟到响应）
     assert "AbortController" in body and "n!==gN" in body
+
+
+def test_g1_profile_dropdown_from_settings_media_profiles() -> None:
+    """D3 档案下拉：选项来自设置面 ai.media（media_profiles/media_default 掩码面）；
+    只有一项也显示下拉（不折叠成静态标签）；未配置时给出可读空态。"""
+    body = _gen_src()
+    assert "((state.settings||{}).ai||{}).media" in body  # 数据面=设置面 media 子域
+    assert "m.profiles" in body and "m.default" in body
+    assert 'b.profile=g.profile' in body  # 生成请求携带所选档案
+    # 只有一项时仍渲染 <option>（ns.map 无长度门；仅零档案走空态分支）
+    assert "if(!ns.length)" in body and "ns.map(function(n)" in body
+    assert "（未配置媒体档案）" in body
+    # 选中态与切换：下拉 onchange 写 state.gen.profile
+    assert "$('gen-profile').onchange=function(){state.gen.profile=this.value;gPaint()}" in _mat_part("media")
 
 
 def test_g1_ai_generated_badge_and_source_line() -> None:
@@ -3985,16 +4031,21 @@ def test_books_search_subs_placeholder_and_engine_lamp() -> None:
 
 def test_m3_view_products_exist() -> None:
     """视图产物齐全且非空（core+views 拆分的物理证据；PL-3 批起 11 视图；
-    UIX-3 起 material 为三子段产物 material-core/drawer/media，单文件退役）。"""
+    UIX-3 起 material 为三子段产物 material-core/drawer/media，单文件退役；
+    提示词中心 W3（2026-11-30）起 prompts 同理两拆为 prompts-core/copilot）。"""
     expected = {"sources", "books", "compose", "design",
                 "publish", "insight", "article", "settings",
-                "plugins", "plugin-run", "reader"} | {"material-core", "material-drawer",
-                                                      "material-media"}
+                "plugins", "plugin-run", "reader"} | {"material-core",
+                                                      "material-drawer",
+                                                      "material-media",
+                                                      "prompts-core", "prompts-copilot",
+                                                      "prompts-io"}
     # ARCH-1：views/ 另有 <view>.html.js 骨架注入器（stem 带 .html 后缀）——排除
     actual = {p.stem for p in VIEWS_JS.glob("*.js")
               if not p.name.endswith(".html.js")}
     assert actual == expected, f"视图产物集合不符: {actual}"
     assert not (VIEWS_JS / "material.js").exists(), "单文件 material.js 应已退役"
+    assert not (VIEWS_JS / "prompts.js").exists(), "单文件 prompts.js 应已退役（W3 两拆；W4 三拆加 io）"
     for name in expected:
         assert (VIEWS_JS / f"{name}.js").stat().st_size > 1000, name
 
@@ -4053,9 +4104,13 @@ def test_m3_lazy_load_wiring() -> None:
         own = _mat_part("core") if view == "material" else _view_js(view)
         assert re.search(r"^function \w+\(", own, re.MULTILINE), view
         assert "import " not in own and "export " not in own
-    # UIX-3：material 懒加载链——首载 -core（VJS 映射），drawer/media 由 matPart 按需拉
-    assert "VJS={material:'material-core.js'}" in core
+    # UIX-3：material 懒加载链——首载 -core（VJS 映射），drawer/media 由 matPart 按需拉；
+    # 提示词中心 W3（2026-11-30）：prompts 同一条链——首载 prompts-core，AI 起草面板
+    # 由 VAPI.prompts.enter 里的 pmPart('copilot') 拉（进视图时装，不是首触才拉）
+    assert "VJS={material:'material-core.js',prompts:'prompts-core.js'}" in core
     assert "assets/views/material-'+name+'.js" in _mat_part("core")
+    assert "assets/views/prompts-'+n+'.js" in _view_js("prompts-core")
+    assert "await pmPart('copilot')" in _view_js("prompts-core")
 
 
 def test_all_negative_gate_covers_lazy_assets() -> None:
@@ -4460,7 +4515,7 @@ def test_r2_p1_3_engine_line_failure_linkage() -> None:
 def test_r2_p1_5_badge_titles_and_cleanup() -> None:
     """P1-5 badge 口径 + R2 清理收尾：三个 badge 位带 title 口径说明（素材=未读/
     发布=待审/源=异常源）；静态 #src-empty 退役后 JS 引用清零；README 视图数
-    对齐 12（含 reader）。"""
+    对齐 13（含 reader 与提示词视图）。"""
     src = _source()
     assert 'id="nav-badge-material"' in src and "未读" in src.split('id="nav-badge-material"')[1].split("</a>")[0]
     assert 'id="nav-badge-publish"' in src and "待审" in src.split('id="nav-badge-publish"')[1].split("</a>")[0]
@@ -4468,10 +4523,11 @@ def test_r2_p1_5_badge_titles_and_cleanup() -> None:
     # 清理：源视图 JS 不再引用静态空态节点
     vs = _view_js("sources")
     assert "$('src-empty')" not in vs and "src-empty-add" not in vs
-    # README 视图口径：12 个前端视图（reader 落册）
+    # README 视图口径：13 个前端视图（reader 落册 → 12；提示词中心 W1 加 prompts
+    # 视图 → 13，README 在 W4 文档批才同步——build_ui.EXPECTED_VIEWS 实数 13）
     readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
-    assert "12 个前端视图" in readme and "11 个前端视图" not in readme
-    assert "阅读面板" in readme
+    assert "13 个前端视图" in readme and "12 个前端视图" not in readme
+    assert "阅读面板" in readme and "/ 提示词" in readme
 
 
 def test_r3_join_creation_button_rendered() -> None:
@@ -4567,7 +4623,12 @@ def test_progressive_search_batch_anchors() -> None:
     assert 'data-rd="loadtoc"' in src and "function rdLoadToc(){" in src
     assert "开始阅读 · 取目录" in src
     # ⑤ 返回列表：书模式显式返回按钮
-    assert "返回列表" in src and "data-rd=\"close\"" in src
+    # 2026-11-29 瘦身：rdTop（死代码，0 引用）删除后，该按钮的唯一载体是
+    # reader.html 的静态骨架 #rd-back；ui.js 只负责按模式显隐——断言随之改指
+    # 真实载体（原断言靠死代码里的字符串通关，属误绿）。显隐那一行不另设锚：
+    # 它属实现文本（test_anchor_budget 棘轮只降不升），且 e2e 已按书模式点进
+    # 目录（test_studio_view_snapshots_e2e.py:191）走真渲染面。
+    assert 'id="rd-back" data-rd="close"' in s and "返回列表" in s
 
 
 def test_progressive_search_backend_contract() -> None:
@@ -4708,7 +4769,7 @@ def test_reader_pane_unhides_view_read_host() -> None:
     src = _view_js("reader")
     open_seg = src[src.index("function rdOpen(kind,data){"):src.index("function rdClose(now){")]
     assert "var host=$('view-reader');if(host)host.hidden=false;" in open_seg
-    close_seg = src[src.index("function rdClose(now){"):src.index("function rdTop(){")]
+    close_seg = src[src.index("function rdClose(now){"):src.index("function rdApply(){")]
     assert "var host=$('view-reader'),hideHost=function(){if(host)host.hidden=true;};" in close_seg
     # 两条路径（同步关 / 过渡后关）都复原
     assert close_seg.count("hideHost();") == 2

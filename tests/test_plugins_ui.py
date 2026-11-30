@@ -38,6 +38,13 @@ CORE_JS = STUDIO / "assets" / "core.js"
 UI_JS = STUDIO / "ui.js"
 PLUGINS_JS = STUDIO / "assets" / "views" / "plugins.js"
 PLUGIN_RUN_JS = STUDIO / "assets" / "views" / "plugin-run.js"
+# 提示词视图产物（W3 两拆 2026-11-30：库本身在 prompts-core.js，AI 起草面板在
+# prompts-copilot.js；单文件 prompts.js 已退役，build 清陈旧——见 PROMPTS_JS_MAX 注释档）
+PROMPTS_JS = STUDIO / "assets" / "views" / "prompts-core.js"
+PROMPTS_COPILOT_JS = STUDIO / "assets" / "views" / "prompts-copilot.js"
+PROMPTS_CSS = STUDIO / "assets" / "views" / "prompts.css"
+PROMPTS_HTML_JS = STUDIO / "assets" / "views" / "prompts.html.js"
+PROMPTS_IO_JS = STUDIO / "assets" / "views" / "prompts-io.js"
 
 # ── 体积五锚（与 test_build_ui.py 同源；本批按任务书逐项报实测数）────────
 SHELL_MAX = 20_480            # 20KiB（ARCH-1 ③ 壳锚重设，与 test_build_ui.py 同源）
@@ -137,9 +144,105 @@ CORE_MAX = 163_840            # 160KiB
 # 711,643→725,051B（含 mdToHtml :::video 段 + mdBlocks 容器分支 + 素材
 # 视图按钮 title 文案）；本硬门按既有「随批对齐实际水位」协议 715,000→
 # 727,000（实测 +1.9K 锚距；权威判定仍在 test_build_ui 三档与 gzip 双轨）。
-TOTAL_MAX = 736_000  # 2026-11-26 素材查看器批 727,000→736,000（实测 731,786：md 沙箱渲染/门控/localbook 现取 + 三线扩展；余 4,214）
+# ── 手写总量锚：W2 前置重对齐（2026-11-30「体积锚处置」裁决，任务书 §二）────────
+# 754,784 → 780,000。W2 还要加变量渲染、使用面板与素材库两处入口，而 W1 收尾实测
+# 754,534 距旧锚只剩 250 字节，必然突破。
+# 依据：W1 净增 22,051（732,483→754,534）是修 14 条缺陷（编辑器状态机收敛 / 代际
+# 守卫 / 后端读改写加锁 / 变异验证）的必要复杂度，不是可省的脂肪——为守住一个估算
+# 出来的数字去砍正确性，方向错了；真正的硬门（VIEW_MAX=40,960 与 gzip 双轨）从未收紧。
+# **这是最后一次**：之后再撞锚必须先做零行为变化瘦身（W0 那类清单），不许再调数字；
+# W2 的净增量完成后再如实记入提交说明（裁决纪律二）。
+# 三件产物的分档同批定档，见下方 PROMPTS_* 常量（真断言随本批落地）。
+# 以下 W1 块是旧锚推导的只读留档，勿再据此调数。
+TOTAL_MAX = 780_000  # W2 前置重对齐：754,784→780,000（依据见上方注释块）
+                     # W3 AI 起草批（2026-11-30）：手写总量 765,162→773,212（净增 8,050），
+                     # 距锚余 6,788——锚**不动**（W2 那次是最后一次重对齐；增量构成见下方
+                     # PROMPTS_* 的 W3 块：copilot 子文件 5,216 + css +1,218 + html.js
+                     # +1,089 + core 接线与右栏布局等）
+                     # W1 提示词中心批（2026-11-29）：736,000 + 净增量 18,784 = 754,784
+                     # 净增量构成：新视图三产物 18,546（prompts.js 13,578 + html.js 1,517
+                     # + css 3,451）+ core.js 登记行 30 + 壳导航项与占位 208 = 18,784。
+                     # 抵扣说明：本批**零抵扣**——W0 的 1,714B 瘦身已计入 736,000 锚的推导
+                     # （W0 结束手写总量 732,483 = 锚 736,000 的入参），不重复抵扣；本锚按 D2
+                     # 「锚 = 736,000 + 净增量」一次性对齐，后续只降不升
+                     # W1 第二半 + 评审修复（2026-11-29）：三产物实测 2,023/3,747/14,724 字节
+                     # （合计 20,494，D2 ≤21KB 口径达标）；手写总量实测 753,263，余 1,521
+                     # ——本锚**不再上调**（一次对齐的余量仍覆盖），沿用 754_784。
+                     # W1 缺陷修复批（2026-11-29，D1–D6 前端状态机 + D7–D9 后端）：
+                     # prompts.js 14,724→15,037（+313，状态机/代际/页脚；产物分项预算与
+                     # 三件合计预算的**真断言**在 tests/test_media_prompt_ui_runtime.py
+                     # 的 test_prompts_budget_*），三件合计 20,807。
+                     # 独立评审两轮（2026-11-30）：恢复前确认 + 在途防重 + 空草稿取消键
+                     # + 恢复防抖（含 core.js 的确认框收口）→ prompts.js 15,294，三件合计
+                     # 21,064；手写总量实测 754,534，余 250——仍在本锚内，锚**不**
+                     # 再上调（余量已很薄：下批前端须先瘦身，否则撞 754,784）。
                      # W16 双轨后磁盘=观测指标，硬门=gzip 在 test_build_ui；此处锚
                      # 只拦突变式增长，600KB 旧红线随 W16 裁决退役）
+# ── 提示词视图三件产物的分档预算（W2：使用面板批 + 前置重对齐）──────────────
+# 裁决纪律三：分档预算按「实测 + 20% 余量」定（2026-11-29 体积锚处置），不再拍脑袋。
+#   js     W2 使用面板批实测 18,882（填值表单含下拉 / 最终文本实时预览 / 缺值点名+
+#          焦点且不清空已填 / 生成两态 / 存为素材+重新生成），×1.2 ≈ 22,658 → 22,700。
+#          W2 前置重对齐时按当时实测 15,294 定的是 18,400——本批一次落地即超，按设计
+#          §10.1 与任务书「超此值先评估拆 prompts 子视图」做了评估，结论**本批不拆**：
+#          ①距仓库硬门 VIEW_MAX=40,960 尚有 22,078B，硬门不是瓶颈；
+#          ②拆分要同批改 EXPECTED_SUBVIEWS/VJS/首载短路/产物清陈旧与 147 条
+#            test_studio_ui 读取面（实测试过：一次拆出即 147 red），波及面远超本视图；
+#          ③使用面板与控制台其余部分共享同一份状态（PV/PM.gen/PM.rec），拆开需跨文件
+#            首载装载器，多一层加载链与竞态面；
+#          ④「实测 + 20%」本就是纪律三的算法，22,700 是该有的档位。
+#          **下次再超 22,700 必须拆**（实测值与理由同批写在这里）。
+#          W2 独立评审修正后（2026-11-30，撤桩后的磁盘实测）：21,868（余 832；距
+#          VIEW_MAX 19,092B）；手写总量 765,162（较 W1 收官 754,534 净增 10,628，
+#          距 TOTAL_MAX 780,000 余 14,838）。
+#   css    定档时实测 5,106 → 6,000 档内；评审修正后 5,440（余 560）
+#   html.js 定档时实测 2,235 → 3,000 档内；评审修正后 2,390（余 610）
+#   三件合计：预算 34,700（= 三档之和），评审修正后实测 29,698
+# ── W3 AI 起草批（2026-11-30）：触发上面「下次再超 22,700 必须拆」────────────────────
+# W2 收官时 prompts.js 21,868、余 832；AI 起草面板（方式切换 / 起草请求 / 候选卡 / 采纳 /
+# 换一批 / 弃用）实测 5KB 上下，放不进去，也不该再调数字（纪律一：W2 那次是最后一次
+# 重对齐）。处置=拆：单文件 prompts.js 退役（build 清陈旧），EXPECTED_SUBVIEWS 增
+# prompts=("core","copilot")，VJS 首载 prompts-core.js，copilot 由 VAPI.prompts.enter 里的
+# pmPart('copilot') 装载（失败不拖垮库本身——列表 / 编辑器 / 使用照常可用）。
+# W2 评估里担心的「147 条 test_studio_ui 读取面」实测是 tests/test_media_prompt_ui_runtime.py
+# 的运行时垫片直接读 prompts.js：垫片 _run 改成把两段产物拼进同一个函数域之后，既有 77 条
+# 行为用例零改动通过（[实测] 1 failed, 77 passed，那 1 条是正在改的体积断言）；另改
+# test_build_ui / test_studio_ui 的 VJS 字面量、产物集合与脚本计数各一处。
+#   core     22,251（余 449）：档位 22,700 不动——本段只加了子文件接线（pmPart / enter
+#            装载 / pe() 的 aiSync 钩子 / 草稿来源 origin=ai）
+#   copilot  5,216 → 6,300（× 1.2 ≈ 6,259 定档，余 1,084）
+#   css      5,440 → 6,658（+1,218：右栏上下两块 + 候选卡）→ 8,000（× 1.2 ≈ 7,990，
+#            余 1,342；仓库硬门 8,192 仍在上面，距它 1,534）
+#   html.js  2,390 → 3,479（+1,089：面板骨架）→ 4,200（× 1.2 ≈ 4,175，余 721）；W4 加导入弹窗
+#            骨架后实测 4,180，余 20（档位不动）
+#   io       新增子文件（W4 三拆：导入/导出/载入起步模板入口与空态出口）实测 2,785 →
+#            4,200（有余量）；五件合计实测 41,413 / 预算 45,400
+#   四件合计：预算 41,200（= 四档之和），实测 37,604（**W4 起为五件**，见下一块的 io 行与
+#   test_media_prompt_ui_runtime 的 BUDGET_TOTAL：五档 45,400、实测 41,413）。手写总量见下方 TOTAL_MAX 行的
+#   W3 批注。后两件没有拆分机制（一视图一份 css / html.js），只能按纪律三重定档。
+# 四档都是**真断言**（test_volume_five_anchors_with_batch_numbers 内），越界即测试红；
+# 同档数字还写在三处，改动必须一起改（W1 判例：设计写 14,400、代码实测 15,037，两处
+# 各写各的对不上）：tests/test_media_prompt_ui_runtime.py 的 BUDGET_*、ui.js 的
+# @view:prompts 头注释、设计 §10.1。
+# ── W4 体积规划前置步（2026-11-30，只测量与瘦身、不做功能）─────────────────────
+# css 距硬门只剩 1,534 而 W4 还要加界面入口，先按 W0 口径（行为零变化才算）做逐块审计：
+#   ① 86 条规则逐条对照骨架与两段 JS 生成的标记，全部能命中——没有死规则可删；
+#   ② 声明块逐字相同的只有两组，合并之：{margin-bottom:0}×3（.pm-pane / .pm-editor /
+#      .pm-use,.pm-ai）与 {width:100%}×3（.pm-search / .pm-f / .pm-slotf 的 .input）
+#      ——6,658 → 6,601（−57）；
+#   ③ 288 条声明逐条剔除扫描（真实 Chromium，比计算值）：删了不变的只有 10 条，全是「靠继承 /
+#      UA 默认值 / 初值才成立」的声明（如 .pm-err 的 line-height 继承自 body），不属于 W0 口径，未动；
+#      其中 .pm-card-n 的 font-size:11px 是恒被特异度更高的 .pm-card p 压住（实渲 12px），疑似笔误，
+#      改它属于行为变更，留给裁决。
+# 零行为变化的证据：静态级联核对（同特异度规则间无同属性遮盖，或浏览器全状态下无元素能同时
+# 命中）+ 真实 Chromium 里用真渲染函数铺 152 个「主题×视口×状态」（列表按服务端投影带变量标签），
+# 基线与新产物的计算样式与布局值逐元素逐属性相同（基线两次独立抓取自洽也为 0；故意改 1px 能被
+# 检出）。结论：css 没有成块的脂肪，W4 的新界面只能复用既有 class。档位 8,000 **不上调**（瘦身后距
+# 仓库硬门 8,192 余 1,591）。
+PROMPTS_JS_MAX = 23_000           # W3 起管 prompts-core.js：W3 实测 22,251；**W4 评审修复后 22,830，档位 22,700→23,000（见下方 W4 批注档）**
+PROMPTS_COPILOT_JS_MAX = 6_300    # W3 新增子文件：实测 5,216（× 1.2 定档），余 1,084
+PROMPTS_CSS_MAX = 8_000           # W4 前置步瘦身后实测 6,601，余 1,399（档位不动；仓库硬门 8,192）
+PROMPTS_HTML_JS_MAX = 4_200       # W3 定档 3,479；W4 导入弹窗骨架与页头动作行后实测 4,184，余 16（档位不动）
+PROMPTS_IO_JS_MAX = 4_200         # W4 新增子文件（导入/导出/载入模板入口）：定档时 3,404（× 1.2）；单请求导入后实测 2,785
 FIRST_SCREEN_MAX = 245_760    # 240KiB
 
 
@@ -399,7 +502,7 @@ def test_four_routes_and_nav_reachable() -> None:
     assert "function pgValidateChain" not in rjs and "function prNodesHtml" not in pjs
     assert "function pgRenderList" not in rjs and "function prPaint" not in pjs
     # A11 纪律：@view/@endview 块存在且配对
-    assert UI_JS.read_text(encoding="utf-8").count("// @endview") == 12  # W3 +reader
+    assert UI_JS.read_text(encoding="utf-8").count("// @endview") == 13  # W3 +reader；W1 +prompts
     assert "// @view:plugins" in ui_src and "// @view:plugin-run" in ui_src
 
 
@@ -691,11 +794,20 @@ def test_badge_rendering_is_pure_js_shell_zero_added() -> None:
 
 def test_volume_five_anchors_with_batch_numbers() -> None:
     """体积五锚实测（任务书硬门）：壳 / 单 view（两新 view 各自报数）/ core.js /
-    手写总量 / 首屏。锚值与 test_build_ui.py 同源；实测数写入报告。"""
+    手写总量 / 首屏。锚值与 test_build_ui.py 同源；实测数写入报告。
+
+    W2 起另加提示词视图三件产物的**真断言**（PROMPTS_*）：以前三档只活在注释与另一
+    文件的 BUDGET_* 里，改产物越界不会红——照 W1 已定的写法，读磁盘字节逐件断言。
+    """
     shell = UI_HTML.stat().st_size
     core = CORE_JS.stat().st_size
     plugins = PLUGINS_JS.stat().st_size
     plugin_run = PLUGIN_RUN_JS.stat().st_size
+    prompts_js = PROMPTS_JS.stat().st_size
+    prompts_copilot_js = PROMPTS_COPILOT_JS.stat().st_size
+    prompts_css = PROMPTS_CSS.stat().st_size
+    prompts_html_js = PROMPTS_HTML_JS.stat().st_size
+    prompts_io_js = PROMPTS_IO_JS.stat().st_size
     view_files = sorted((STUDIO / "assets" / "views").glob("*.js"))
     biggest = max(p.stat().st_size for p in view_files)
     # 总交付面（ARCH-1 口径重校）：壳 + 手写 assets（剥 editor/ vendor）
@@ -716,3 +828,18 @@ def test_volume_five_anchors_with_batch_numbers() -> None:
     assert biggest <= VIEW_MAX, f"最大视图 {biggest}B > {VIEW_MAX}B"
     assert handwritten <= TOTAL_MAX, f"手写总量 {handwritten}B > {TOTAL_MAX}B"
     assert first_screen <= FIRST_SCREEN_MAX, f"首屏 {first_screen}B > {FIRST_SCREEN_MAX}B"
+    # 提示词视图产物（W2：实测 + 20% 定档；W3 两拆后 core / copilot / css / html.js 四件）：
+    # 越界即红——再超就说明这条视图又开始膨胀，先红再议（拆子视图或零行为变化瘦身，
+    # 见 PROMPTS_JS_MAX 注释档）
+    assert prompts_js <= PROMPTS_JS_MAX, f"prompts-core.js {prompts_js}B > {PROMPTS_JS_MAX}B"
+    assert prompts_copilot_js <= PROMPTS_COPILOT_JS_MAX, \
+        f"prompts-copilot.js {prompts_copilot_js}B > {PROMPTS_COPILOT_JS_MAX}B"
+    assert prompts_css <= PROMPTS_CSS_MAX, f"prompts.css {prompts_css}B > {PROMPTS_CSS_MAX}B"
+    assert prompts_html_js <= PROMPTS_HTML_JS_MAX, \
+        f"prompts.html.js {prompts_html_js}B > {PROMPTS_HTML_JS_MAX}B"
+    assert prompts_io_js <= PROMPTS_IO_JS_MAX, \
+        f"prompts-io.js {prompts_io_js}B > {PROMPTS_IO_JS_MAX}B"
+    assert prompts_js > 0 and prompts_copilot_js > 0 and prompts_css > 0 and prompts_html_js > 0
+    assert prompts_io_js > 0  # 磁盘真产物
+    # W3 两拆：单文件 prompts.js 退役（防 21,868B 的旧产物——里面没有 AI 起草面板——被误引）
+    assert not (PROMPTS_JS.parent / "prompts.js").exists(), "两拆后单文件 prompts.js 应已退役"

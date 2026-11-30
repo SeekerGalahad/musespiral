@@ -75,6 +75,60 @@ def _chars_in(messages: list[dict[str, str]]) -> int:
     return total
 
 
+def _cache_key_for(
+    messages: list[dict[str, str]],
+    *,
+    task: str,
+    temperature: float,
+    template: str | None,
+    profile: str | None,
+    model: str | None,
+) -> tuple[str, str]:
+    """这次调用的缓存 key 与生效档案名 → `(key, profile_name)`。
+
+    抽成单一实现：`chat_policed` 写/读它，`drop_cached` 删它——两处各算一份公式，
+    删就会删错 key（删不掉等于坏产出永久缓存）。五元组口径见 `cache.py` 模块头。
+    """
+    profile_name = profile or resolve_profile_name(task)
+    # 缓存 key 的档案分量：有 model 覆盖时折入 `<档案>@<model>`（同档案换模型
+    # 必须 miss）；无覆盖时保持原口径（既有缓存条目全套 key 不变）
+    key_profile = f"{profile_name or ''}@{model}" if model else profile_name
+    template_value = template if template is not None else load_override(task)
+    key = cache_mod.cache_key(
+        task=task,
+        profile=key_profile,
+        temperature=temperature,
+        template_sha_value=cache_mod.template_sha(template_value),
+        prompt_sha_value=cache_mod.prompt_sha(messages),
+    )
+    return key, profile_name
+
+
+def drop_cached(
+    messages: list[dict[str, str]],
+    *,
+    task: str,
+    temperature: float = 0.6,
+    template: str | None = None,
+    profile: str | None = None,
+    model: str | None = None,
+) -> bool:
+    """删掉「这次调用」对应的缓存条目 → 是否真的删了。
+
+    **为什么需要它**：gateway 只看得见 chat() 返回的**文本**，看不见这个消费方
+    要不要它（本模块不持业务知识，D2）。于是「AI 回了一段散文而不是约定的 JSON」
+    这类**产出不可用**的回复在 ⑤ 照样进缓存——之后同一请求（同一想法、同一档案、
+    同一模板）再点「重试」恒命中同一条坏稿、真模型一次都不再调，只能靠「换一批」
+    绕过去。消费方**校验失败后**调本函数把这条坏稿删掉，重试才真的重问。
+    参数与 `chat_policed` 同名同义（必须逐项一致，否则 key 对不上、删了个空）。
+    """
+    key, _profile = _cache_key_for(
+        messages, task=task, temperature=temperature,
+        template=template, profile=profile, model=model,
+    )
+    return cache_mod.forget(key)
+
+
 def chat_policed(
     messages: list[dict[str, str]],
     *,
@@ -118,20 +172,12 @@ def chat_policed(
     命中缓存时**不查预算、不调 chat、不写缓存**，只记一行 `cache_hit:true`
     计量（不出账）；未命中则对账 → 调用 → 出账 → 写缓存。
     """
-    profile_name = profile or resolve_profile_name(task)
-    # 缓存 key 的档案分量：有 model 覆盖时折入 `<档案>@<model>`（同档案换模型
-    # 必须 miss）；无覆盖时保持原口径（既有缓存条目全套 key 不变）
-    key_profile = f"{profile_name or ''}@{model}" if model else profile_name
     # 生效模板：调用方显式传入 > 覆盖文件（gateway 无内置缺省知识，见参数注）
     template_value = template if template is not None else load_override(task)
     template_digest = cache_mod.template_sha(template_value)
-    prompt_digest = cache_mod.prompt_sha(messages)
-    key = cache_mod.cache_key(
-        task=task,
-        profile=key_profile,
-        temperature=temperature,
-        template_sha_value=template_digest,
-        prompt_sha_value=prompt_digest,
+    key, profile_name = _cache_key_for(
+        messages, task=task, temperature=temperature, template=template,
+        profile=profile, model=model,
     )
     stamp = now if now is not None else _now_iso()
     chars_in = _chars_in(messages)

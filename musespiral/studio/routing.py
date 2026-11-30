@@ -37,6 +37,11 @@ from .localbook_actions import (  # B1 本地书籍（2026-11-26，契约 §3.27
     _localbook_toc_payload,
 )
 from .media_actions import _media_preview_response  # G1 文生图：预览字节流（A-2）
+from .media_prompt_actions import (  # W1 提示词中心（2026-11-29）：两读面 + W4 导出
+    _prompt_payload,
+    _prompts_export_payload,
+    _prompts_payload,
+)
 from .payload import (
     _annotations_payload,
     _article_body_payload,
@@ -236,6 +241,16 @@ _GET_ROUTES = _RouteSet(
             # GET 42→44（动态三族另计）。
             "/api/plugins",
             "/api/pipelines",
+            # W1 提示词中心（2026-11-29，正典=《musespiral-提示词中心-功能与
+            # 后端设计-2026-11-29》§6.1/§6.5）：提示词库两读面——列表（筛选/
+            # 搜索/排序）与单条详情（含全部版本）。精确路由（id 走 query，
+            # 与 /api/localbook 同形——本地固定 id 面无需动态段）。GET 56→58。
+            "/api/prompts",
+            "/api/prompt",
+            # W4 导入导出与起步模板（2026-11-30，同上 §6.1/§3.1 F7）：导出读面——
+            # 全库或 ?ids= 指定的记录 → {schema, exported_at, items}（与导入同一种
+            # JSON）。精确路由（ids 走 query）。GET 58→59。
+            "/api/prompts/export",
             "/asset",  # 预览图片（§15.1 预览所需；仅图片白名单 + root 内）
         }
     ),
@@ -328,6 +343,13 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_ai_budget_payload(ctx))
     if path == "/api/media/preview":
         return _media_preview_response(ctx, query)
+    # W1 提示词中心（2026-11-29，契约 §6.1）：库清单 + 单条详情
+    if path == "/api/prompts":
+        return 200, _JSON_CTYPE, _json_bytes(_prompts_payload(ctx, query))
+    if path == "/api/prompts/export":  # W4：导出（全库或 ?ids=）
+        return 200, _JSON_CTYPE, _json_bytes(_prompts_export_payload(ctx, query))
+    if path == "/api/prompt":
+        return 200, _JSON_CTYPE, _json_bytes(_prompt_payload(ctx, query))
     # R0 书源功能（契约 §3.9）：四读面
     if path == "/api/booksource":
         return 200, _JSON_CTYPE, _json_bytes(_booksource_payload(ctx, query))

@@ -220,6 +220,27 @@ def stats() -> dict[str, Any]:
     }
 
 
+def forget(key: str) -> bool:
+    """删掉单个条目 → 是否**真的删掉了一条存在的条目**（缺失 / 坏 key → False，不抛）。
+
+    消费方校验产出、发现不可用之后调它（`gateway.drop_cached` 的落点）：缓存是派生
+    状态，删一条与 LRU 淘汰同一语义，只是理由从「太久」换成「这条不能用」。
+    先判存在再 unlink：`missing_ok=True` 对不存在的路径是静默成功，只靠「删完还在不在」
+    判会把「本来就没有」报成删掉了。
+    """
+    try:
+        path = entry_path(key)
+    except ValueError:
+        return False
+    try:
+        if not path.exists():
+            return False
+        path.unlink()
+    except OSError:
+        return False
+    return not path.exists()
+
+
 def clear() -> int:
     """全清缓存目录，返回删除条目数（**零副作用**：删的是派生状态非资产）。"""
     entries = _iter_entries()

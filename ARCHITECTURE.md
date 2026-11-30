@@ -1,6 +1,6 @@
 # 架构
 
-> 本文写给要改核心代码的贡献者。五个部分：分层、插件系统、AI 裁决、语义搜索、前端，最后是端到端数据流。
+> 本文写给要改核心代码的贡献者。六个部分：分层、插件系统、AI 裁决、语义搜索、提示词中心、前端，最后是端到端数据流。
 > 所有分层规则不是文档口号——`tests/test_architecture.py` 用 AST 扫描强制执行，违例直接红。
 
 ---
@@ -37,7 +37,7 @@ musespiral/
 │                  #   子包：materials/(7 簇) pipeline/(7 簇) agent/(4 簇)
 │                  #         compose/ publish/(7 服务，W2-2 2026-11-24)
 │                  #   旧路径保留薄 facade（消费方零改动，facade 对拍门锁全集）
-├── core/          # 纯逻辑，14 个子包 + article.py 等纯逻辑模块
+├── core/          # 纯逻辑，16 个子包 + article.py 等纯逻辑模块
 ├── infra/         # 外部交互（ai/ 网关、fetcher、embedding、wechat、storage）
 ├── platforms/     # 发布平台适配
 ├── jobs/          # 后台任务
@@ -124,7 +124,19 @@ services/search_service.py    编排：向量索引落盘 + 三路合并 + 增�
 
 ---
 
-## 五、前端：壳 + 懒加载 + 三步链
+## 五、提示词中心：记录即文件，AI 只出草稿
+
+图像提示词不再是生成面板里的一次性文本，而是**可版本化的记录**：一条一个 JSON 文件（`~/.musespiral/media_prompts.d/<id>.json`，布局见 [docs/DATA_LAYOUT.md](docs/DATA_LAYOUT.md)），正文里的 `{{变量}}` 在使用时填值。四层落点与全仓同构——`core/prompts/` 是纯逻辑（`model` 校验与上限、`slots` 变量查找与渲染、`versions` 追加/恢复/差异、`dialects` 方言表、`generate` 生成计划、`transfer` 导入导出与冲突规划、`copilot_schema` LLM 返回结构校验；零 I/O、零时钟）；`infra/media_prompt_store.py` 管目录读写、原子写与路径收敛（id 必须是 kebab 形态才拼路径），并经 `importlib.resources` 读随包的起步模板；`services/media_prompt_service.py` 编排增删改查、统计、导入导出与载入模板，`media_prompt_copilot.py` 起草与打磨，`media_gen_service.py` 的预览/采纳按 `prompt_id` 给记录记账；HTTP 面在 `studio/media_prompt_actions.py`（`generate_image` 与 `prompt_from_preview` 两个动作在 `studio/media_actions.py`）。
+
+**写严读宽，写路径串行。** 记录文件是人工可编辑的 JSON：读侧先归一、坏文件跳过（读面永不因脏数据 500）；写侧先按原值严校验（`model.validate_record`）再落盘，任一项不合法整条拒。所有「读整条 → 改 → 整份写回」的写路径（保存 / 删除 / 星标 / 恢复 / 统计 / 导入 / 载入模板）由模块级 `RLock` 串行——Studio 是 `ThreadingHTTPServer`，同一 tick 的连点会撞上同一个临时文件。版本链是追加式的（上限 50 版，超出时最旧一版出列并回报），恢复旧版也是追加一版。导入**要么全进、要么一条不进**：先逐项校验、再规划冲突（id 已被盘上的文件占用即冲突，跳过或改名成 `foo-2`）、最后才落盘；导出与导入是同一种 JSON。导入的校验与保存**不同宽**：结构 / 类型照严，但 title / notes / body / negative 的**长度上限放行**（`validate_record(lax_limits=True)`）——否则一份人工编辑过、正文超过 8,000 字的记录导出后再导入会被整批拒，「用导出的 JSON 找回」就不成立；这类内容进库后，下一次保存会被写侧拦下并要求处理。
+
+**两条专属红线，都有机器门。** ① **记录只存档案键，不存模型名**（`params` 白名单只有 `size` / `profile`）。方言守门禁的子串表里有 `qwen`，而「Qwen-Image」这类图像模型名天然命中——所以 `core/prompts/` **刻意不进** `DIALECT_SCAN_DIRS`（方言表里的模型名前缀是数据），起草/打磨模板所在的 `services/media_prompt_copilot.py` 则**登记在** `DIALECT_SCAN_FILES`：模板里只说「图像生成模型」，模型差异以「方言说明」的形式作为数据拼进用户消息。负向提示发不发由方言表三态决定（`supported` / `unsupported` / `unknown`，只有 `supported` 才发），记录里的负向文本一律照存，换模型可复用。② **AI 起草与打磨只回草稿、不写库**——§三「AI 给建议，人做决定」的落点：`prompt_copilot` 返回候选与改进点，采纳只是放进编辑器，入库只发生在用户点保存（`prompt_save`）；「换一批」与打磨走 `bypass_cache()`，带反馈的再生成若命中缓存等于没重做。
+
+**接口与前端。** 写动作一律 `POST /api/action/prompt_*` 且带 `confirm:true`（保存 / 删除 / 星标 / 恢复 / AI 起草 / 从预览回填 / 导入 / 载入起步模板），形参错 400、业务失败 200 `{ok:false, error}`；读面三条：`GET /api/prompts`、`GET /api/prompt`、`GET /api/prompts/export`。路由面由 `tests/test_architecture.py` 的契约锁守（`CONTRACT_GET_EXACT` / `CONTRACT_POST_EXACT`），行为测试在 `tests/test_media_prompt_{core,service,http,copilot}.py`。前端是一个懒加载视图 `prompts`（见 §六），按职责拆成两段子文件：`prompts-core.js` 是库本身（列表 / 编辑器 / 版本 / 使用面板），`prompts-copilot.js` 是 AI 起草面板，进入视图时按需装载、失败不拖垮库本身（`scripts/build_ui.py` 的 `EXPECTED_SUBVIEWS`；W4 增第三段 `io`）。素材库生成面板与它互通：「从提示词库选」一条带进生成，生成后的预览也可「存为提示词」回填成一条记录（`source.origin="history"`）。导入 / 导出 / 载入起步模板的界面入口在视图头部与空态（`导入` `导出` `载入起步模板`）：导出下载整库信封；导入选文件后由 `askConfirm` 两段确认（先确认导入，取消即返回、不发请求；列表里有同名 id 时再问要不要改名导入，取消=同名跳过、其余照导）；载入模板幂等。这部分代码在第三个子文件 `prompts-io.js`，点按钮时才装载——库本身不背这份字节。
+
+---
+
+## 六、前端：壳 + 懒加载 + 三步链
 
 **零外部依赖**：无 CDN、无构建链（构建是纯 Python）、无 npm。产物由 `scripts/build_ui.py` 从源文件纯函数生成（连跑两次字节一致），零外联在构建期机器断言（壳中 `<script src>` / `<link href>` 必须以 `assets/` 开头，http(s) 引用直接拒——防被改成 CDN）。
 
@@ -142,11 +154,11 @@ services/search_service.py    编排：向量索引落盘 + 三路合并 + 增�
 2. `assets/views/<view>.html.js` —— `innerHTML` 填充壳里的空占位 `<section>` + `__onViewHtml` 补装钩子
 3. `assets/views/<view>.js` —— 该视图的 `render*` / `bind<View>()`
 
-首屏视图 `publish` 的 HTML 与样式直接内联进壳，不触发懒加载。11 个视图，体积有锚（`tests/test_build_ui.py`：一级硬门=首屏、二级=单产物上限、三级观测=总量增长率）。脚本全部扁平全局零 import，视图块用 `// @view:<name> … // @endview` 注释圈出，构建器按标记拆分。
+首屏视图 `publish` 的 HTML 与样式直接内联进壳，不触发懒加载。13 个视图，体积有锚（`tests/test_build_ui.py`：一级硬门=首屏、二级=单产物上限、三级观测=总量增长率）。脚本全部扁平全局零 import，视图块用 `// @view:<name> … // @endview` 注释圈出，构建器按标记拆分。
 
 ---
 
-## 六、端到端数据流
+## 七、端到端数据流
 
 ```
 外部源 ──→ 素材池 ──→ 创作 ──→ 发布 ──→ 反哺 ─┐

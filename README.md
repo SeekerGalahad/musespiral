@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-3483%20passed-success.svg)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4146%20passed-success.svg)](tests/)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 
 **视频 / 音频 / 字幕 / 文档 / 网页 / 书籍 → 转写切片 → 结构化成稿 → 多平台发布 → 反哺回素材库**
@@ -157,17 +157,17 @@ pip install faster-whisper
 # 可选：文档提取（PDF/DOCX，约 7MB）
 pip install pdfplumber python-docx
 
-pytest -q   # 3483 passed, 1 skipped
+pytest -q   # 4146 passed, 3 skipped
 ```
 
-启动本地工作台（12 个视图，Studio 只绑 127.0.0.1，数据不出本机）：
+启动本地工作台（13 个视图，Studio 只绑 127.0.0.1，数据不出本机）：
 
 ```bash
 musespiral studio --root tests/fixtures/studio_demo
 # → http://127.0.0.1:8766
 ```
 
-视图：发布中心 / 素材库 / 书籍 / 视觉编辑 / 创作工坊 / 洞察 / 源中枢 / 设置 / 文章详情 / 插件清单 / 流水线运行 / 阅读面板
+视图：发布中心 / 素材库 / 书籍 / 视觉编辑 / 创作工坊 / 洞察 / 源中枢 / 设置 / 文章详情 / 插件清单 / 流水线运行 / 阅读面板 / 提示词
 
 ---
 
@@ -303,8 +303,8 @@ musespiral 不与它们竞争单项能力，而是**把「素材 → 成稿 → 
 
 **Beta**。核心链路已跑通：
 
-- **3483 个测试通过**（1 个 e2e 需真机凭证，默认跳过）
-- 12 个插件、12 个前端视图
+- **4146 个测试通过**、3 个跳过（本地样本与参考仓缺席，及一条由集成轮真链路覆盖的降级分支）
+- 12 个插件、13 个前端视图
 - 真实素材验证：513 秒中文讲座 → 221 段转写 → 8 关键帧 → 带时间戳锚的图文稿 → 素材库
 - 发布链路真机验证：Markdown → 审核 → 图片上传 → 公众号**草稿创建成功**
 

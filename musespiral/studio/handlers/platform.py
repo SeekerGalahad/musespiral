@@ -45,6 +45,16 @@ from ..media_actions import (  # G1 文生图（2026-11-17 调研 §四/§七）
     _action_adopt_generated,
     _action_generate_image,
     _action_media_verify,
+    _action_prompt_from_preview,  # W2（2026-11-30 契约 §6.1）：预览 → 提示词记录
+)
+from ..media_prompt_actions import (  # W1 提示词中心（2026-11-29）：四动作 + W3 起草 + W4 导入/模板
+    _action_prompt_copilot,  # W3 AI 起草（2026-11-30 契约 §6.1）：起草 / 打磨，只回草稿
+    _action_prompt_delete,
+    _action_prompt_import,  # W4（2026-11-30 契约 §6.1）：导入同格式 JSON，冲突跳过或改名
+    _action_prompt_restore,
+    _action_prompt_save,
+    _action_prompt_seed,  # W4（2026-11-30 契约 §6.1）：载入起步模板，幂等
+    _action_prompt_star,
 )
 from ..pipeline_actions import _action_pipeline  # E1 金路径（组合批 2026-11-17，契约 §3.7）
 from ...services import adapt_service, pack_service, publish_service
@@ -471,6 +481,24 @@ ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = 
     "/api/action/bookengine_demo": _action_bookengine_demo,  # 2026-11-23：体验模式开关
     "/api/action/batch_check": _action_batch_check,  # 2026-11-24 W6：多篇审核汇总
     "/api/action/batch_pack": _action_batch_pack,  # 2026-11-24 W6：多篇物料包
+    # W1 提示词中心（2026-11-29，正典=《musespiral-提示词中心-功能与后端设计-
+    # 2026-11-29》§6.1）：保存（新建/追加一版）/ 硬删 / 星标 / 恢复为新一版。
+    # 两读面（GET /api/prompts、/api/prompt）在 routing.py 注册。
+    "/api/action/prompt_save": _action_prompt_save,
+    "/api/action/prompt_delete": _action_prompt_delete,
+    "/api/action/prompt_star": _action_prompt_star,
+    "/api/action/prompt_restore": _action_prompt_restore,
+    # W2 接入生成（2026-11-30，契约 §6.1）：素材库生成面板「存为提示词」——
+    # 读预览旁车建记录（source.origin="history"），同步瞬时零网络。
+    "/api/action/prompt_from_preview": _action_prompt_from_preview,
+    # W3 AI 起草（2026-11-30，契约 §6.1）：一句话想法 → 候选 / 当前提示词 → 改进点
+    # + 改写版。同步、只回草稿零落盘（入库只发生在用户点保存，走 prompt_save）。
+    "/api/action/prompt_copilot": _action_prompt_copilot,
+    # W4 导入导出与起步模板（2026-11-30，契约 §6.1/§3.1 F7/F8）：导入（同格式 JSON，
+    # 先全量校验再落盘；冲突按 on_conflict 跳过或改名）/ 载入包内起步模板（按模板
+    # id 幂等）。读面（GET /api/prompts/export）在 routing.py 注册。
+    "/api/action/prompt_import": _action_prompt_import,
+    "/api/action/prompt_seed": _action_prompt_seed,
 }
 
 

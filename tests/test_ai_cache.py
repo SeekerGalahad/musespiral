@@ -232,3 +232,27 @@ def test_bad_files_are_skipped_by_iter_and_stats(env):
     assert cache.stats()["entries"] == 0
     assert cache.clear() == 0
     assert (d / "notes.txt").exists(), "clear 只删合法条目，不碰其他文件"
+
+
+# ── forget：单条删除（评审 2026-11-30 第 1 条的落点）────────────────────────
+
+
+def test_forget_removes_one_entry_and_leaves_others(env):
+    """删一条不碰别的条目（与 clear 的整目录语义区分）：坏稿删掉、可复用条目还在。"""
+    key_bad = cache.cache_key(**BASE)
+    other = dict(BASE, prompt_sha_value="a" * 40)
+    key_good = cache.cache_key(**other)
+    for key, text in ((key_bad, "坏稿"), (key_good, "可复用")):
+        cache.put(key=key, task="t", profile="p", temperature=0.6,
+                  template_sha_value="s", text=text, created_at="2026-11-17T10:00:00")
+    assert cache.forget(key_bad) is True
+    assert cache.read_text(key_bad) is None
+    assert cache.read_text(key_good) == "可复用"
+    assert cache.stats()["entries"] == 1
+
+
+def test_forget_missing_or_bad_key_is_false_not_crash(env):
+    """删一条不存在的 / key 形状非法 → False（消费方不该因为删不到就再炸一次）。"""
+    assert cache.forget("0" * 16) is False
+    assert cache.forget("not-a-key") is False
+    assert cache.forget("") is False

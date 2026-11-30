@@ -22,15 +22,25 @@
   - 长动作契约不变：建 job 返 {ok, job_id}（R4），产物在 job.result；
     二进制旁路 /api/materials/upload 仍在 server._BINARY_POST_ROUTES
     （不占本表，契约锁取并集对拍）
-  - 契约锁：CONTRACT_POST_EXACT 91 = 本表 87 ∪ 动态段占位 3（plugin_actions.
+  - 契约锁：CONTRACT_POST_EXACT 96 = 本表 92 ∪ 动态段占位 3（plugin_actions.
     POST_DYNAMIC_SURFACE，AI-1 adopt/discard + AI-3 regenerate）∪ 二进制旁路 1，
     增删路由先改契约文档再改表（test_architecture 红灯兜底）；GET 面注册表
-    仍在 routing.py（_GET_ROUTES，55 条，本文件不承载 GET——/media/<rel>
+    仍在 routing.py（_GET_ROUTES，58 条，本文件不承载 GET——/media/<rel>
     是 server 层只读旁路不进契约锁，B3 批同 /assets/* 先例）。B1 本地书籍批
     （2026-11-26，契约 §3.27）：本表 +4（/api/localbook/add|remove|reparse +
     /api/materials/from-local-chapters）、GET +4（list/info/toc/chapter）。
     B3 多媒体批（2026-11-26）：本表 +2（/api/materials/register-local +
     /api/action/insert_media）。
+    W1 提示词中心（2026-11-29，契约 §6.1）：本表 +4（prompt_save|delete|star|
+    restore，执行体在 media_prompt_actions.py，本表经 platform.ROUTES 合并）、
+    GET +2（/api/prompts、/api/prompt）。
+    W2 接入生成（2026-11-30，契约 §6.1）：本表 +1（prompt_from_preview，执行体
+    在 media_actions.py，同经 platform.ROUTES 合并）；POST 95→96。
+    W3 AI 起草（2026-11-30，契约 §6.1）：本表 +1（prompt_copilot，执行体在
+    media_prompt_actions.py，同经 platform.ROUTES 合并）；POST 96→97。
+    W4 导入导出与起步模板（2026-11-30，契约 §6.1）：本表 +2（prompt_import /
+    prompt_seed，执行体同在 media_prompt_actions.py）；POST 97→99、GET +1
+    （/api/prompts/export，58→59）。
 """
 from __future__ import annotations
 

@@ -17,14 +17,22 @@
 
 幂等锚 `generate://sha256:<指纹>`：同图（含 tEXt 后字节）重复采纳 →
 dedup=true 返回既有行零追加（upload:// 同纪律）。
+
+W2 接入生成（2026-11-30，§4.5/§7.1/§7.3）：旁车新增 `profile` / `prompt_id` /
+`prompt_version` / `values` 四键（给了才写），采纳时这四个键进 `payload.meta`；
+带 `prompt_id` 的预览与采纳各给该提示词记录的 `stats.previewed` / `stats.adopted`
++1（计数失败不阻断主流程，见 `_bump_prompt_stat`）。老旁车没有这四个键时按键
+缺失处理——素材 meta 不出现多余键、计数不触发（零回归）。
 """
 from __future__ import annotations
 
+import collections
 import hashlib
 import io
 import json
 import re
 import secrets
+import threading
 import time
 from typing import Any
 
@@ -95,6 +103,9 @@ def preview(
     params: dict[str, Any] | None = None,
     profile: str | None = None,
     opener: Any = None,
+    prompt_id: str = "",
+    prompt_version: int | None = None,
+    values: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """生成一张预览图 → `{preview_id, url, width, height, bytes, format,
     model, provider}`。
@@ -103,6 +114,14 @@ def preview(
     ——采纳时 tEXt/title 的数据面）；materials.jsonl 零追加（红线，测试
     字节断言锚）。MediaGenError 原样上抛（未配置/白名单拒/网络错——
     Studio 降级面 {ok:false}）。
+
+    W2（2026-11-30，设计 §4.5/§7.1）：旁车新增四个可选键 `profile`、
+    `prompt_id`、`prompt_version`、`values`——**给了才写**。老预览（四个键
+    都不存在）的采纳路径原样工作（`_sidecar_extras` 按键缺失处理）。
+    `values` 只放真正参与渲染的填值（调用方已归一，见 core/prompts/slots）。
+    评审修正（2026-11-30）：`profile` 不再跟 `values` 一起门控——素材库手写
+    生成显式选了档案时也写旁车，之后「存为提示词」回填的记录才带得上档案
+    （设计 §4.5「旁车新增 profile」）。出参补 `size`（使用面板图下标注画幅）。
     """
     if not isinstance(prompt, str) or not prompt.strip():
         raise MediaGenServiceError("prompt 必须是非空字符串")
@@ -125,6 +144,12 @@ def preview(
         "height": info["height"],
         "seed": seed,
     }
+    if profile:
+        sidecar["profile"] = str(profile)
+    if values is not None:
+        sidecar["prompt_id"] = str(prompt_id or "")
+        sidecar["prompt_version"] = prompt_version
+        sidecar["values"] = dict(values)
     directory = preview_dir()
     directory.mkdir(parents=True, exist_ok=True)
     (directory / f"{preview_id}.{info['ext']}").write_bytes(data)
@@ -132,6 +157,11 @@ def preview(
         json.dumps(sidecar, ensure_ascii=False), encoding="utf-8"
     )
     _gc_stale_previews()
+    # 提示词记录的预览计数（W2 §7.1「写旁车 → stats.previewed += 1」）：只给
+    # 带 prompt_id 的调用计——素材库手写生成不挂在任何记录上。生成已经成功
+    # 才走到这里；计数失败不阻断（统计是观测面）。按版本拆行同批记（§4.4）。
+    if values is not None:
+        _bump_prompt_stat(prompt_id, "previewed", version=prompt_version)
     return {
         "preview_id": preview_id,
         "url": f"/api/media/preview?id={preview_id}",
@@ -139,6 +169,7 @@ def preview(
         "height": info["height"],
         "bytes": info["bytes"],
         "format": info["ext"],
+        "size": size,
         "model": result["model"],
         "provider": result["provider"],
         "generated_at": ts,
@@ -163,6 +194,51 @@ def read_preview_image(preview_id: str) -> tuple[bytes, str]:
                 raise ValueError(f"预览文件魔数与扩展名不符: {preview_id}.{ext}")
             return data, media_store.ALLOWED_FORMATS[ext]
     raise FileNotFoundError(f"预览不存在或已过期: {preview_id}")
+
+
+def read_preview_sidecar(preview_id: str) -> dict[str, Any]:
+    """预览 sidecar（W2 从预览回填的数据面）；形状/存在性错 → MediaGenServiceError。
+
+    只读不删：回填后预览仍在（用户还可以继续采纳）。
+    """
+    if not isinstance(preview_id, str) or not _PREVIEW_ID_RE.match(preview_id):
+        raise MediaGenServiceError(f"preview_id 形状非法（16 位 hex）: {preview_id!r}")
+    sidecar_path = preview_dir() / f"{preview_id}.json"
+    if not sidecar_path.is_file():
+        raise MediaGenServiceError(f"预览不存在或已过期: {preview_id}")
+    try:
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        raise MediaGenServiceError(f"预览元数据损坏: {preview_id}") from None
+    if not isinstance(sidecar, dict):
+        raise MediaGenServiceError(f"预览元数据损坏: {preview_id}")
+    return sidecar
+
+
+# 旁车扩展四键（W2 §4.5）：老旁车没有它们——按键缺失处理，绝不补空值
+# （补了就等于宣称「这次是空档案/空填值」，与「没有这个信息」是两回事）。
+SIDECAR_PROMPT_KEYS: tuple[str, ...] = ("profile", "prompt_id", "prompt_version", "values")
+
+
+def _sidecar_extras(sidecar: dict[str, Any]) -> dict[str, Any]:
+    """旁车的提示词溯源四键（只取存在且形状对的；缺的键不出现）。"""
+    extras: dict[str, Any] = {}
+    profile = sidecar.get("profile")
+    if isinstance(profile, str) and profile:
+        extras["profile"] = profile
+    prompt_id = sidecar.get("prompt_id")
+    if isinstance(prompt_id, str) and prompt_id:
+        extras["prompt_id"] = prompt_id
+    version = sidecar.get("prompt_version")
+    if isinstance(version, int) and not isinstance(version, bool) and version >= 1:
+        extras["prompt_version"] = version
+    values = sidecar.get("values")
+    if isinstance(values, dict):
+        # JSON 键恒为字符串；值只留非空字符串（数字/布尔/嵌套结构是脏旁车，丢掉）
+        extras["values"] = {
+            str(k): v for k, v in values.items() if isinstance(v, str) and v
+        }
+    return extras
 
 
 # ── 采纳（人工「存为素材」——唯一写面）─────────────────────────────
@@ -190,16 +266,55 @@ def _png_bytes_with_text(data: bytes, meta: dict[str, str]) -> bytes:
     return buf.getvalue()
 
 
+# 采纳的并发收口（评审 2026-11-30）：同一预览被双击（间隔 10–90ms）时两次请求都
+# 走到了落库之后——素材因内容寻址只落 1 行，但 adopted 计了 2 次（采纳率 200%）；
+# 间隔 <10ms 时第二个请求撞在 store_original 的临时名上抛 FileNotFoundError。
+# 一把锁把「读旁车 → 落盘 → 落库 → 删预览 → 计数」收成临界区；进程内记住每个
+# 预览的首次结果，随后的同 id 请求直接回放（dedup=True、replayed=True，不再计数）。
+_ADOPT_LOCK = threading.Lock()
+_ADOPTED_MAX = 64
+_adopted: "collections.OrderedDict[str, dict[str, Any]]" = collections.OrderedDict()
+
+
 def adopt(preview_id: str, *, title: str = "", fetched_at: str | None = None) -> dict[str, Any]:
-    """采纳预览为正式素材：tEXt 标注 → 搬正 materials/files → 落库。
+    """采纳预览为正式素材：tEXt 标注 → 搬正 materials/files → 落库（对同一预览幂等）。
+
+    同一 `preview_id` 的重复请求（双击、重放）回首次结果：`{ok, id, material,
+    dedup:True, replayed:True}`——不另落素材、不再计数。形状/存在性错误与单次
+    采纳同口径（`MediaGenServiceError`）。
+    """
+    if not isinstance(preview_id, str) or not _PREVIEW_ID_RE.match(preview_id):
+        raise MediaGenServiceError(f"preview_id 形状非法（16 位 hex）: {preview_id!r}")
+    with _ADOPT_LOCK:
+        first = _adopted.get(preview_id)
+        if first is not None:
+            return {**first, "dedup": True, "replayed": True}
+        result = _adopt_once(preview_id, title=title, fetched_at=fetched_at)
+        _adopted[preview_id] = result
+        while len(_adopted) > _ADOPTED_MAX:
+            _adopted.popitem(last=False)
+        return result
+
+
+def _adopt_once(
+    preview_id: str, *, title: str = "", fetched_at: str | None = None
+) -> dict[str, Any]:
+    """单次采纳的执行体（调用方 `adopt` 已持锁并做过回放判定）。
 
     落库形状（G1 契约）：type=image、license=AI-GENERATED、
     payload.meta.ai_generated=true、provenance.chain=[{from_id:"ai",
     op:"generate"}]、triage.enabled=false（裁决 4：默认不进发现页推荐）。
     预览临时文件随采纳搬正删除（拒绝语义 = 不调本函数，文件由 GC 收）。
+
+    W2（2026-11-30，§4.5/§7.1）：旁车带 `profile`/`prompt_id`/`prompt_version`/
+    `values` 时写进 `payload.meta` 同名四键（`_sidecar_extras`，缺的键不出现）；
+    带 `prompt_id` 时把该提示词记录的 `stats.adopted` +1（按版本拆行同批记）。
+
+    计数只落在**成功路径**上：去重命中（素材零追加）与真落库各计一次——
+    用户点了一次「存为素材」就是一次采纳；落库抛错时不计数（没有可指认的
+    采纳结果）。去重命中时**不写 meta**——素材行是既有的那一行，它的溯源四键
+    来自第一次采纳的那次生成；改写既有行的 meta 会污染「这张图是从哪次预览来的」。
     """
-    if not isinstance(preview_id, str) or not _PREVIEW_ID_RE.match(preview_id):
-        raise MediaGenServiceError(f"preview_id 形状非法（16 位 hex）: {preview_id!r}")
     directory = preview_dir()
     sidecar_path = directory / f"{preview_id}.json"
     if not sidecar_path.is_file():
@@ -228,6 +343,7 @@ def adopt(preview_id: str, *, title: str = "", fetched_at: str | None = None) ->
     sha256 = hashlib.sha256(png).hexdigest()
     uri = f"generate://sha256:{sha256}"
     mid = model.make_material_id(GEN_SOURCE_ID, "image", uri)
+    extras = _sidecar_extras(sidecar)
     # 幂等前置判定（add_uploaded_image 同款）：同图重复采纳命中既有行，
     # 不构造新行——fetched_at 等时间键差异不会触发 immutable 冲突
     existing = materials_service.get_material(mid)
@@ -235,9 +351,25 @@ def adopt(preview_id: str, *, title: str = "", fetched_at: str | None = None) ->
         media_store.store_original(mid, "png", png)  # 内容寻址重写同字节（文件缺失自愈）
         media_store.make_thumbnail(mid, png)
         _drop_preview_files(preview_id)
+        # 提示词记录的采纳计数（W2 §7.1）：去重命中同样计一次（用户点了一次
+        # 「存为素材」就是一次采纳）；放在搬正之后=只在成功路径上计数
+        _bump_prompt_stat(extras.get("prompt_id"), "adopted", version=extras.get("prompt_version"))
         return {"ok": True, "id": existing["id"], "material": existing, "dedup": True}
     prompt_text = str(sidecar.get("prompt") or "").strip()
     ts = fetched_at or _now_iso()
+    meta = {
+        "width": info["width"],
+        "height": info["height"],
+        "bytes": len(png),
+        "format": "PNG",
+        "sha256": sha256,
+        "ai_generated": True,
+        "prompt": prompt_text,
+        "provider": str(sidecar.get("provider") or ""),
+        "model": str(sidecar.get("model") or ""),
+        "generated_at": str(sidecar.get("generated_at") or ts),
+    }
+    meta.update(extras)  # W2 四键：缺的键不出现（老旁车零变化）
     material = model.make_material(
         mtype="image",
         source_id=GEN_SOURCE_ID,
@@ -248,18 +380,7 @@ def adopt(preview_id: str, *, title: str = "", fetched_at: str | None = None) ->
         license="AI-GENERATED",
         payload={
             "local_path": media_store.local_rel_path(mid, "png"),
-            "meta": {
-                "width": info["width"],
-                "height": info["height"],
-                "bytes": len(png),
-                "format": "PNG",
-                "sha256": sha256,
-                "ai_generated": True,
-                "prompt": prompt_text,
-                "provider": str(sidecar.get("provider") or ""),
-                "model": str(sidecar.get("model") or ""),
-                "generated_at": str(sidecar.get("generated_at") or ts),
-            },
+            "meta": meta,
         },
         provenance={"chain": [{"from_id": GEN_FROM_ID, "op": "generate"}], "derived_from": []},
         triage={"read": False, "starred": False, "enabled": False, "tags": []},
@@ -272,7 +393,31 @@ def adopt(preview_id: str, *, title: str = "", fetched_at: str | None = None) ->
     finally:
         # 搬正收尾：采纳后预览即从临时目录消失（拒绝语义=不调本函数）
         _drop_preview_files(preview_id)
+    # 落库成功才计（放在 add_material 之后；抛错时不计数——没有可指认的采纳结果）
+    _bump_prompt_stat(extras.get("prompt_id"), "adopted", version=extras.get("prompt_version"))
     return {"ok": True, "id": saved["id"], "material": saved, "dedup": False}
+
+
+def _bump_prompt_stat(prompt_id: Any, key: str, *, version: Any = None) -> None:
+    """给提示词记录的一次性计数 +1（`previewed` / `adopted`，§7.1）。
+
+    `version` 是这次生成所用的版本号（旁车 `prompt_version`）：给了就同批记进
+    按版本拆行（§4.4「按版本的预览/采纳」）；没给（老旁车/手写路径）只计记录级。
+
+    延迟导入服务层（同层内互相依赖但只在调用时用，避免模块级环——media_gen_service
+    与 media_prompt_service 是兄弟服务，谁也不在对方顶层 import）；计数失败**绝不**
+    阻断生成/采纳主流程：统计是观测面，不是正确性面（记录被删/文件名坏都算「没这条」）。
+    """
+    if not isinstance(prompt_id, str) or not prompt_id:
+        return
+    from . import media_prompt_service as prompts
+
+    try:
+        prompts.bump_stats(prompt_id, key, version=version)
+    except (prompts.MediaPromptError, prompts.MediaPromptInputError):
+        pass
+    except OSError:  # pragma: no cover - 盘满/权限：统计让位于主流程
+        pass
 
 
 def _drop_preview_files(preview_id: str) -> None:

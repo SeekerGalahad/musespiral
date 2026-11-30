@@ -834,7 +834,8 @@ def test_uix3_material_subsplit_products() -> None:
     # 接线：core 段 VJS 首载映射（assets/core.js）+ matPart 幂等懒加载器
     # （material-core.js——抽屉/面板/灯箱首触才拉子文件）
     core = mod.render_core_js(js).decode("utf-8")
-    assert "var VJS={material:'material-core.js'}" in core, "ensureView 首载映射缺失"
+    assert "var VJS={material:'material-core.js',prompts:'prompts-core.js'}" in core, \
+        "ensureView 首载映射缺失（material 与 prompts 两个子拆分视图都首载 -core）"
     mat_core = parts["-core"].decode("utf-8")
     assert "function matPart(name){" in mat_core, "matPart 懒加载器缺失"
     assert "__loadScript('assets/views/material-'+name+'.js')" in mat_core, \
@@ -851,6 +852,57 @@ def test_uix3_material_subsplit_products() -> None:
         mod.split_view_parts("material", b"a\n// @material-drawer\nb\n")
     # 正例：未登记视图无子标记 → 维持单文件形态
     assert set(mod.split_view_parts("books", b"function x(){}\n")) == {""}
+
+
+def test_w3_prompts_subsplit_products() -> None:
+    """提示词中心 W3（2026-11-30）prompts 两拆：产物形态（core/copilot 两子段齐备、单文件
+    退役）+ 归属（AI 起草面板只在 copilot 子段，装载器在 core 子段）+ 子标记纪律负例。
+
+    为什么拆：W2 收官时单文件 prompts.js 21,868B，距分档预算 22,700 只余 832B，AI 起草面板
+    放不下；PROMPTS_JS_MAX 注释档明文「下次再超必须拆」。与 material 的差别在装载时机——
+    面板常驻右栏，进视图即随 -core 之后装载，不是首触才拉。
+    """
+    mod = _build_module()
+    js = mod.JS.read_bytes()
+    parts = mod.render_view_parts(js, "prompts")
+    assert sorted(parts) == ["-copilot", "-core", "-io"], parts
+    assert mod.EXPECTED_SUBVIEWS["prompts"] == ("core", "copilot", "io")
+    for suffix in ("-core", "-copilot", "-io"):
+        assert (STUDIO / "assets" / "views" / f"prompts{suffix}.js").is_file(), suffix
+    assert not (STUDIO / "assets" / "views" / "prompts.js").exists(), \
+        "两拆后单文件 prompts.js 必须退役（build 同步清陈旧——旧产物里没有 AI 起草面板）"
+    core = parts["-core"].decode("utf-8")
+    copilot = parts["-copilot"].decode("utf-8")
+    # 归属：装载器与库本身在 core；AI 起草面板（起草 / 采纳 / 换一批 / 弃用）在 copilot
+    assert "function pmPart(n){" in core, "pmPart 懒加载器缺失"
+    assert "__loadScript('assets/views/prompts-'+n+'.js')" in core, \
+        "pmPart 未指向 prompts-* 子文件"
+    assert "await pmPart('copilot')" in core, "VAPI.prompts.enter 必须装载 AI 起草面板子文件"
+    # 归属按函数名判（async 前缀不参与）：面板的四个动作与渲染都在 copilot 子段
+    assert "function aiGo(" in copilot and "function aiTake(){" in copilot \
+        and "function aiDrop(){" in copilot and "function aiClick(" in copilot \
+        and "function pa(){" in copilot
+    assert "/api/action/prompt_copilot" in copilot
+    assert "/api/action/prompt_copilot" not in core, "起草端点只该由 AI 起草子段消费"
+    assert "function aiGo(" not in core and "function pa(){" not in core
+    # 装载失败的兜底：编辑器重绘会调 aiSync，子文件没装成时 core 里得有一份空实现，
+    # 否则库本身的每次 pe() 都是 ReferenceError
+    assert "function aiSync(){}" in core and "pu();aiSync();" in core
+    # 两段都是顶层函数声明的经典脚本（零 import/export，注入即全局）
+    for own in (core, copilot):
+        assert "import " not in own and "export " not in own
+    # 负例：子标记纪律（与 material 同一套构建期校验，防静默漏拆）
+    with pytest.raises(ValueError, match="与视图名不符"):
+        mod.split_view_parts("prompts", b"a\n// @material-drawer\n")
+    with pytest.raises(ValueError, match="顺序/集合"):
+        mod.split_view_parts("prompts", b"a\n// @prompts-copilot\nb\n// @prompts-core\n")
+    with pytest.raises(ValueError, match="顺序/集合"):
+        mod.split_view_parts("prompts", b"a\n// @prompts-copilot\nb\n// @prompts-extra\n")
+    with pytest.raises(ValueError, match="未登记子拆分"):
+        mod.split_view_parts("books", b"function x(){}\n// @books-extra\n")
+    # 别的视图块里写 prompts 的子标记：按「与视图名不符」拒（名字先于登记表判）
+    with pytest.raises(ValueError, match="与视图名不符"):
+        mod.split_view_parts("books", b"function x(){}\n// @prompts-copilot\n")
 
 
 def test_vendor_editor_assets_pinned() -> None:
@@ -960,10 +1012,13 @@ def test_build_twice_produces_identical_file() -> None:
     digest2 = [hashlib.sha256(p.read_bytes()).hexdigest() for p in files]
     assert first == second == OUT
     assert digest1 == digest2
-    # ARCH-1：views/ 三产物——13 行为脚本（10 单文件视图 + material 三拆，UIX-3）
-    # + 10 HTML 注入器（publish 留壳）+ 10 视图 CSS（publish 样式在 core.css）
-    assert len(files) == (3 + 3 * len(mod.EXPECTED_VIEWS) - 2
-                          + len(mod.EXPECTED_SUBVIEWS["material"]) - 1), \
+    # ARCH-1：views/ 三产物——行为脚本（单文件视图 + 子拆分视图各 (段数-1) 个额外文件，
+    # UIX-3 material 三拆 + W3 prompts 两拆 + W4 prompts 三拆）+ HTML 注入器（publish 留壳）+ 视图 CSS
+    # （publish 样式在 core.css）。数目的算法对 EXPECTED_SUBVIEWS 求和，再登记新的子拆分
+    # 视图时不用改这里。
+    extra_parts = sum(len(parts) - 1 for parts in mod.EXPECTED_SUBVIEWS.values())
+    assert extra_parts == 4, f"子拆分额外文件数变了: {mod.EXPECTED_SUBVIEWS}"
+    assert len(files) == (3 + 3 * len(mod.EXPECTED_VIEWS) - 2 + extra_parts), \
         f"assets 全文件枚举缺视图产物（实为 {len(files)}）: {files}"
 
 
@@ -1027,7 +1082,8 @@ def test_views_directory_layout() -> None:
     # ARCH-1 批（2026-11-21）：+article（十一个源文件——publish 留壳内联，
     # 其余十个出 html.js 注入器）
     assert names == ["article", "books", "compose", "design", "insight", "material",
-                     "plugin-run", "plugins", "publish", "reader", "settings", "sources"], names  # W3 +reader
+                     "plugin-run", "plugins", "prompts", "publish", "reader", "settings",
+                     "sources"], names  # W3 +reader；W1 +prompts
     for name in names:
         blob = (VIEWS / f"{name}.html").read_bytes()
         assert blob, name
@@ -1076,12 +1132,12 @@ def test_arch1_shell_placeholder_and_first_screen_inline() -> None:
             assert 'id="article-list"' in shell
         else:
             assert (opening + b"</section>").decode() in shell, name
-    # 占位 11 个（article/books/compose/design/insight/material/plugin-run/
-    # plugins/reader/settings/sources）；publish 的 section 非空。
-    # 2026-11-24 W3 +reader（阅读面板独立懒视图）。
+    # 占位 12 个（article/books/compose/design/insight/material/plugin-run/
+    # plugins/prompts/reader/settings/sources）；publish 的 section 非空。
+    # 2026-11-24 W3 +reader（阅读面板独立懒视图）；W1 +prompts（提示词库）。
     placeholders = re.findall(
         r'<section id="view-[a-z0-9-]+"[^>]*></section>', shell)
-    assert len(placeholders) == 11, placeholders
+    assert len(placeholders) == 12, placeholders
 
 
 def test_arch1_lazy_skeleton_not_in_shell() -> None:

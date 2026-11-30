@@ -230,6 +230,10 @@ DIALECT_SCAN_FILES: tuple[str, ...] = (
                                      # 修复模板 _PROMPT（复用 task=rewrite 通道）
     "services/title_ab.py",           # P1-B（2026-11-23，契约 §3.26）：标题 A/B
                                      # 三风格模板 _PROMPT（task=title 通道）
+    "services/media_prompt_copilot.py",  # W3 AI 起草（2026-11-30，提示词中心设计
+                                     # §6.4）：起草 / 打磨两任务键的内置模板
+                                     # DEFAULT_PROMPTS——模板里不得出现任何模型或厂商名，
+                                     # 模型差异只以数据形式拼进用户消息
 )
 
 
@@ -433,6 +437,19 @@ CONTRACT_GET_EXACT = {
     "/api/localbook/info",
     "/api/localbook/toc",
     "/api/localbook/chapter",
+    # W1 提示词中心（2026-11-29，正典=《musespiral-提示词中心-功能与后端设计-
+    # 2026-11-29》§6.1/§6.5）：库清单（kind/q/tag/starred/sort 筛选）+ 单条
+    # 详情（含全部版本与当前版指针）。两条都是精确路由（id 走 query——本地
+    # 固定 id 面，无动态段必要，/api/localbook 同形）。GET 56→58。
+    # 注：前端视图（views/prompts-core.js / prompts-copilot.js）已在同一批交付，故 ui.js 有字面量、
+    # test_studio_ui.CONTRACT_PATHS 同步登记（该集=前端字面量集合，等值断言）。
+    "/api/prompts",
+    "/api/prompt",
+    # W4 导入导出与起步模板（2026-11-30，同上 §6.1/§3.1 F7）：导出读面——全库或
+    # ?ids= 指定的记录 → {schema, exported_at, items}（与导入同一种 JSON）。精确
+    # 路由（ids 走 query）。本批后端先行：前端入口随 W4 前端批接线时再登记进
+    # test_studio_ui.CONTRACT_PATHS。GET 58→59。
+    "/api/prompts/export",
 }
 CONTRACT_POST_EXACT = {
     # §3.1 既有 27 条
@@ -600,6 +617,27 @@ CONTRACT_POST_EXACT = {
     # POST 89→91。
     "/api/materials/register-local",
     "/api/action/insert_media",
+    # W1 提示词中心（2026-11-29，同上 §6.1）：保存（新建/追加一版，正文与当前
+    # 版相同时 200 {ok:false, error:"内容无变化"}）/ 硬删 / 星标（记录级，不追加
+    # 版本）/ 恢复为新一版。四处均同步瞬时（零网络零 job）；形参错 400，业务
+    # 失败 200+ok:false（media_actions 同款双层）。POST 91→95、GET 56→58。
+    "/api/action/prompt_save",
+    "/api/action/prompt_delete",
+    "/api/action/prompt_star",
+    "/api/action/prompt_restore",
+    # W2 接入生成（2026-11-30，契约 §6.1）：素材库生成面板「存为提示词」——
+    # 读预览旁车建记录（source.origin="history"），同步瞬时零网络。POST 95→96。
+    "/api/action/prompt_from_preview",
+    # W3 AI 起草（2026-11-30，契约 §6.1/§7.2）：一句话想法 → 候选 / 当前提示词 →
+    # 改进点 + 改写版。同步、只回草稿零落盘（入库只发生在 prompt_save）；形参错
+    # 400，LLM 返回结构不可用 / 对话能力未配置 / 预算触顶 → 200+ok:false。POST 96→97。
+    "/api/action/prompt_copilot",
+    # W4 导入导出与起步模板（2026-11-30，契约 §6.1/§3.1 F7/F8）：导入（同格式
+    # JSON；先全量校验再落盘，任一项不合法 400 且一条不写；冲突按 on_conflict
+    # 跳过或改名）/ 载入包内起步模板（按模板 id 幂等）。两处均同步瞬时零网络；
+    # 形参错 400。POST 97→99、GET +1（/api/prompts/export）。
+    "/api/action/prompt_import",
+    "/api/action/prompt_seed",
 }
 
 

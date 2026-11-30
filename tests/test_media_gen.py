@@ -7,7 +7,8 @@
     enabled=false / AI 虚拟源）+ PNG tEXt 四键（GB 45438-2025）；
   - 密钥 canary 零回显（错误文本/CLI 输出/落库行/预览 sidecar 全零命中）；
   - 双形态（b64_json 优先 + URL 下载兜底）；
-  - seed+params 透传（model/prompt/response_format 安全键强制）；
+  - seed+params 透传（model/prompt/response_format 安全键强制）；Studio 动作层
+    params 白名单只认 negative_prompt（P-2 2026-11-29，未知键/超长/非字符串 400）；
   - GET /api/ai/usage 与 CLI `musespiral ai usage` 同数（summarize 单一权威）；
   - 全程 mock 网络（FakeOpener 注入 / 服务层接缝 monkeypatch）——零真实请求。
 """
@@ -215,7 +216,12 @@ def test_url_fallback_rejects_private_target() -> None:
 
 
 def test_seed_and_params_passthrough() -> None:
-    """seed 可选 + params 透传（A-3）；安全键 model/prompt/response_format 强制。"""
+    """seed 可选 + params 透传（A-3）；安全键 model/prompt/response_format 强制。
+
+    本联断言的是 infra 层（media_gen.generate_image）的透传与安全键强制——
+    P-2（2026-11-29）的 negative_prompt 白名单在 studio 动作层（HTTP 面），
+    不改变 infra 的透传能力（W2 才按方言决定是否发送负向）。
+    """
     _write_media_profile()
     op = FakeOpener()
     op.route("images/generations", lambda req: (200, _b64_response(_png_bytes())))
@@ -424,6 +430,147 @@ def test_verify_whitelist_violation_is_down_not_crash() -> None:
     assert health["status"] == "down" and "白名单" in health["detail"]
 
 
+# ── W2 旁车扩展 / 素材 meta 四键 / 统计计数（2026-11-30）────────
+
+
+def _sidecar_of(preview: dict) -> dict:
+    """读一份预览的 sidecar（旁车断言面）。"""
+    path = media_gen_service.preview_dir() / f"{preview['preview_id']}.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _preview_prompt_record(**overrides) -> dict:
+    """直接在 media_prompts.d 落一条记录（W2 统计/回填的夹具；不走 HTTP 面）。"""
+    from musespiral.services import media_prompt_service as prompts
+
+    payload = {
+        "title": "文章头图",
+        "body": "一张关于{{主题}}的插画",
+        "params": {"size": "16:9", "profile": "siliconflow"},
+        "slots": {"主题": {"label": "文章主题"}},
+    }
+    payload.update(overrides)
+    return prompts.save_prompt(**payload)
+
+
+def _prompt_stats(pid: str) -> dict:
+    from musespiral.services import media_prompt_service as prompts
+
+    return prompts.get_prompt(pid)["record"]["stats"]
+
+
+def test_preview_sidecar_extras_written_only_when_given() -> None:
+    """W2 §4.5：旁车新增四键——**给了才写**；不给时旁车与旧版逐键相同。"""
+    _write_media_profile()
+    old = media_gen_service.preview("老路径没有记录", opener=_ok_opener(_png_bytes()))
+    old_sidecar = _sidecar_of(old)
+    for key in ("profile", "prompt_id", "prompt_version", "values"):
+        assert key not in old_sidecar, key  # 老面零变化（键缺席，不是空值）
+
+    new = media_gen_service.preview(
+        "渲染后的正文", size="1536x864", profile="siliconflow",
+        prompt_id="article-hero", prompt_version=3, values={"主题": "山影"},
+        opener=_ok_opener(_png_bytes()),
+    )
+    sidecar = _sidecar_of(new)
+    assert sidecar["profile"] == "siliconflow"
+    assert sidecar["prompt_id"] == "article-hero"
+    assert sidecar["prompt_version"] == 3
+    assert sidecar["values"] == {"主题": "山影"}
+    assert sidecar["prompt"] == "渲染后的正文" and sidecar["size"] == "1536x864"
+
+
+def test_adopt_copies_sidecar_extras_into_material_meta() -> None:
+    """W2 §4.5：旁车四键写进 `payload.meta` 同名四键（带 prompt_id 才有的投影）。"""
+    _write_media_profile()
+    pre = media_gen_service.preview(
+        "渲染后的正文", profile="siliconflow", prompt_id="article-hero",
+        prompt_version=2, values={"主题": "山影", "风格": "扁平插画"},
+        opener=_ok_opener(_png_bytes()),
+    )
+    mat = media_gen_service.adopt(pre["preview_id"])["material"]
+    meta = mat["payload"]["meta"]
+    assert meta["prompt_id"] == "article-hero"
+    assert meta["prompt_version"] == 2
+    assert meta["profile"] == "siliconflow"
+    assert meta["values"] == {"主题": "山影", "风格": "扁平插画"}
+    # 既有九键照旧（不是替换成四键）
+    for key in ("ai_generated", "prompt", "provider", "model", "generated_at", "sha256"):
+        assert key in meta, key
+
+
+def test_adopt_old_sidecar_meta_has_no_prompt_keys() -> None:
+    """零回归：老旁车采纳后 meta **不出现**四键（不补空值——「没有」≠「空的」）。"""
+    _write_media_profile()
+    pre = media_gen_service.preview("一只橘猫", opener=_ok_opener(_png_bytes()))
+    meta = media_gen_service.adopt(pre["preview_id"])["material"]["payload"]["meta"]
+    for key in ("profile", "prompt_id", "prompt_version", "values"):
+        assert key not in meta, key
+
+
+def test_preview_and_adopt_bump_prompt_stats() -> None:
+    """W2 §7.1：带 prompt_id 的预览与采纳各给记录 +1；不带的不计任何记录。"""
+    _write_media_profile()
+    pid = _preview_prompt_record()["id"]
+    op = _ok_opener(_png_bytes())
+    # 不带 prompt_id 的生成：不挂任何记录
+    media_gen_service.preview("素材库手写", opener=op)
+    assert _prompt_stats(pid)["previewed"] == 0
+    # 带 prompt_id 的两次预览 → previewed=2
+    first = media_gen_service.preview(
+        "渲染后", prompt_id=pid, prompt_version=1, values={"主题": "a"}, opener=op,
+    )
+    media_gen_service.preview(
+        "渲染后", prompt_id=pid, prompt_version=1, values={"主题": "b"}, opener=op,
+    )
+    assert _prompt_stats(pid)["previewed"] == 2
+    assert _prompt_stats(pid)["adopted"] == 0
+    # 首次采纳 +1（真落库）
+    first_adopt = media_gen_service.adopt(first["preview_id"])
+    assert first_adopt["dedup"] is False
+    assert _prompt_stats(pid)["adopted"] == 1
+    assert _prompt_stats(pid)["last_used_at"]
+    # 同图第二次（去重命中，素材零追加）同样 +1——用户点了「存为素材」就是一次采纳
+    second_preview = media_gen_service.preview(
+        "渲染后", prompt_id=pid, prompt_version=1, values={"主题": "a"}, opener=op,
+    )
+    rows_before = len(_materials_path().read_text(encoding="utf-8").splitlines())
+    dedup = media_gen_service.adopt(second_preview["preview_id"])
+    assert dedup["dedup"] is True and dedup["id"] == first_adopt["id"]
+    assert len(_materials_path().read_text(encoding="utf-8").splitlines()) == rows_before
+    assert _prompt_stats(pid)["adopted"] == 2  # 去重也计，且只计一次
+    # 不带 prompt_id 的老旁车（素材库手写生成）采纳不动任何记录
+    plain = media_gen_service.preview("素材库手写", opener=op)
+    media_gen_service.adopt(plain["preview_id"])
+    assert _prompt_stats(pid)["adopted"] == 2
+
+
+def test_stats_bump_never_blocks_generation() -> None:
+    """统计失败不阻断生成/采纳：prompt_id 指向不存在的记录时照常出图落库。"""
+    _write_media_profile()
+    pre = media_gen_service.preview(
+        "渲染后", prompt_id="never-existed", prompt_version=1,
+        values={"主题": "a"}, opener=_ok_opener(_png_bytes()),
+    )
+    assert pre["preview_id"]  # 生成成功（计数被吞）
+    adopted = media_gen_service.adopt(pre["preview_id"])
+    assert adopted["ok"] is True
+    assert adopted["material"]["payload"]["meta"]["prompt_id"] == "never-existed"
+
+
+def test_read_preview_sidecar_shapes() -> None:
+    """回填面读旁车：形状错 / 不存在 / 坏 JSON 都是可读 ServiceError。"""
+    with pytest.raises(media_gen_service.MediaGenServiceError, match="形状非法"):
+        media_gen_service.read_preview_sidecar("../x")
+    with pytest.raises(media_gen_service.MediaGenServiceError, match="预览不存在"):
+        media_gen_service.read_preview_sidecar("aaaabbbbccccdddd")
+    directory = media_gen_service.preview_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "0123456789abcdef.json").write_text("{bad", encoding="utf-8")
+    with pytest.raises(media_gen_service.MediaGenServiceError, match="元数据损坏"):
+        media_gen_service.read_preview_sidecar("0123456789abcdef")
+
+
 # ── model 值域（license 第四值 + generate 链豁免）──────────
 
 
@@ -537,6 +684,335 @@ def test_http_generate_degrades_on_media_error(server, monkeypatch) -> None:
     assert code == 200
     payload = json.loads(raw)
     assert payload["ok"] is False and "media config" in payload["error"]
+
+
+# ── 档案选择（D3 2026-11-29：模型由档案决定，前端不再发 params.model）──
+
+
+def test_generate_image_profile_selects_model() -> None:
+    """正例：profile 显式指定档案 → 该档案的 model 与 base_url 生效（坏按钮的根因修法）。"""
+    _write_media_profile(name="fluxbox", model="FLUX.1-schnell")
+    from musespiral.infra.ai.profiles import save_media_profile
+
+    save_media_profile(
+        "qwenbox", "https://api.siliconflow.cn/v1", CANARY, "Qwen-Image", set_default=False
+    )
+    op = FakeOpener()
+    op.route("images/generations", lambda req: (200, _b64_response(_png_bytes())))
+    # 不指定 → media_default（fluxbox）；指定 qwenbox → 换档案模型
+    assert media_gen.generate_image(prompt="x", opener=op)["provider"] == "fluxbox"
+    result = media_gen.generate_image(prompt="x", profile="qwenbox", opener=_ok_opener(_png_bytes()))
+    assert result["provider"] == "qwenbox" and result["model"] == "Qwen-Image"
+
+
+def test_generate_image_unknown_profile_readable_error() -> None:
+    """负例：档案不存在 → MediaGenError 可读中文（列出可用档案）。"""
+    _write_media_profile(name="fluxbox")
+    with pytest.raises(MediaGenError, match="media 档案不存在: nope"):
+        media_gen.generate_image(prompt="x", profile="nope", opener=FakeOpener())
+
+
+def test_http_generate_profile_passthrough(server, monkeypatch) -> None:
+    """正例：generate_image 动作的 profile 透传到 media_gen_service.preview。"""
+    _write_media_profile(name="fluxbox", model="FLUX.1-schnell")
+    seen: dict = {}
+
+    def _fake(**kwargs):
+        seen.update(kwargs)
+        return {"data": _png_bytes(), "format": "png", "provider": "fluxbox", "model": "FLUX.1-schnell"}
+
+    monkeypatch.setattr(media_gen_service, "_generate_image", _fake)
+    code, _, raw = _request(server, "POST", "/api/action/generate_image",
+                            {"confirm": True, "prompt": "青黛山影", "profile": "fluxbox"})
+    assert code == 200
+    payload = json.loads(raw)
+    assert payload["ok"] is True and payload["provider"] == "fluxbox"
+    assert seen["profile"] == "fluxbox"  # 透传到服务层
+    # 不给 profile → None（回退 media_default，media_gen 同口径）
+    code, _, raw = _request(server, "POST", "/api/action/generate_image",
+                            {"confirm": True, "prompt": "青黛山影"})
+    assert code == 200 and seen["profile"] is None
+
+
+def test_http_generate_unknown_profile_400(server) -> None:
+    """负例：非法档案名 → 400 可读中文（形参错误，不是 200 {ok:false} 业务降级）。"""
+    _write_media_profile(name="fluxbox")
+    code, _, raw = _request(server, "POST", "/api/action/generate_image",
+                            {"confirm": True, "prompt": "x", "profile": "nope"})
+    assert code == 400
+    payload = json.loads(raw)
+    assert payload["ok"] is False
+    assert "媒体档案不存在: nope" in payload["error"] and "fluxbox" in payload["error"]
+
+
+def test_http_generate_unconfigured_profile_400(server) -> None:
+    """负例：档案存在但缺 model → 400 可读（指向 musespiral media config）。"""
+    from musespiral import config
+
+    home = config.home_dir()
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "ai.json").write_text(
+        json.dumps({
+            "media_default": "half",
+            "media_profiles": {"half": {"base_url": "https://api.siliconflow.cn/v1", "api_key": CANARY, "model": ""}},
+        }),
+        encoding="utf-8",
+    )
+    code, _, raw = _request(server, "POST", "/api/action/generate_image",
+                            {"confirm": True, "prompt": "x", "profile": "half"})
+    assert code == 400
+    payload = json.loads(raw)
+    assert "未配置" in payload["error"] and "media config" in payload["error"]
+
+
+def test_http_generate_profile_type_400(server) -> None:
+    """负例：profile 非字符串 → 400 可读（形状门先于生成）。"""
+    code, _, raw = _request(server, "POST", "/api/action/generate_image",
+                            {"confirm": True, "prompt": "x", "profile": 7})
+    assert code == 400
+    assert "profile 必须是媒体档案名" in json.loads(raw)["error"]
+    # 空串 = 缺省（回退 media_default），不是非法形状
+    code, _, _ = _request(server, "POST", "/api/action/generate_image",
+                          {"confirm": True, "prompt": "x", "profile": "  "})
+    assert code == 200  # 未配置档案 → 降级面（MediaGenError → {ok:false}）
+
+
+# ── W2 从库里的提示词生成（HTTP 面；§6.2 / §7.1 / §7.3）──────────
+
+
+def _post_generate(server, monkeypatch, png: bytes, **body):
+    """打一发 generate_image 并返回 (code, payload, 服务层看到的 kwargs)。"""
+    seen: dict = {}
+
+    def _fake(**kwargs):
+        seen.update(kwargs)
+        return {"data": png, "format": "png", "provider": "siliconflow", "model": "FLUX.1-schnell"}
+
+    monkeypatch.setattr(media_gen_service, "_generate_image", _fake)
+    code, _, raw = _request(server, "POST", "/api/action/generate_image", {"confirm": True, **body})
+    return code, json.loads(raw), seen
+
+
+def test_http_generate_with_prompt_id_renders_on_server(server, monkeypatch) -> None:
+    """正例：给 prompt_id + values → 服务端渲染（前端不拼），出参带 rendered/版本。"""
+    _write_media_profile()
+    pid = _preview_prompt_record(
+        body="一张关于{{主题}}的{{风格}}插画", params={"size": "16:9", "profile": "siliconflow"},
+        slots={"主题": {"label": "文章主题"}, "风格": {"label": "风格", "choices": ["扁平插画"]}},
+    )["id"]
+    code, payload, seen = _post_generate(
+        server, monkeypatch, _png_bytes(), prompt_id=pid,
+        values={"主题": "山影", "风格": "扁平插画"},
+    )
+    assert code == 200 and payload["ok"] is True
+    assert seen["prompt"] == "一张关于山影的扁平插画插画"  # 服务端渲染（唯一事实源）
+    assert seen["size"] == "1536x864"  # 记录的 16:9 换算成像素
+    assert seen["profile"] == "siliconflow"
+    # prompt_id / 版本 / 填值不到 out 网络那一层（那是 preview 的参数），落旁车取证
+    sidecar = _sidecar_of(payload)
+    assert sidecar["prompt_id"] == pid and sidecar["prompt_version"] == 1
+    assert sidecar["values"] == {"主题": "山影", "风格": "扁平插画"}
+    assert payload["rendered"] == "一张关于山影的扁平插画插画"
+    assert payload["prompt_version"] == 1
+
+
+def test_http_generate_with_prompt_id_missing_values_is_400(server, monkeypatch) -> None:
+    """§6.2：缺值即 400，文案「缺少变量：主题、风格」（不是 200 {ok:false}）。"""
+    _write_media_profile()
+    pid = _preview_prompt_record(
+        body="一张关于{{主题}}的{{风格}}插画",
+        slots={"主题": {"label": "文章主题"}, "风格": {"label": "风格"}},
+    )["id"]
+    code, payload, seen = _post_generate(server, monkeypatch, _png_bytes(), prompt_id=pid)
+    assert code == 400
+    assert payload["ok"] is False
+    assert "缺少变量：主题、风格" in payload["error"]
+    assert not seen  # 生成一次都没发出（缺值在调用前就拦下）
+
+
+def test_http_generate_request_overrides_record_params(server, monkeypatch) -> None:
+    """§6.2：请求的 size / profile 覆盖记录里的（记录是默认值不是硬约束）。"""
+    _write_media_profile(name="fluxbox", model="FLUX.1-schnell")
+    from musespiral.infra.ai.profiles import save_media_profile
+
+    save_media_profile(
+        "qwenbox", "https://api.siliconflow.cn/v1", CANARY, "Qwen-Image", set_default=False
+    )
+    pid = _preview_prompt_record(params={"size": "1:1", "profile": "fluxbox"}, body="无变量的正文")["id"]
+    code, payload, seen = _post_generate(
+        server, monkeypatch, _png_bytes(), prompt_id=pid, size="512x768", profile="qwenbox",
+    )
+    assert code == 200
+    assert seen["size"] == "512x768" and seen["profile"] == "qwenbox"
+    assert payload["prompt_version"] == 1
+
+
+def test_http_generate_negative_dropped_for_flux_dialect(server, monkeypatch) -> None:
+    """§4.3 场景 6：FLUX 系不支持负向 → 负向**不随请求发出**，但生成照常成功。"""
+    _write_media_profile(name="fluxbox", model="FLUX.1-schnell")
+    pid = _preview_prompt_record(
+        body="无变量的正文", params={"profile": "fluxbox"}, negative="水印, 模糊",
+    )["id"]
+    code, payload, seen = _post_generate(server, monkeypatch, _png_bytes(), prompt_id=pid)
+    assert code == 200 and payload["ok"] is True
+    assert seen["params"] is None, seen["params"]  # 不发负向
+    assert seen["prompt"] == "无变量的正文"
+
+
+def test_http_generate_negative_request_override_respects_dialect(server, monkeypatch) -> None:
+    """请求给的 negative_prompt 同样过方言表（覆盖的是内容，不是判定）。"""
+    _write_media_profile(name="fluxbox", model="FLUX.1-schnell")
+    pid = _preview_prompt_record(body="无变量的正文", params={"profile": "fluxbox"})["id"]
+    code, _, seen = _post_generate(
+        server, monkeypatch, _png_bytes(), prompt_id=pid, params={"negative_prompt": "水印"},
+    )
+    assert code == 200 and seen["params"] is None
+
+
+def test_http_generate_prompt_id_shape_and_values_type(server, monkeypatch) -> None:
+    """形状错：prompt_id 非字符串 / values 非对象 → 400；不存在的记录 → 400 可读。"""
+    for body, fragment in (
+        ({"prompt_id": 7}, "prompt_id 必须是字符串"),
+        ({"prompt_id": "article-hero", "values": ["主题"]}, "values 必须是对象"),
+    ):
+        code, _, raw = _request(
+            server, "POST", "/api/action/generate_image", {"confirm": True, **body}
+        )
+        assert code == 400 and fragment in json.loads(raw)["error"], body
+    code, _, raw = _request(server, "POST", "/api/action/generate_image",
+                            {"confirm": True, "prompt_id": "never-existed", "values": {}})
+    assert code == 400 and "不存在" in json.loads(raw)["error"]
+
+
+def test_http_generate_without_prompt_id_is_unchanged(server, monkeypatch) -> None:
+    """零回归：不给 prompt_id 的老调用方行为不变（prompt 必填、出参无 rendered）。"""
+    code, payload, seen = _post_generate(server, monkeypatch, _png_bytes(), prompt="青黛山影")
+    assert code == 200 and seen["prompt"] == "青黛山影"
+    # 老路径旁车不出现四键（`preview` 的 prompt_id/values 两个参数都没传）
+    sidecar = _sidecar_of(payload)
+    for key in ("profile", "prompt_id", "prompt_version", "values"):
+        assert key not in sidecar, key
+    assert "rendered" not in payload and "prompt_version" not in payload
+    code, _, raw = _request(server, "POST", "/api/action/generate_image", {"confirm": True})
+    assert code == 400 and "prompt" in json.loads(raw)["error"]
+
+
+def test_http_generate_prompt_id_wins_over_prompt(server, monkeypatch) -> None:
+    """同时给 prompt 与 prompt_id：以记录为准（否则前端拼完就发等于绕过服务端渲染）。"""
+    _write_media_profile()
+    pid = _preview_prompt_record(body="记录里的正文")["id"]
+    code, payload, seen = _post_generate(
+        server, monkeypatch, _png_bytes(), prompt_id=pid, prompt="前端自己拼的",
+    )
+    assert code == 200 and seen["prompt"] == "记录里的正文"
+    assert payload["rendered"] == "记录里的正文"
+
+
+def test_http_prompt_from_preview_creates_record(server, monkeypatch) -> None:
+    """§7.3 场景 4：素材库手写生成 → 「存为提示词」→ 库里出现来源 history 的记录。"""
+    _write_media_profile()
+    _, pre, _ = _post_generate(server, monkeypatch, _png_bytes(), prompt="霓虹城市夜景")
+    code, _, raw = _request(server, "POST", "/api/action/prompt_from_preview",
+                            {"confirm": True, "preview_id": pre["preview_id"], "title": "夜景"})
+    assert code == 200
+    created = json.loads(raw)
+    assert created["ok"] is True and created["version"] == 1
+    code, _, raw = _request(server, "GET", f"/api/prompt?id={created['id']}")
+    record = json.loads(raw)["record"]
+    assert record["source"]["origin"] == "history"
+    assert record["source"]["ref"] == pre["preview_id"]
+    assert record["versions"][0]["body"] == "霓虹城市夜景"
+    assert record["title"] == "夜景"
+
+
+def test_http_prompt_from_preview_errors(server) -> None:
+    """缺 confirm → 400（全局闸门）；preview_id 形状错/过期 → 400 可读。"""
+    assert _request(server, "POST", "/api/action/prompt_from_preview",
+                    {"preview_id": "aaaabbbbccccdddd"})[0] == 400
+    code, _, raw = _request(server, "POST", "/api/action/prompt_from_preview",
+                            {"confirm": True, "preview_id": "../x"})
+    assert code == 400 and "16 位 hex" in json.loads(raw)["error"]
+    code, _, raw = _request(server, "POST", "/api/action/prompt_from_preview",
+                            {"confirm": True, "preview_id": "aaaabbbbccccdddd"})
+    assert code == 400 and "预览不存在" in json.loads(raw)["error"]
+    code, _, raw = _request(server, "POST", "/api/action/prompt_from_preview",
+                            {"confirm": True, "preview_id": "aaaabbbbccccdddd", "title": 7})
+    assert code == 400 and "title 必须是字符串" in json.loads(raw)["error"]
+
+
+# ── 透传参数白名单（P-2 2026-11-29，设计 §6.2：只认 negative_prompt）──
+
+
+def test_http_params_unknown_key_400(server) -> None:
+    """负例：未知键 → 400 可读中文（旧面 size/seed/n/guidance 静默放行）。"""
+    code, _, raw = _request(server, "POST", "/api/action/generate_image",
+                            {"confirm": True, "prompt": "x", "params": {"guidance": 3.5}})
+    assert code == 400
+    payload = json.loads(raw)
+    assert payload["ok"] is False
+    assert "不接受键 guidance" in payload["error"] and "negative_prompt" in payload["error"]
+    # 已知的越权键点名（size/seed/model 必须走顶层字段或媒体档案）
+    code, _, raw = _request(server, "POST", "/api/action/generate_image",
+                            {"confirm": True, "prompt": "x", "params": {"size": "512x512", "seed": 1}})
+    assert code == 400
+    assert "seed" in json.loads(raw)["error"] and "size" in json.loads(raw)["error"]
+
+
+def test_http_params_too_long_400(server) -> None:
+    """负例：negative_prompt 超 2000 字符 → 400 并报实际长度与上限。"""
+    from musespiral.studio.media_actions import NEGATIVE_PROMPT_MAX_CHARS
+
+    assert NEGATIVE_PROMPT_MAX_CHARS == 2000  # 设计 §6.2 上限
+    code, _, raw = _request(server, "POST", "/api/action/generate_image",
+                            {"confirm": True, "prompt": "x", "params": {"negative_prompt": "模" * 2001}})
+    assert code == 400
+    error = json.loads(raw)["error"]
+    assert "过长" in error and "2001" in error and "2000" in error
+    # 边界：恰 2000 字符放行（生成未配置 → 200 {ok:false} 降级面，不是 400）
+    code, _, _ = _request(server, "POST", "/api/action/generate_image",
+                          {"confirm": True, "prompt": "x", "params": {"negative_prompt": "模" * 2000}})
+    assert code == 200
+
+
+def test_http_params_non_string_negative_400(server) -> None:
+    """负例：negative_prompt 非字符串 → 400 可读。"""
+    for bad in (123, ["模糊"], {"text": "模糊"}, True):
+        code, _, raw = _request(server, "POST", "/api/action/generate_image",
+                                {"confirm": True, "prompt": "x", "params": {"negative_prompt": bad}})
+        assert code == 400, f"negative_prompt={bad!r} 应 400"
+        assert "negative_prompt 必须是字符串" in json.loads(raw)["error"]
+
+
+def test_http_params_non_object_400(server) -> None:
+    """负例：params 非对象 → 400 可读（旧文案同语义，措辞随白名单收紧）。"""
+    for bad in ("negative_prompt=模糊", ["模糊"], 5):
+        code, _, raw = _request(server, "POST", "/api/action/generate_image",
+                                {"confirm": True, "prompt": "x", "params": bad})
+        assert code == 400, f"params={bad!r} 应 400"
+        assert "params 必须是对象" in json.loads(raw)["error"]
+
+
+def test_http_params_negative_prompt_passthrough(server, monkeypatch) -> None:
+    """正例：只给 negative_prompt → 透传到服务层（strip 归一），空串等同未给。"""
+    seen: list = []
+
+    def _fake(**kwargs):
+        seen.append(kwargs.get("params"))
+        return {"data": _png_bytes(), "format": "png", "provider": "siliconflow", "model": "FLUX.1-schnell"}
+
+    monkeypatch.setattr(media_gen_service, "_generate_image", _fake)
+    code, _, _ = _request(server, "POST", "/api/action/generate_image",
+                          {"confirm": True, "prompt": "x", "params": {"negative_prompt": "  模糊  "}})
+    assert code == 200
+    assert seen[-1] == {"negative_prompt": "模糊"}  # strip 归一后透传
+    # 空串 = 未给（不发空字段）
+    code, _, _ = _request(server, "POST", "/api/action/generate_image",
+                          {"confirm": True, "prompt": "x", "params": {"negative_prompt": "   "}})
+    assert code == 200 and seen[-1] is None
+    # 缺 params → None
+    code, _, _ = _request(server, "POST", "/api/action/generate_image",
+                          {"confirm": True, "prompt": "x"})
+    assert code == 200 and seen[-1] is None
 
 
 def test_http_media_verify_endpoint(server, monkeypatch) -> None:
@@ -951,3 +1427,234 @@ def test_smoke_pipeline_fixture_article_runs_through(server, studio_root, monkey
         assert list(studio_root.glob("article.md.bak.*")), "写回应入版本池"
     finally:
         _reset_runner()
+
+
+def test_negative_is_sent_when_a_dialect_supports_it(server, monkeypatch) -> None:
+    """方言判定是表驱动的：临时补一个「支持负向」的方言 → 负向真的随请求发出。
+
+    v1 的两条方言（FLUX / Qwen-Image）都是不支持/未核实，所以「发」这条路走不到；
+    本用例证明它不是在代码里被硬删掉的——将来核实某个方言支持负向时，只改表
+    就生效（§4.3「两者分开，只改表不改调用方」）。
+    """
+    from musespiral.core.prompts import dialects as dialects_mod
+
+    _write_media_profile(name="fluxbox", model="FLUX.1-schnell")
+    monkeypatch.setattr(
+        dialects_mod, "DIALECTS",
+        (dialects_mod.Dialect(
+            key="flux", label="FLUX 系", model_prefix="flux",
+            negative=dialects_mod.SUPPORTED, hint="",
+        ),) + dialects_mod.DIALECTS[1:],
+    )
+    pid = _preview_prompt_record(body="无变量的正文", params={"profile": "fluxbox"}, negative="水印")["id"]
+    code, _, seen = _post_generate(server, monkeypatch, _png_bytes(), prompt_id=pid)
+    assert code == 200
+    assert seen["params"] == {"negative_prompt": "水印"}  # 支持 → 随请求发出
+
+
+def test_sidecar_values_rejects_non_text_entries() -> None:
+    """回填/采纳侧读旁车 `values`：非字符串键值一律丢掉（脏旁车不让 meta 变形）。"""
+    _write_media_profile()
+    directory = media_gen_service.preview_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    preview_id = "9999888877776666"
+    (directory / f"{preview_id}.json").write_text(
+        json.dumps({
+            "prompt": "渲染后", "provider": "p", "model": "m", "generated_at": "t",
+            "profile": "", "prompt_id": "article-hero", "prompt_version": "3",
+            "values": {"正常": "文本", "空值": "", "数字": 5},
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (directory / f"{preview_id}.png").write_bytes(_png_bytes())
+    meta = media_gen_service.adopt(preview_id)["material"]["payload"]["meta"]
+    assert meta["values"] == {"正常": "文本"}  # 空串与数字都丢掉（只留非空文本）
+    assert "profile" not in meta  # 空 profile 不落进 meta
+    assert "prompt_version" not in meta  # 字符串 "3" 不是整数版本号
+    assert meta["prompt_id"] == "article-hero"
+
+
+def test_http_scenario3_full_chain_preview_adopt_stats(server, monkeypatch) -> None:
+    """设计 §10.2 场景 3 的计数段：选记录 → 填值 → 预览 → 存为素材 → 预览/采纳各 +1。
+
+    走真实 HTTP + 真落库（服务层只在唯一出网口打替身），断言三件事：
+    ①素材 `meta.prompt_id` 正确；②记录 stats 两个计数各 +1；③body 里的
+    `{{主题}}` 不漏进发给模型的文本。
+    """
+    from musespiral.services import media_prompt_service as prompts
+
+    _write_media_profile()
+    pid = prompts.save_prompt(
+        title="场景三", body="一张关于{{主题}}的插画",
+        params={"size": "1:1", "profile": "siliconflow"},
+        slots={"主题": {"label": "文章主题"}},
+    )["id"]
+
+    def _fake(**kwargs):
+        return {"data": _png_bytes(), "format": "png", "provider": "siliconflow",
+                "model": "FLUX.1-schnell"}
+
+    monkeypatch.setattr(media_gen_service, "_generate_image", _fake)
+    code, _, raw = _request(server, "POST", "/api/action/generate_image", {
+        "confirm": True, "prompt_id": pid, "values": {"主题": "青黛山影"},
+    })
+    assert code == 200
+    pre = json.loads(raw)
+    assert pre["ok"] is True and "{{" not in pre["rendered"]
+    assert pre["rendered"] == "一张关于青黛山影的插画"
+    stats = prompts.get_prompt(pid)["record"]["stats"]
+    assert stats["previewed"] == 1 and stats["adopted"] == 0
+
+    code, _, raw = _request(server, "POST", "/api/action/adopt_generated",
+                            {"confirm": True, "preview_id": pre["preview_id"]})
+    assert code == 200
+    mat = json.loads(raw)["material"]
+    assert mat["payload"]["meta"]["prompt_id"] == pid
+    assert mat["payload"]["meta"]["prompt_version"] == 1
+    assert mat["payload"]["meta"]["values"] == {"主题": "青黛山影"}
+    stats = prompts.get_prompt(pid)["record"]["stats"]
+    assert stats["previewed"] == 1 and stats["adopted"] == 1
+    # §4.4 按版本拆行：同一次预览/采纳记在所用版本上
+    assert stats["versions"] == {"1": {"previewed": 1, "adopted": 1}}
+
+
+# ── 评审修正（2026-11-30）：采纳幂等与并发 / 手写档案回填 / 出参 size ──────────
+
+
+def test_adopt_same_preview_twice_replays_without_double_count() -> None:
+    """同一预览连点两次「存为素材」：第二次回放首次结果——素材 1 行、adopted 只 +1。
+
+    缺陷现场：两次请求都走到了计数那一行（素材因内容寻址只落 1 行，adopted 却是
+    2，采纳率 200%）。
+    """
+    _write_media_profile()
+    pid = _preview_prompt_record()["id"]
+    pre = media_gen_service.preview(
+        "渲染后", prompt_id=pid, prompt_version=1, values={"主题": "山影"},
+        opener=_ok_opener(_png_bytes(size=(64, 64))),
+    )
+    first = media_gen_service.adopt(pre["preview_id"])
+    again = media_gen_service.adopt(pre["preview_id"])
+    assert first["dedup"] is False and "replayed" not in first
+    assert again["ok"] is True and again["id"] == first["id"]
+    assert again["dedup"] is True and again["replayed"] is True
+    assert len(_materials_path().read_text(encoding="utf-8").splitlines()) == 1
+    stats = _prompt_stats(pid)
+    assert stats["previewed"] == 1 and stats["adopted"] == 1
+    assert stats["versions"] == {"1": {"previewed": 1, "adopted": 1}}
+    # 不同预览、同一张图（内容寻址去重）仍各计一次——那是用户真的点了两次
+    other = media_gen_service.preview(
+        "渲染后", prompt_id=pid, prompt_version=1, values={"主题": "山影"},
+        opener=_ok_opener(_png_bytes(size=(64, 64))),
+    )
+    assert media_gen_service.adopt(other["preview_id"])["dedup"] is True
+    assert _prompt_stats(pid)["adopted"] == 2
+
+
+def test_adopt_concurrent_same_preview_is_safe() -> None:
+    """4 个线程同时采纳同一预览：零异常、素材 1 行、adopted=1（临界区 + 回放）。"""
+    _write_media_profile()
+    pid = _preview_prompt_record()["id"]
+    pre = media_gen_service.preview(
+        "渲染后", prompt_id=pid, prompt_version=1, values={"主题": "山影"},
+        opener=_ok_opener(_png_bytes(size=(256, 256))),
+    )
+    results: list[dict] = []
+    errors: list[BaseException] = []
+
+    def _run() -> None:
+        try:
+            results.append(media_gen_service.adopt(pre["preview_id"]))
+        except Exception as exc:  # noqa: BLE001 - 任何异常都算失败，收集后统一断言
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_run) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not errors, errors
+    assert len(results) == 4 and len({r["id"] for r in results}) == 1
+    assert sum(1 for r in results if not r.get("replayed")) == 1
+    assert len(_materials_path().read_text(encoding="utf-8").splitlines()) == 1
+    assert _prompt_stats(pid)["adopted"] == 1
+
+
+def test_store_original_concurrent_writers_do_not_share_tmp() -> None:
+    """同一目标并发落盘：各用各的临时名，不再互相抢 `.tmp`（<10ms 双击 500 的根因）。"""
+    from musespiral.infra import media_store
+
+    data = _png_bytes(size=(32, 32))
+    errors: list[BaseException] = []
+
+    def _run() -> None:
+        for _ in range(20):
+            try:
+                media_store.store_original("race-probe", "png", data)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+    threads = [threading.Thread(target=_run) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not errors, errors
+    leftovers = [p.name for p in media_store.files_dir().iterdir() if p.name.endswith(".tmp")]
+    assert leftovers == []
+    assert (media_store.files_dir() / "race-probe.png").read_bytes() == data
+
+
+def test_preview_handwritten_with_profile_keeps_profile_for_backfill() -> None:
+    """手写生成显式选了非默认档案 → 旁车/素材 meta 带 profile，回填记录带得上档案。"""
+    from musespiral.infra.ai.profiles import save_media_profile
+    from musespiral.services import media_prompt_service as prompts
+
+    _write_media_profile(name="flux-box")
+    save_media_profile(
+        "qwen-box", "https://api.siliconflow.cn/v1", CANARY, "Qwen-Image", set_default=False
+    )
+    pre = media_gen_service.preview("雨夜霓虹", profile="qwen-box", opener=_ok_opener(_png_bytes()))
+    assert _sidecar_of(pre)["profile"] == "qwen-box"
+    back = prompts.prompt_from_preview(preview_id=pre["preview_id"])
+    record = prompts.get_prompt(back["id"])["record"]
+    assert record["params"] == {"size": "1024x1024", "profile": "qwen-box"}
+    plan = prompts.generation_plan(back["id"])
+    assert plan.profile == "qwen-box"  # 之后点「使用」落在出原图的那个档案上
+    meta = media_gen_service.adopt(pre["preview_id"])["material"]["payload"]["meta"]
+    assert meta["profile"] == "qwen-box"
+    assert "prompt_id" not in meta  # 手写路径仍不挂记录
+    # 不选档案的手写生成：旁车照旧没有 profile 键（不补空值）
+    plain = media_gen_service.preview("不选档案", opener=_ok_opener(_png_bytes()))
+    assert "profile" not in _sidecar_of(plain)
+
+
+def test_preview_result_carries_effective_size() -> None:
+    """出参带生效画幅（使用面板图下标注；此前只有旁车里有，前端恒显示空）。"""
+    _write_media_profile()
+    pre = media_gen_service.preview("x", size="1536x1024", opener=_ok_opener(_png_bytes()))
+    assert pre["size"] == "1536x1024"
+    assert _sidecar_of(pre)["size"] == pre["size"]
+
+
+def test_http_generate_overlong_values_is_400(server, monkeypatch) -> None:
+    """填值超长 → 400 可读（上限在 core/prompts/model；渲染文本不能任意长出网）。"""
+    from musespiral.services import media_prompt_service as prompts
+
+    _write_media_profile()
+    pid = prompts.save_prompt(
+        title="上限", body="一张关于{{主题}}的插画", slots={"主题": {"label": "文章主题"}},
+    )["id"]
+    sent: list[dict] = []
+
+    def _fake(**kwargs):
+        sent.append(kwargs)
+        return {"data": _png_bytes(), "format": "png", "provider": "siliconflow",
+                "model": "FLUX.1-schnell"}
+
+    monkeypatch.setattr(media_gen_service, "_generate_image", _fake)
+    code, _, raw = _request(server, "POST", "/api/action/generate_image", {
+        "confirm": True, "prompt_id": pid, "values": {"主题": "长" * 2001},
+    })
+    assert code == 400 and "过长" in json.loads(raw)["error"]
+    assert sent == []  # 没出网
