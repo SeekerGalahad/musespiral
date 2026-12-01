@@ -72,10 +72,18 @@ DIALECTS: tuple[Dialect, ...] = (
     Dialect(
         key="qwen-image",
         label="Qwen-Image 系",
-        model_prefix="qwen",
-        negative=UNKNOWN,
-        hint="当前模型是否接受负向提示尚未核实，先按不支持处理："
-             "负向内容会保存，但不会随请求发送。",
+        model_prefix="qwen-image",
+        # 2026-12-01 核实：硅基流动官方 OpenAPI 的 Qwen-Image 请求体列出 negative_prompt
+        negative=SUPPORTED,
+        hint="",
+    ),
+    Dialect(
+        key="z-image",
+        label="Z-Image 系",
+        model_prefix="z-image",
+        # 2026-12-01 核实：同上，Z-Image 请求体列出 negative_prompt
+        negative=SUPPORTED,
+        hint="",
     ),
 )
 
@@ -94,8 +102,14 @@ def dialect_for(model_name: Any) -> Dialect:
     """模型名 → 方言（前缀匹配，不分大小写）；非字符串/空串 → 兜底方言。"""
     name = model_name.strip().lower() if isinstance(model_name, str) else ""
     if name:
+        # 真实档案里的模型 ID 多带厂商前缀（black-forest-labs/FLUX.1-schnell、
+        # Qwen/Qwen-Image、Tongyi-MAI/Z-Image-Turbo）：整串与最后一段各匹配一次。
+        # 2026-12-01 修：此前只比整串，带前缀的 FLUX 全落到「未核实」。
+        tail = name.rsplit("/", 1)[-1]
         for dialect in DIALECTS:
-            if dialect.model_prefix and name.startswith(dialect.model_prefix):
+            if not dialect.model_prefix:
+                continue
+            if name.startswith(dialect.model_prefix) or tail.startswith(dialect.model_prefix):
                 return dialect
     return GENERIC
 

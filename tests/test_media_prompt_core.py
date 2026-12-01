@@ -579,18 +579,40 @@ def test_version_diff_context_window() -> None:
 # ── 方言：表 / 判定 / 负向策略 ─────────────────────────────────────
 
 
-@pytest.mark.parametrize("name", ["flux", "FLUX.1-schnell", "Flux-Dev", "flux-pro"])
+@pytest.mark.parametrize("name", [
+    "flux", "FLUX.1-schnell", "Flux-Dev", "flux-pro",
+    # 硅基流动真实档案 ID 带厂商前缀（2026-12-01 修：此前只比整串，这些全落到「未核实」）
+    "black-forest-labs/FLUX.1-schnell", "black-forest-labs/FLUX.1-dev",
+    "black-forest-labs/FLUX.2-pro", "black-forest-labs/FLUX-1.1-pro",
+])
 def test_dialect_for_flux_family(name: str) -> None:
     dialect = dialects.dialect_for(name)
     assert dialect.key == "flux"
     assert dialect.negative == dialects.UNSUPPORTED
 
 
-@pytest.mark.parametrize("name", ["qwen", "Qwen-Image", "QWEN-IMAGE-PLUS"])
+@pytest.mark.parametrize("name", [
+    "Qwen-Image", "QWEN-IMAGE-PLUS", "Qwen/Qwen-Image", "qwen/qwen-image-edit",
+])
 def test_dialect_for_image_family(name: str) -> None:
+    # 2026-12-01 核实：硅基流动官方 OpenAPI 的 Qwen-Image 请求体列出 negative_prompt
     dialect = dialects.dialect_for(name)
     assert dialect.key == "qwen-image"
-    assert dialect.negative == dialects.UNKNOWN
+    assert dialect.negative == dialects.SUPPORTED
+
+
+@pytest.mark.parametrize("name", ["Z-Image-Turbo", "Tongyi-MAI/Z-Image-Turbo", "tongyi-mai/z-image"])
+def test_dialect_for_z_image_family(name: str) -> None:
+    """Z-Image（通义）：官方请求体同样列出 negative_prompt。"""
+    dialect = dialects.dialect_for(name)
+    assert dialect.key == "z-image"
+    assert dialect.negative == dialects.SUPPORTED
+
+
+def test_bare_qwen_is_not_the_image_family() -> None:
+    """前缀是 `qwen-image` 而不是 `qwen`：对话模型的档案名碎片不该被判成图像方言。"""
+    assert dialects.dialect_for("qwen").key == dialects.GENERIC_KEY
+    assert dialects.dialect_for("qwen3:8b").key == dialects.GENERIC_KEY
 
 
 @pytest.mark.parametrize("name", [None, "", "   ", "sd-3.5", "dall-e", 7])
@@ -611,10 +633,12 @@ def test_every_negative_state_is_one_of_three() -> None:
     states = {d.negative for d in dialects.DIALECTS} | {dialects.GENERIC.negative}
     assert states <= {dialects.SUPPORTED, dialects.UNSUPPORTED, dialects.UNKNOWN}
     assert all(d.key and d.label for d in dialects.DIALECTS)
-    assert all(d.hint for d in dialects.DIALECTS)  # 界面那句说明的数据面
+    # 界面那句说明的数据面：**只有不发负向的方言**才需要（支持的没有可解释的）
+    assert all(d.hint for d in dialects.DIALECTS if d.negative != dialects.SUPPORTED)
+    assert all(not d.hint for d in dialects.DIALECTS if d.negative == dialects.SUPPORTED)
 
 
-@pytest.mark.parametrize("name", ["flux-pro", "Qwen-Image", "sd-3.5"])
+@pytest.mark.parametrize("name", ["flux-pro", "black-forest-labs/FLUX.2-pro", "sd-3.5", "Kwai-Kolors/Kolors"])
 def test_negative_policy_withholds_for_non_supported(name: str) -> None:
     """v1 纪律：只有 supported 才发负向（§4.3「v1 按不支持处理」）。"""
     policy = dialects.negative_policy(name)
@@ -627,8 +651,11 @@ def test_negative_policy_withholds_for_non_supported(name: str) -> None:
 def test_negative_policy_sends_when_dialect_supports(monkeypatch) -> None:
     """策略是从表的 `negative` 字段派生的，不是写死 False。
 
-    （表里当前没有 supported 方言；这里注入一个，证明派生物随表动。）
+    表里现成的 supported 方言（Qwen-Image / Z-Image）先证一次；再注入一个
+    测试族，证明派生物随表动、而不是碰巧对上某个写死的名字。
     """
+    assert dialects.negative_policy("Qwen/Qwen-Image")["send"] is True
+    assert dialects.negative_policy("Tongyi-MAI/Z-Image-Turbo")["send"] is True
     supported = dialects.Dialect(
         key="test-family", label="测试族", model_prefix="testfamily",
         negative=dialects.SUPPORTED, hint="",

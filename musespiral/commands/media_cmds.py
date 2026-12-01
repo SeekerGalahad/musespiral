@@ -26,10 +26,13 @@ def media() -> None:
 
 @media.command("config")
 @click.option("--api-key", required=True, help="API Key（本地保存于 ~/.musespiral/ai.json，永不回显）")
-@click.option("--model", default="FLUX.1-schnell", show_default=True,
-              help="模型名（FLUX.1-schnell 免费 / Qwen-Image 付费档）")
+@click.option("--model", default="black-forest-labs/FLUX.1-schnell", show_default=True,
+              help="模型 ID，须带厂商前缀（black-forest-labs/FLUX.1-schnell / Qwen/Qwen-Image / "
+                   "Tongyi-MAI/Z-Image-Turbo）；旧写法 FLUX.1-schnell、Qwen-Image 会在发请求时归一")
 @click.option("--provider", type=click.Choice(sorted(PROVIDERS)), default="siliconflow",
-              show_default=True, help="供应商预设（决定 base_url；host 白名单同源）")
+              show_default=True,
+              help="供应商预设（决定 base_url；host 白名单同源）。siliconflow=国内站 api.siliconflow.cn；"
+                   "siliconflow-intl=国际站 api.siliconflow.com。两站 key 不通用，配错了会 401")
 @click.option("--profile", "profile_name", default="", help="档案名（缺省=供应商名）")
 def media_config(api_key: str, model: str, provider: str, profile_name: str) -> None:
     """配置 media 域档案并设为生效档案（不动 chat 域 default/routing）。"""

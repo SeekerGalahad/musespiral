@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.client
 import io
 import json
@@ -136,6 +137,29 @@ def _ok_opener(png: bytes) -> FakeOpener:
     return op
 
 
+# 硅基流动真实响应形状（官方 OpenAPI：images[].url，恒不返回 b64；URL 一小时有效）
+def _sf_url_response(url: str = "https://sf-cdn.example.com/out/1.png") -> bytes:
+    return json.dumps({"images": [{"url": url}], "seed": 7, "timings": {"inference": 1.2}}).encode()
+
+
+def _sf_ok_opener(png: bytes) -> FakeOpener:
+    """硅基流动端点：POST 回 images[].url，随后 GET 该 URL 下载成图。"""
+    op = FakeOpener()
+    op.route("api.siliconflow.cn/v1/images/generations", lambda req: (200, _sf_url_response()))
+    op.route("sf-cdn.example.com/out/1.png", lambda req: (200, png))
+    return op
+
+
+DASHSCOPE = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+
+def _write_openai_profile(**overrides) -> None:
+    """OpenAI 兼容端点（DashScope compatible-mode）：走 OpenAI 形状的那条传输。"""
+    kwargs = {"base_url": DASHSCOPE, "name": "dashscope"}
+    kwargs.update(overrides)
+    _write_media_profile(**kwargs)
+
+
 # ── 白名单（提交期零网络即拒）──────────────────────────────
 
 
@@ -155,8 +179,12 @@ def test_whitelist_rejects_http_scheme() -> None:
 
 def test_whitelist_hosts_are_provider_domains() -> None:
     """白名单=预设表派生（SiliconFlow 先行 + DashScope 档案位，单一事实源）。"""
-    assert ALLOWED_HOSTS == frozenset({"api.siliconflow.cn", "dashscope.aliyuncs.com"})
+    assert ALLOWED_HOSTS == frozenset(
+        {"api.siliconflow.cn", "api.siliconflow.com", "dashscope.aliyuncs.com"}
+    )
     assert media_gen.PROVIDERS["siliconflow"] == "https://api.siliconflow.cn/v1"
+    # 国际站（2026-12-01）：两站 key 不通用，国际站 key 打 .cn 一律 401
+    assert media_gen.PROVIDERS["siliconflow-intl"] == "https://api.siliconflow.com/v1"
     assert "dashscope" in media_gen.PROVIDERS  # 档案位（调研 §五 裁决 2）
 
 
@@ -169,34 +197,183 @@ def test_unconfigured_readable_error() -> None:
 # ── 双形态 + 参数透传（A-1/A-3）───────────────────────────
 
 
-def test_b64_json_primary_form() -> None:
-    """显式请求 b64_json 且响应 b64_json → 直接解码（第一形态）。"""
-    _write_media_profile()
+def test_openai_transport_b64_json_primary_form() -> None:
+    """OpenAI 形状（DashScope compatible-mode）：显式请求 b64_json，响应 b64_json 直接解码。"""
+    _write_openai_profile(model="wanx-v1")
     png = _png_bytes()
-    op = _ok_opener(png)
+    op = FakeOpener()
+    op.route("dashscope.aliyuncs.com/compatible-mode/v1/images/generations", lambda req: (200, _b64_response(png)))
     result = media_gen.generate_image(prompt=" 一只橘猫 ", opener=op)
     assert result["format"] == "png"
     assert result["data"] == png
-    assert result["provider"] == "siliconflow"
-    assert result["model"] == "FLUX.1-schnell"
+    assert result["provider"] == "dashscope"
+    assert result["model"] == "wanx-v1"
+    assert result["size"] == "1024x1024"  # OpenAI 传输原样发出
     (call,) = op.calls
-    assert call["url"] == "https://api.siliconflow.cn/v1/images/generations"
+    assert call["url"] == DASHSCOPE + "/images/generations"
     body = json.loads(call["body"])
     assert body["response_format"] == "b64_json"  # A-1 显式请求
+    assert body["n"] == 1
     assert body["prompt"] == "一只橘猫"  # strip 归一
     assert body["size"] == "1024x1024"
     assert "seed" not in body  # 未给不携带
 
 
-def test_url_fallback_download() -> None:
-    """URL-only 模型 → 下载兜底（第二形态）：SSRF 门放行的 https CDN 可下。"""
+def test_siliconflow_request_shape() -> None:
+    """硅基流动形状（2026-12-01 按官方 OpenAPI 核实）：image_size、无 n/response_format、
+    model 归一为完整 ID、响应 images[].url 下载成图。
+
+    此前照搬 OpenAI 形状——FLUX.1 因缺 image_size 直接 400；image_size 有默认值的
+    模型则先扣费生成、再在解析 data[] 时失败。
+    """
+    _write_media_profile()  # 旧默认写法 FLUX.1-schnell：验证别名归一
+    png = _png_bytes()
+    op = _sf_ok_opener(png)
+    result = media_gen.generate_image(prompt=" 一只橘猫 ", opener=op)
+    assert result["data"] == png and result["format"] == "png"
+    assert result["provider"] == "siliconflow"
+    assert result["model"] == "black-forest-labs/FLUX.1-schnell"
+    assert result["size"] == "1024x1024"
+    (post, get) = op.calls
+    assert post["url"] == "https://api.siliconflow.cn/v1/images/generations"
+    assert get["method"] == "GET"  # images[].url → 立即下载（URL 一小时有效）
+    body = json.loads(post["body"])
+    assert body == {
+        "model": "black-forest-labs/FLUX.1-schnell",
+        "prompt": "一只橘猫",
+        "image_size": "1024x1024",
+    }
+
+
+def test_siliconflow_international_endpoint_same_dialect() -> None:
+    """国际站预设：同一套方言，只是主机不同；白名单放行、传输判定为硅基流动。"""
+    _write_media_profile(base_url=media_gen.PROVIDERS["siliconflow-intl"], name="siliconflow-intl",
+                         model="Qwen/Qwen-Image")
+    png = _png_bytes()
+    op = FakeOpener()
+    op.route("api.siliconflow.com/v1/images/generations", lambda req: (200, _sf_url_response()))
+    op.route("sf-cdn.example.com/out/1.png", lambda req: (200, png))
+    result = media_gen.generate_image(prompt="x", size="1024x1024", opener=op)
+    assert result["data"] == png and result["provider"] == "siliconflow-intl"
+    (post,) = [c for c in op.calls if c["method"] == "POST"]
+    assert post["url"] == "https://api.siliconflow.com/v1/images/generations"
+    assert json.loads(post["body"]) == {"model": "Qwen/Qwen-Image", "prompt": "x", "image_size": "1328x1328"}
+
+
+@pytest.mark.parametrize("model, requested, expected", [
+    # FLUX.1-schnell：枚举值（官方 OpenAPI）。上层通用像素串全部不在表里
+    ("black-forest-labs/FLUX.1-schnell", "1024x1024", "1024x1024"),
+    ("black-forest-labs/FLUX.1-schnell", "1536x864", "1024x576"),     # 16:9
+    ("black-forest-labs/FLUX.1-schnell", "864x1536", "576x1024"),     # 9:16
+    ("black-forest-labs/FLUX.1-schnell", "1536x1024", "768x512"),     # 3:2
+    ("black-forest-labs/FLUX.1-schnell", "896x1152", "768x1024"),     # ≈3:4 就近折算
+    # FLUX.1-dev：上限 2,359,296 像素，通用像素串在预算内
+    ("black-forest-labs/FLUX.1-dev", "1536x864", "1536x864"),
+    ("black-forest-labs/FLUX.1-dev", "864x1536", "864x1536"),
+    # FLUX.2：1:1 只有 512x512
+    ("black-forest-labs/FLUX.2-pro", "1024x1024", "512x512"),
+    ("black-forest-labs/FLUX.2-flex", "1536x1024", "1024x768"),       # 3:2 → 就近的 4:3
+    # Qwen-Image：官方推荐值
+    ("Qwen/Qwen-Image", "1024x1024", "1328x1328"),
+    ("Qwen/Qwen-Image", "1536x864", "1664x928"),
+    ("Qwen/Qwen-Image", "864x1536", "928x1664"),
+    ("Qwen/Qwen-Image", "1536x1024", "1584x1056"),
+    # Z-Image：官方推荐值
+    ("Tongyi-MAI/Z-Image-Turbo", "1536x864", "1024x576"),
+    ("Tongyi-MAI/Z-Image-Turbo", "896x1152", "768x1024"),
+    # 表外模型：像素串原样透传，不替它猜
+    ("Kwai-Kolors/Kolors", "1536x864", "1536x864"),
+    # 非法尺寸：回该家族的 1:1
+    ("black-forest-labs/FLUX.1-schnell", "abc", "1024x1024"),
+    ("Qwen/Qwen-Image", "0x0", "1328x1328"),
+])
+def test_siliconflow_size_vocabulary(model: str, requested: str, expected: str) -> None:
+    """通用像素串 → 该模型家族受支持的 image_size（按长宽比就近）。
+
+    这是「先扣费后失败」之外的第二个真实故障：上层 RATIO_SIZES 的 1536x864 等值
+    不在任何家族的列表里，FLUX.1-schnell 是枚举 → 直接 400。
+    """
+    _write_media_profile(model=model)
+    op = _sf_ok_opener(_png_bytes())
+    result = media_gen.generate_image(prompt="x", size=requested, opener=op)
+    body = json.loads(op.calls[0]["body"])
+    assert body["image_size"] == expected, body
+    assert "size" not in body
+    assert result["size"] == expected  # 旁车据此记实际发出的尺寸
+
+
+def test_siliconflow_flux_1_1_pro_uses_width_height() -> None:
+    """FLUX-1.1-pro 家族不用 image_size，是整数 width / height（32 的倍数，256–1440）。"""
+    _write_media_profile(model="black-forest-labs/FLUX-1.1-pro")
+    op = _sf_ok_opener(_png_bytes())
+    media_gen.generate_image(prompt="x", size="1024x576", opener=op)
+    body = json.loads(op.calls[0]["body"])
+    assert (body["width"], body["height"]) == (1024, 576)
+    assert "image_size" not in body
+    # 超出 1440 的边被夹回，且仍是 32 的倍数
+    media_gen.generate_image(prompt="x", size="1600x900", opener=op)
+    body = json.loads(op.calls[2]["body"])  # calls = POST, GET(下载), POST, GET
+    assert (body["width"], body["height"]) == (1440, 896)
+    assert body["width"] % 32 == 0 and body["height"] % 32 == 0
+
+
+@pytest.mark.parametrize("raw, canonical", [
+    ("FLUX.1-schnell", "black-forest-labs/FLUX.1-schnell"),          # CLI 旧默认值
+    ("flux.1-schnell", "black-forest-labs/FLUX.1-schnell"),
+    ("black-forest-labs/FLUX.1-schnell", "black-forest-labs/FLUX.1-schnell"),
+    ("black-forest-labs/flux.1-dev", "black-forest-labs/FLUX.1-dev"),  # 大小写归一
+    ("Qwen-Image", "Qwen/Qwen-Image"),
+    ("Qwen/Qwen-Image", "Qwen/Qwen-Image"),
+    ("Z-Image-Turbo", "Tongyi-MAI/Z-Image-Turbo"),
+    ("Tongyi-MAI/Z-Image-Turbo", "Tongyi-MAI/Z-Image-Turbo"),
+    ("Kwai-Kolors/Kolors", "Kwai-Kolors/Kolors"),                     # 表外原样
+    ("some-vendor/Qwen-Image-Edit", "some-vendor/Qwen-Image-Edit"),   # 最后一段是前缀而非整词，不归一
+])
+def test_siliconflow_model_alias_normalized(raw: str, canonical: str) -> None:
+    """档案里的模型名 → 完整 ID（整串与最后一段各匹配一次；表外只 strip）。"""
+    assert media_gen.siliconflow_model(raw) == canonical
+    _write_media_profile(model=raw)
+    op = _sf_ok_opener(_png_bytes())
+    result = media_gen.generate_image(prompt="x", opener=op)
+    assert json.loads(op.calls[0]["body"])["model"] == canonical
+    assert result["model"] == canonical
+
+
+def test_transport_for() -> None:
+    """base_url → 传输方言：只有硅基流动预设走硅基流动形状，其余（含自定义）走 OpenAI。"""
+    assert media_gen.transport_for("https://api.siliconflow.cn/v1") == "siliconflow"
+    assert media_gen.transport_for("https://api.siliconflow.cn/v1/") == "siliconflow"
+    assert media_gen.transport_for("https://api.siliconflow.com/v1") == "siliconflow"  # 国际站同一方言
+    assert media_gen.transport_for("https://api.siliconflow.com/v1/") == "siliconflow"
+    assert media_gen.transport_for("https://api.siliconflow.com.evil.cn/v1") == "openai"  # 主机精确
+    assert media_gen.transport_for(media_gen.PROVIDERS["dashscope"]) == "openai"
+    assert media_gen.transport_for("") == "openai"
+
+
+def test_generation_timeout_outlasts_gateway_504() -> None:
+    """客户端超时必须晚于硅基流动网关自己的 504（实测 ~121s，2026-12-01）：
+    早一步就会把服务端的「Model service timeout」换成含糊的 TimeoutError。"""
+    assert media_gen.TIMEOUT_SECONDS >= 150
+    op = _sf_ok_opener(_png_bytes())
     _write_media_profile()
+    media_gen.generate_image(prompt="x", opener=op)
+    assert op.calls[0]["timeout"] == media_gen.TIMEOUT_SECONDS  # 真实走的就是这个值
+
+
+@pytest.mark.parametrize("shape", ["siliconflow", "openai"])
+def test_url_fallback_download(shape: str) -> None:
+    """URL 形态 → 下载兜底：SSRF 门放行的 https CDN 可下；两种响应形状都认。"""
+    if shape == "siliconflow":
+        _write_media_profile()
+        response = _sf_url_response("https://cdn.example.com/files/x.png")
+        route = "api.siliconflow.cn/v1/images/generations"
+    else:
+        _write_openai_profile()
+        response = json.dumps({"data": [{"url": "https://cdn.example.com/files/x.png"}]}).encode()
+        route = "dashscope.aliyuncs.com/compatible-mode/v1/images/generations"
     png = _png_bytes(color=(1, 2, 3))
     op = FakeOpener()
-    op.route(
-        "images/generations",
-        lambda req: (200, json.dumps({"data": [{"url": "https://cdn.example.com/files/x.png"}]}).encode()),
-    )
+    op.route(route, lambda req: (200, response))
     op.route("cdn.example.com/files/x.png", lambda req: (200, png))
     result = media_gen.generate_image(prompt="夜景", opener=op)
     assert result["data"] == png and result["format"] == "png"
@@ -209,7 +386,7 @@ def test_url_fallback_rejects_private_target() -> None:
     op = FakeOpener()
     op.route(
         "images/generations",
-        lambda req: (200, json.dumps({"data": [{"url": "https://127.0.0.1:8443/evil.png"}]}).encode()),
+        lambda req: (200, _sf_url_response("https://127.0.0.1:8443/evil.png")),
     )
     with pytest.raises(MediaGenError, match="SSRF"):
         media_gen.generate_image(prompt="夜景", opener=op)
@@ -232,11 +409,12 @@ def test_seed_and_params_passthrough() -> None:
     )
     body = json.loads(op.calls[0]["body"])
     assert body["seed"] == 42
-    assert body["guidance"] == 3.5
+    assert body["guidance"] == 3.5  # 未列入 OpenAI 专有键的，照透传
     assert body["negative_prompt"] == "模糊"
-    assert body["size"] == "768x768"
-    assert body["model"] == "FLUX.1-schnell"  # 透传不覆盖安全键
-    assert body["response_format"] == "b64_json"  # 双形态契约根基
+    assert body["image_size"] == "1024x1024"  # 768x768（1:1）折到 FLUX.1-schnell 的 1:1 档
+    assert body["model"] == "black-forest-labs/FLUX.1-schnell"  # 透传不覆盖安全键
+    # OpenAI 专有键在硅基流动是未知字段：不带入
+    assert not {"size", "response_format", "n"} & set(body)
 
 
 def test_api_key_only_in_authorization_header() -> None:
@@ -294,7 +472,7 @@ def test_preview_zero_material_writes() -> None:
     assert (directory / f"{result['preview_id']}.png").is_file()  # A-2 临时文件
     sidecar = json.loads((directory / f"{result['preview_id']}.json").read_text(encoding="utf-8"))
     assert sidecar["prompt"] == "极简主义封面，留白"
-    assert sidecar["model"] == "FLUX.1-schnell"
+    assert sidecar["model"] == "black-forest-labs/FLUX.1-schnell"  # 归一为完整 ID
     assert CANARY not in json.dumps(sidecar)  # sidecar 零密钥
 
 
@@ -315,7 +493,7 @@ def test_adopt_full_shape_with_text_chunk() -> None:
     meta = mat["payload"]["meta"]
     assert meta["ai_generated"] is True
     assert meta["prompt"] == "赛博朋克城市夜景"
-    assert meta["provider"] == "siliconflow" and meta["model"] == "FLUX.1-schnell"
+    assert meta["provider"] == "siliconflow" and meta["model"] == "black-forest-labs/FLUX.1-schnell"
     assert meta["generated_at"] and meta["sha256"] and meta["format"] == "PNG"
     # tEXt 四键（GB 45438-2025 隐式标识，A-5）
     from musespiral import config
@@ -371,6 +549,36 @@ def test_adopt_dedup_same_bytes() -> None:
     assert r1["id"] == r2["id"]
     assert r1["dedup"] is False and r2["dedup"] is True
     assert rows_after_second == rows_after_first  # 幂等零追加
+
+
+def test_adopt_dedup_ignores_generated_at_and_keeps_first_file() -> None:
+    """幂等指纹不计 generated_at；去重命中不覆盖既有文件。
+
+    缺陷现场：指纹=带 tEXt 的整份字节，而 generated_at 是秒级时间键——两次预览
+    跨过秒边界时同一张图成了两个素材，不跨秒才命中（test_adopt_dedup_same_bytes
+    等三处随时钟偶发）。另外命中时原样重写文件，会让磁盘字节与既有行的
+    meta.sha256 对不上。
+    """
+    from musespiral import config
+
+    _write_media_profile()
+    png = _png_bytes()
+    p1 = media_gen_service.preview("同图", opener=_ok_opener(png))
+    p2 = media_gen_service.preview("同图", opener=_ok_opener(png))
+    sidecar = media_gen_service.preview_dir() / f"{p2['preview_id']}.json"
+    data = json.loads(sidecar.read_text(encoding="utf-8"))
+    data["generated_at"] = "2099-12-31T23:59:59"  # 第二次预览落在「另一秒」
+    sidecar.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    first = media_gen_service.adopt(p1["preview_id"])
+    row = first["material"]
+    stored = config.home_dir() / row["payload"]["local_path"]
+    on_disk = stored.read_bytes()
+    assert row["payload"]["meta"]["sha256"] == hashlib.sha256(on_disk).hexdigest()
+    second = media_gen_service.adopt(p2["preview_id"])
+    assert second["dedup"] is True and second["id"] == first["id"]
+    assert len(_materials_path().read_text(encoding="utf-8").splitlines()) == 1
+    assert stored.read_bytes() == on_disk  # 既有文件没被第二次采纳覆盖
+    assert row["payload"]["meta"]["sha256"] == hashlib.sha256(stored.read_bytes()).hexdigest()
 
 
 def test_adopt_missing_preview_rejected() -> None:
@@ -477,7 +685,8 @@ def test_preview_sidecar_extras_written_only_when_given() -> None:
     assert sidecar["prompt_id"] == "article-hero"
     assert sidecar["prompt_version"] == 3
     assert sidecar["values"] == {"主题": "山影"}
-    assert sidecar["prompt"] == "渲染后的正文" and sidecar["size"] == "1536x864"
+    # 旁车记**实际发给接口**的尺寸：1536x864（16:9）折到 FLUX.1-schnell 的 16:9 档
+    assert sidecar["prompt"] == "渲染后的正文" and sidecar["size"] == "1024x576"
 
 
 def test_adopt_copies_sidecar_extras_into_material_meta() -> None:
@@ -636,7 +845,7 @@ def _request(server: studio.ThreadingHTTPServer, method: str, path: str, body=No
 
 def _fake_generate(png: bytes):
     """服务层接缝替身：返回 media_gen.generate_image 同形结果（零真网）。"""
-    return lambda **kwargs: {"data": png, "format": "png", "provider": "siliconflow", "model": "FLUX.1-schnell"}
+    return lambda **kwargs: {"data": png, "format": "png", "provider": "siliconflow", "model": "black-forest-labs/FLUX.1-schnell"}
 
 
 def test_http_generate_preview_and_adopt_flow(server, monkeypatch) -> None:
@@ -702,7 +911,7 @@ def test_generate_image_profile_selects_model() -> None:
     # 不指定 → media_default（fluxbox）；指定 qwenbox → 换档案模型
     assert media_gen.generate_image(prompt="x", opener=op)["provider"] == "fluxbox"
     result = media_gen.generate_image(prompt="x", profile="qwenbox", opener=_ok_opener(_png_bytes()))
-    assert result["provider"] == "qwenbox" and result["model"] == "Qwen-Image"
+    assert result["provider"] == "qwenbox" and result["model"] == "Qwen/Qwen-Image"
 
 
 def test_generate_image_unknown_profile_readable_error() -> None:
@@ -719,7 +928,7 @@ def test_http_generate_profile_passthrough(server, monkeypatch) -> None:
 
     def _fake(**kwargs):
         seen.update(kwargs)
-        return {"data": _png_bytes(), "format": "png", "provider": "fluxbox", "model": "FLUX.1-schnell"}
+        return {"data": _png_bytes(), "format": "png", "provider": "fluxbox", "model": "black-forest-labs/FLUX.1-schnell"}
 
     monkeypatch.setattr(media_gen_service, "_generate_image", _fake)
     code, _, raw = _request(server, "POST", "/api/action/generate_image",
@@ -786,7 +995,7 @@ def _post_generate(server, monkeypatch, png: bytes, **body):
 
     def _fake(**kwargs):
         seen.update(kwargs)
-        return {"data": png, "format": "png", "provider": "siliconflow", "model": "FLUX.1-schnell"}
+        return {"data": png, "format": "png", "provider": "siliconflow", "model": "black-forest-labs/FLUX.1-schnell"}
 
     monkeypatch.setattr(media_gen_service, "_generate_image", _fake)
     code, _, raw = _request(server, "POST", "/api/action/generate_image", {"confirm": True, **body})
@@ -998,7 +1207,7 @@ def test_http_params_negative_prompt_passthrough(server, monkeypatch) -> None:
 
     def _fake(**kwargs):
         seen.append(kwargs.get("params"))
-        return {"data": _png_bytes(), "format": "png", "provider": "siliconflow", "model": "FLUX.1-schnell"}
+        return {"data": _png_bytes(), "format": "png", "provider": "siliconflow", "model": "black-forest-labs/FLUX.1-schnell"}
 
     monkeypatch.setattr(media_gen_service, "_generate_image", _fake)
     code, _, _ = _request(server, "POST", "/api/action/generate_image",
@@ -1123,7 +1332,8 @@ def test_cli_media_config_isolated_from_chat_namespace() -> None:
         "base_url": "https://chat.example/v1", "api_key": "chat-key", "model": "chat-model"
     }
     # media 域独立生效
-    assert profiles_mod.load_media_config()["model"] == "FLUX.1-schnell"
+    # CLI 默认值须是带厂商前缀的完整 ID（旧默认 FLUX.1-schnell 会被接口判模型不存在）
+    assert profiles_mod.load_media_config()["model"] == "black-forest-labs/FLUX.1-schnell"
     # TASKS 无 media 键（ai check 不会用 chat 端点探测图像任务）
     assert "image_generate" not in profiles_mod.TASKS
     # 反向：chat 写回也不擦 media 域（双命名空间互不擦写）
@@ -1289,7 +1499,7 @@ def test_smoke_generate_adopt_lands_full_material_shape(server, monkeypatch) -> 
     assert row["triage"]["enabled"] is False  # 裁决 4：默认不进发现页推荐
     meta = row["payload"]["meta"]
     assert meta["ai_generated"] is True and meta["prompt"] == "青黛山影"
-    assert meta["provider"] == "siliconflow" and meta["model"] == "FLUX.1-schnell"
+    assert meta["provider"] == "siliconflow" and meta["model"] == "black-forest-labs/FLUX.1-schnell"
 
     # 素材文件真落盘：内容寻址 + PNG tEXt 四键（GB 45438-2025）
     stored = config.home_dir() / row["payload"]["local_path"]
@@ -1492,7 +1702,7 @@ def test_http_scenario3_full_chain_preview_adopt_stats(server, monkeypatch) -> N
 
     def _fake(**kwargs):
         return {"data": _png_bytes(), "format": "png", "provider": "siliconflow",
-                "model": "FLUX.1-schnell"}
+                "model": "black-forest-labs/FLUX.1-schnell"}
 
     monkeypatch.setattr(media_gen_service, "_generate_image", _fake)
     code, _, raw = _request(server, "POST", "/api/action/generate_image", {
@@ -1618,7 +1828,8 @@ def test_preview_handwritten_with_profile_keeps_profile_for_backfill() -> None:
     assert _sidecar_of(pre)["profile"] == "qwen-box"
     back = prompts.prompt_from_preview(preview_id=pre["preview_id"])
     record = prompts.get_prompt(back["id"])["record"]
-    assert record["params"] == {"size": "1024x1024", "profile": "qwen-box"}
+    # 回填取旁车里实际发出的尺寸：Qwen-Image 的 1:1 档是 1328x1328
+    assert record["params"] == {"size": "1328x1328", "profile": "qwen-box"}
     plan = prompts.generation_plan(back["id"])
     assert plan.profile == "qwen-box"  # 之后点「使用」落在出原图的那个档案上
     meta = media_gen_service.adopt(pre["preview_id"])["material"]["payload"]["meta"]
@@ -1633,7 +1844,7 @@ def test_preview_result_carries_effective_size() -> None:
     """出参带生效画幅（使用面板图下标注；此前只有旁车里有，前端恒显示空）。"""
     _write_media_profile()
     pre = media_gen_service.preview("x", size="1536x1024", opener=_ok_opener(_png_bytes()))
-    assert pre["size"] == "1536x1024"
+    assert pre["size"] == "768x512"  # 1536x1024（3:2）→ FLUX.1-schnell 的 3:2 档
     assert _sidecar_of(pre)["size"] == pre["size"]
 
 
@@ -1650,7 +1861,7 @@ def test_http_generate_overlong_values_is_400(server, monkeypatch) -> None:
     def _fake(**kwargs):
         sent.append(kwargs)
         return {"data": _png_bytes(), "format": "png", "provider": "siliconflow",
-                "model": "FLUX.1-schnell"}
+                "model": "black-forest-labs/FLUX.1-schnell"}
 
     monkeypatch.setattr(media_gen_service, "_generate_image", _fake)
     code, _, raw = _request(server, "POST", "/api/action/generate_image", {

@@ -17,14 +17,22 @@ PROVIDERS 给出两家预设（SiliconFlow 先行 / DashScope 留档案位），
 无视该参数只回 URL——`data[0].url` 走下载兜底（`fetcher.assert_public_url`
 SSRF 门 + https + 8MiB 字节门 + 魔数复核，不信任 Content-Type）。
 
+传输方言（2026-12-01 按硅基流动官方 OpenAPI 逐项核实后补）：**硅基流动的
+/images/generations 不是 OpenAI 形状**——尺寸字段是 `image_size`（FLUX.1 系列
+必填）、没有 `n` / `response_format`、响应是 `images[].url`（恒不返回 b64，
+URL 一小时有效）。此前照搬 OpenAI 形状：FLUX.1 因缺 image_size 直接 400；
+`image_size` 有默认值的模型则**先扣费生成、再在解析 data[] 时失败**。现在按
+base_url 判定传输方言：硅基流动预设走本节，其余（DashScope compatible-mode）
+仍走 OpenAI 形状。响应解析两种形状都认。
+
 参数面（A-3）：`seed` 可选（复现微调的关键参数）+ `params` 透传 dict
 （Open WebUI 扩展位同款——未来 steps/negative_prompt 免改 schema）；
 `model`/`prompt`/`response_format` 三键为安全键，透传不覆盖。**入参白名单在
 Studio 动作层（studio/media_actions._optional_params，P-2 2026-11-29）：只认
 negative_prompt——本层保留通用透传能力，W2 方言表在此之上决定是否发送负向。**
 
-超时 120s（与 chat 同量级）。失败抛 MediaGenError（可读中文；异常文本
-永不携带 api_key——canary 红线，tests/test_media_gen.py 断言零回显）。
+超时 180s（理由见 `TIMEOUT_SECONDS` 注释）。失败抛 MediaGenError（可读中文；
+异常文本永不携带 api_key——canary 红线，tests/test_media_gen.py 断言零回显）。
 """
 from __future__ import annotations
 
@@ -41,9 +49,13 @@ from .ai.profiles import (
 )
 from .media_store import MAX_UPLOAD_BYTES, sniff_format
 
-# 生成超时（秒）：图像生成比 chat 慢一档（扩散模型秒级~十秒级），与 chat
-# 同取 120s（调研 §七 G1 工作流契约「超时 120s」）
-TIMEOUT_SECONDS = 120
+# 生成超时（秒）：图像生成比 chat 慢一档（扩散模型秒级~十秒级），原与 chat
+# 同取 120s。2026-12-01 实测：硅基流动网关要等 ~121s 才回自己的 504（code
+# 50504「Model service timeout」）——客户端 120s 会抢跑 1 秒，把服务端的明确
+# 报错换成含糊的 TimeoutError（看起来像本机网络问题）。放宽到 180s 让服务端
+# 错误原样浮出；前端 fetch 与 Studio 服务端都没有自己的超时，本值是链路上
+# 唯一的一道。
+TIMEOUT_SECONDS = 180
 
 # 连接验证探测超时（秒）：/models 是轻请求，快速失败防 UI 灯长挂
 VERIFY_TIMEOUT_SECONDS = 15
@@ -52,6 +64,10 @@ VERIFY_TIMEOUT_SECONDS = 15
 # host 白名单都从这里派生）。DashScope 为 OpenAI 兼容端点（compatible-mode）。
 PROVIDERS: dict[str, str] = {
     "siliconflow": "https://api.siliconflow.cn/v1",
+    # 国际站（2026-12-01 补）：两站 key 不通用——国际站 key 打 .cn 一律 401
+    # 「Token is invalid」（code 30014），而白名单由本表派生，此前国际站 key 根本配不进来。
+    # 两站 /images/generations 的 OpenAPI 定义逐字节相同，只是主机不同。
+    "siliconflow-intl": "https://api.siliconflow.com/v1",
     "dashscope": "https://dashscope.aliyuncs.com/compatible-mode/v1",
 }
 
@@ -59,6 +75,116 @@ PROVIDERS: dict[str, str] = {
 ALLOWED_HOSTS: frozenset[str] = frozenset(
     urlsplit(url).hostname or "" for url in PROVIDERS.values()
 )
+
+
+# ── 硅基流动图像接口方言（2026-12-01；来源=官方 OpenAPI images-generations）──
+# 模型别名 → 完整 ID。CLI 旧默认值与用户手输都不带厂商前缀，而接口只认完整 ID
+# （`FLUX.1-schnell` 会被判模型不存在）。匹配对「整串」与「最后一段」各做一次，
+# 所以已是完整 ID 的档案也会被归一成下表的规范写法。
+_SILICONFLOW_MODEL_ALIASES: dict[str, str] = {
+    "flux.1-schnell": "black-forest-labs/FLUX.1-schnell",
+    "flux.1-dev": "black-forest-labs/FLUX.1-dev",
+    "qwen-image": "Qwen/Qwen-Image",
+    "z-image-turbo": "Tongyi-MAI/Z-Image-Turbo",
+    "flux.2-pro": "black-forest-labs/FLUX.2-pro",
+    "flux.2-flex": "black-forest-labs/FLUX.2-flex",
+}
+
+# 各家族的「比例 → 像素」词汇表（官方推荐/枚举值）。上层传下来的是通用像素串
+# （core/prompts/generate.RATIO_SIZES），不在任何家族的支持列表里：FLUX.1-schnell
+# 是枚举、直接 400；Qwen-Image 推荐值也与之不同。这里按长宽比折到最近的受支持尺寸。
+# 家族键对「最后一段小写」做前缀匹配；表外的比例同样按长宽比就近折算。
+_SILICONFLOW_SIZES: dict[str, dict[str, str]] = {
+    "flux.1-schnell": {
+        "1:1": "1024x1024", "1:2": "512x1024", "3:2": "768x512",
+        "3:4": "768x1024", "16:9": "1024x576", "9:16": "576x1024",
+    },
+    "flux.1-dev": {
+        "1:1": "1024x1024", "3:4": "768x1024", "3:2": "1536x1024",
+        "2:3": "1024x1536", "16:9": "1536x864", "9:16": "864x1536",
+    },
+    "flux.2": {
+        "1:1": "512x512", "3:4": "768x1024", "4:3": "1024x768",
+        "16:9": "1024x576", "9:16": "576x1024",
+    },
+    "qwen-image": {
+        "1:1": "1328x1328", "16:9": "1664x928", "9:16": "928x1664",
+        "4:3": "1472x1140", "3:4": "1140x1472", "3:2": "1584x1056", "2:3": "1056x1584",
+    },
+    "z-image": {
+        "1:1": "512x512", "3:4": "768x1024", "16:9": "1024x576", "9:16": "576x1024",
+    },
+}
+
+# 这两个家族不用 image_size，而是整数 width / height（32 的倍数，256–1440）
+_SILICONFLOW_WIDTH_HEIGHT_PREFIX = "flux-1.1-pro"
+
+
+def transport_for(base_url: Any) -> str:
+    """base_url → 传输方言："siliconflow" 或 "openai"（其余预设与自定义端点）。"""
+    text = str(base_url or "").strip().rstrip("/")
+    for name, preset in PROVIDERS.items():
+        root = preset.rstrip("/")
+        if name.startswith("siliconflow") and (text == root or text.startswith(root + "/")):
+            return "siliconflow"
+    return "openai"
+
+
+def siliconflow_model(model: Any) -> str:
+    """模型别名归一为硅基流动完整 ID；表外的原样返回（只 strip）。"""
+    raw = (model if isinstance(model, str) else "").strip()
+    if not raw:
+        return raw
+    tail = raw.rsplit("/", 1)[-1].lower()
+    return _SILICONFLOW_MODEL_ALIASES.get(raw.lower()) or _SILICONFLOW_MODEL_ALIASES.get(tail) or raw
+
+
+def _siliconflow_family(model: str) -> str:
+    tail = model.rsplit("/", 1)[-1].lower()
+    if tail.startswith(_SILICONFLOW_WIDTH_HEIGHT_PREFIX):
+        return _SILICONFLOW_WIDTH_HEIGHT_PREFIX
+    for family in _SILICONFLOW_SIZES:
+        if tail.startswith(family):
+            return family
+    return ""
+
+
+def _siliconflow_size(family: str, size: str) -> str:
+    """通用像素串 → 该家族受支持的 image_size（按长宽比就近）。未知家族原样透传。"""
+    table = _SILICONFLOW_SIZES.get(family)
+    if not table:
+        return size
+    try:
+        want_w, want_h = (int(part) for part in str(size).lower().split("x", 1))
+        if want_w <= 0 or want_h <= 0:
+            raise ValueError
+    except (ValueError, TypeError):
+        return table["1:1"]
+    want = want_w / want_h
+    best_ratio, best_gap = "1:1", None
+    for ratio, pixels in table.items():
+        rw, rh = (int(part) for part in ratio.split(":", 1))
+        gap = abs((rw / rh) / want)
+        gap = gap - 1 if gap >= 1 else 1 / gap - 1
+        if best_gap is None or gap < best_gap:
+            best_ratio, best_gap = ratio, gap
+    return table[best_ratio]
+
+
+def _siliconflow_width_height(size: str) -> tuple[int, int]:
+    """FLUX-1.1-pro 家族：整数 width / height（32 的倍数，夹到 256–1440）。"""
+    try:
+        width, height = (int(part) for part in str(size).lower().split("x", 1))
+        if width <= 0 or height <= 0:
+            raise ValueError
+    except (ValueError, TypeError):
+        return 1024, 768
+
+    def _fit(value: int) -> int:
+        value = max(256, min(1440, value))
+        return max(256, min(1440, value - value % 32))
+
+    return _fit(width), _fit(height)
 
 
 def _now_iso() -> str:
@@ -114,7 +240,7 @@ def _resolve(profile: str | None) -> tuple[dict[str, Any], str]:
     if not (cfg.get("base_url") and cfg.get("model")):
         raise MediaGenError(
             "媒体生成未配置。请先运行: musespiral media config --api-key <KEY>"
-            " [--model FLUX.1-schnell] [--provider siliconflow|dashscope]"
+            " [--model FLUX.1-schnell] [--provider siliconflow|siliconflow-intl|dashscope]"
         )
     return cfg, name
 
@@ -189,12 +315,14 @@ def generate_image(
     profile: str | None = None,
     opener: Any = None,
 ) -> dict[str, Any]:
-    """一次文生图调用 → `{data, format, provider, model}`。
+    """一次文生图调用 → `{data, format, provider, model, size}`。
 
-    OpenAI 风格 `POST {base_url}/images/generations`；请求恒带
+    `POST {base_url}/images/generations`，按 base_url 选传输方言：硅基流动预设
+    走 `image_size` / `images[].url` 形状（见模块 docstring「传输方言」）；
+    其余（DashScope compatible-mode）走 OpenAI 形状——恒带
     `response_format: b64_json`（A-1），URL-only 模型自动走下载兜底。
-    `params` 透传进请求体（A-3），但 `model`/`prompt`/`response_format`
-    为安全键不被覆盖。api_key 只进 Authorization 头。
+    `params` 透传进请求体（A-3），但 `model`/`prompt`（及 OpenAI 形状的
+    `response_format`）为安全键不被覆盖。api_key 只进 Authorization 头。
     """
     if not isinstance(prompt, str) or not prompt.strip():
         raise MediaGenError("prompt 必须是非空字符串")
@@ -202,21 +330,46 @@ def generate_image(
     url = str(cfg["base_url"]).rstrip("/") + "/images/generations"
     assert_media_endpoint(url)  # 白名单外 → 拒（零网络请求）
 
-    body: dict[str, Any] = {
-        "model": cfg["model"],
-        "prompt": prompt.strip(),
-        "size": size,
-        "n": 1,
-        "response_format": "b64_json",
-    }
-    if seed is not None:
-        body["seed"] = int(seed)
-    if params:
-        body.update(params)
-    # 安全键后置强制：透传不覆盖（response_format 双形态契约的根基）
-    body["model"] = cfg["model"]
-    body["prompt"] = prompt.strip()
-    body["response_format"] = "b64_json"
+    transport = transport_for(cfg["base_url"])
+    if transport == "siliconflow":
+        # 硅基流动形状：model=完整 ID；尺寸走 image_size（FLUX-1.1-pro 家族是整数
+        # width/height）；没有 n / response_format。params 只带上层放行的键
+        # （动作层白名单=negative_prompt，且已按方言表决定是否带）。
+        model = siliconflow_model(cfg["model"])
+        family = _siliconflow_family(model)
+        body: dict[str, Any] = {"model": model, "prompt": prompt.strip()}
+        if family == _SILICONFLOW_WIDTH_HEIGHT_PREFIX:
+            width, height = _siliconflow_width_height(size)
+            body["width"], body["height"] = width, height
+            sent_size = f"{width}x{height}"
+        else:
+            sent_size = _siliconflow_size(family, size)
+            body["image_size"] = sent_size
+        if seed is not None:
+            body["seed"] = int(seed)
+        if params:
+            # OpenAI 专有键在硅基流动是未知字段（可能整请求 400）：不带入
+            body.update({k: v for k, v in params.items() if k not in ("n", "size", "response_format")})
+        body["model"], body["prompt"] = model, prompt.strip()
+    else:
+        # OpenAI 形状（DashScope compatible-mode 等）：显式请求 b64_json，
+        # URL-only 模型走下载兜底（A-1 双形态）。
+        sent_size = size
+        body = {
+            "model": cfg["model"],
+            "prompt": prompt.strip(),
+            "size": size,
+            "n": 1,
+            "response_format": "b64_json",
+        }
+        if seed is not None:
+            body["seed"] = int(seed)
+        if params:
+            body.update(params)
+        # 安全键后置强制：透传不覆盖（response_format 双形态契约的根基）
+        body["model"] = cfg["model"]
+        body["prompt"] = prompt.strip()
+        body["response_format"] = "b64_json"
 
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if cfg.get("api_key"):
@@ -233,8 +386,12 @@ def generate_image(
         raise MediaGenError(f"生成服务返回 {status}")
     try:
         payload = json.loads(raw.decode("utf-8", "replace"))
-        item = (payload.get("data") or [{}])[0]
-    except (json.JSONDecodeError, IndexError, AttributeError) as exc:
+        # 两种形状都认：硅基流动 images[].url / OpenAI data[].b64_json|url
+        items = payload.get("images") if isinstance(payload.get("images"), list) else None
+        if not items:
+            items = payload.get("data") if isinstance(payload.get("data"), list) else None
+        item = (items or [{}])[0]
+    except (json.JSONDecodeError, IndexError, AttributeError, TypeError) as exc:
         raise MediaGenError(f"生成响应格式异常: {exc.__class__.__name__}") from None
 
     b64 = item.get("b64_json") if isinstance(item, dict) else None
@@ -251,7 +408,14 @@ def generate_image(
     fmt = sniff_format(data)
     if not fmt:
         raise MediaGenError("生成结果不是受支持的图片格式（png/jpeg/gif/webp）")
-    return {"data": data, "format": fmt, "provider": name, "model": str(cfg["model"])}
+    return {
+        "data": data,
+        "format": fmt,
+        "provider": name,
+        "model": str(body["model"]),
+        # 实际发给接口的尺寸：硅基流动会折到该模型受支持的值，与入参可能不同
+        "size": str(sent_size),
+    }
 
 
 def verify_connection(*, profile: str | None = None, opener: Any = None) -> dict[str, Any]:

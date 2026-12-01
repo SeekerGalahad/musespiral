@@ -2,9 +2,19 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-01
+
+**硅基流动文生图传输层修复 + 真实出图实测通过。** 0.7.0 带出的媒体生成只在假响应上验过，对硅基流动从未可用；本次按官方 OpenAPI 逐项核实重写传输层，并用真 key 走通完整链路（Z-Image-Turbo / 768×1024，12.8 秒出图，成图符合提示词）。全量测试 4,190 passed。
+
 ### Fixed
+- **硅基流动图像接口七处不兼容**：尺寸字段改为 `image_size`（按模型家族折算，FLUX.1 系列必填）、不再发 `n` / `response_format`、响应同时认 `images[].url` 与 `data[].b64_json|url`、模型名归一为带厂商前缀的完整 ID、各家族尺寸词汇表（Qwen-Image 1328×1328 系、Z-Image 512×512 系、FLUX.2 等）、方言表按「整串或最后一段」匹配带前缀的模型 ID、新增国际站预设 `siliconflow-intl`（两站 key 不通用，此前国际站 key 根本配不进来）。此前照搬 OpenAI 形状：FLUX.1 缺 `image_size` 直接 400，`image_size` 有默认值的模型则**先扣费生成、再在解析响应时失败**。
+- **生成超时 120s → 180s**：实测硅基流动网关约 121 秒才回自己的 504（`Model service timeout`），客户端早一秒抢跑会把服务端的明确报错换成含糊的 `TimeoutError`，看起来像本机网络问题。
+- **采纳幂等指纹计入 `generated_at`**（秒级时间键）：同一张图跨秒再次采纳会被当成另一张素材，内容寻址去重名存实亡（两处测试因此随时钟偶发失败）；指纹改为「时间键置空后的标注字节」，去重命中时也不再覆盖既有文件（避免磁盘字节与既有行的 `meta.sha256` 对不上）。
 - CI（Python 3.10）：`tomllib`（3.11 才进标准库）的使用点改为如实跳过——`package-data` 声明核对在 3.10 矩阵上 skip，文件存在性核对在任何版本都跑。
 - CI：缺 playwright 的环境里 `browser` 标记的用例现在自动跳过而不是失败（规则此前只写在标记说明里，未落实成钩子；Release/CI 工作流自 0.6.0 起因此常红）。pytest 9 起函数内的 `importorskip` 会直接报错，用例不必再各自设防。
+
+### Changed
+- `media config --provider` 支持 `siliconflow|siliconflow-intl|dashscope`，帮助文本说明两站 key 不通用；未配置时的引导文案同步。
 
 ## [0.7.0] - 2026-12-01
 

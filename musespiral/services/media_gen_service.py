@@ -15,8 +15,9 @@
   - verify()：A-4 连接验证（media_gen.verify_connection 探活）→ health
     三态回写 `~/.musespiral/media_health.json`（源中枢同款语义）。
 
-幂等锚 `generate://sha256:<指纹>`：同图（含 tEXt 后字节）重复采纳 →
-dedup=true 返回既有行零追加（upload:// 同纪律）。
+幂等锚 `generate://sha256:<指纹>`：同图（含 tEXt 后字节；`generated_at` 置空不计入——
+它是每次预览都变的时间键，计入的话同图隔一秒就成了两个素材）重复采纳 →
+dedup=true 返回既有行零追加、不覆盖既有文件（upload:// 同纪律）。
 
 W2 接入生成（2026-11-30，§4.5/§7.1/§7.3）：旁车新增 `profile` / `prompt_id` /
 `prompt_version` / `values` 四键（给了才写），采纳时这四个键进 `payload.meta`；
@@ -133,6 +134,9 @@ def preview(
     info = media_store.inspect_image(data)  # 8MiB 门/魔数/Pillow verify 复检
     preview_id = secrets.token_hex(8)
     ts = _now_iso()
+    # 实际发给接口的尺寸：硅基流动会折到该模型受支持的值（如 1536x864 → 1024x576），
+    # 旁车记发出去的那个；width/height 仍是成图实测，两者各自如实。
+    size = str(result.get("size") or size)
     sidecar = {
         "prompt": prompt.strip(),
         "provider": result["provider"],
@@ -335,21 +339,32 @@ def _adopt_once(
         raise MediaGenServiceError(f"预览图缺失（元数据孤立）: {preview_id}")
 
     info = media_store.inspect_image(raw)  # 8MiB/魔数/verify（与上传同链）
-    png = _png_bytes_with_text(raw, {k: str(sidecar.get(k) or "") for k in TEXT_KEYS})
+    texts = {k: str(sidecar.get(k) or "") for k in TEXT_KEYS}
+    png = _png_bytes_with_text(raw, texts)
     if len(png) > media_store.MAX_UPLOAD_BYTES:
         raise MediaGenServiceError(
             f"标注后超过 {media_store.MAX_UPLOAD_BYTES // (1024 * 1024)}MiB 上限，拒绝采纳"
         )
-    sha256 = hashlib.sha256(png).hexdigest()
-    uri = f"generate://sha256:{sha256}"
+    sha256 = hashlib.sha256(png).hexdigest()  # 落盘文件的指纹（meta.sha256）
+    # 幂等指纹（2026-12-01 修）：generated_at 是每次预览都会变的秒级时间键，计入
+    # 指纹的话同一张图隔一秒再采纳就成了另一个素材（内容寻址名存实亡）。指纹取
+    # 「时间键置空后的标注字节」；落盘文件与 meta.sha256 仍是带真实时间戳的那份。
+    fingerprint = hashlib.sha256(
+        _png_bytes_with_text(raw, {**texts, "generated_at": ""})
+    ).hexdigest()
+    uri = f"generate://sha256:{fingerprint}"
     mid = model.make_material_id(GEN_SOURCE_ID, "image", uri)
     extras = _sidecar_extras(sidecar)
     # 幂等前置判定（add_uploaded_image 同款）：同图重复采纳命中既有行，
     # 不构造新行——fetched_at 等时间键差异不会触发 immutable 冲突
     existing = materials_service.get_material(mid)
     if existing is not None:
-        media_store.store_original(mid, "png", png)  # 内容寻址重写同字节（文件缺失自愈）
-        media_store.make_thumbnail(mid, png)
+        # 文件缺失才自愈：既有文件是首次采纳那份（像素相同、时间戳不同），不覆盖
+        # ——覆盖会让磁盘字节与既有行的 meta.sha256 对不上
+        if not (media_store.files_dir() / f"{mid}.png").is_file():
+            media_store.store_original(mid, "png", png)
+        if not (media_store.files_dir() / f"{mid}.thumb.webp").is_file():
+            media_store.make_thumbnail(mid, png)
         _drop_preview_files(preview_id)
         # 提示词记录的采纳计数（W2 §7.1）：去重命中同样计一次（用户点了一次
         # 「存为素材」就是一次采纳）；放在搬正之后=只在成功路径上计数
