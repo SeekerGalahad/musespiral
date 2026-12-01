@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-01
+
+**Studio 预览与渲染五项修复。** 修复素材抽屉、封面生成、中文/括号路径资源、Live Preview 引用块换行及文章预览宽度溢出问题。全量测试 4,198 passed。
+
+### Fixed
+- **素材库预览抽屉布局与 frontmatter 剥离**：`payload.py` `_materials_render` 通过 `_split_head_body` 剥离 YAML frontmatter（不再将分隔线 `---` 误渲染为巨大 Setext `<h2>`）；`material.css` 优化 `#mat-drawer` 滑出宽度与 `.mat-mdframe` 高度（`58vh`/`420px`）及窄屏回退。
+- **URL 编码资源路径解析**：`assets.py` `_asset_url` 与 `_media_url` 在磁盘解析前执行 `unquote(raw)`，修复中文或含特殊字符路径的图片无法加载问题。
+- **文章渲染图片居中与防溢出**：`renderer.py` 对段落/列表/引用内的图片统一走 `_inline_image`，并在 `_wrap_document` 注入 `img{max-width:100%;height:auto}`；`platforms/wechat.py` 新增 `_html_to_plain` 在提取摘要前剥离 `<style>...</style>`，避免样式文本渗入公众号 digest。
+- **封面副标题过滤 HTML 与纯图段落**：`cover.py` `_title_and_hook` 剥离 HTML 标签并跳过仅含图片的段落，防止 `<img ...>` 原始标签写入 SVG 封面副标题。
+- **编辑器 Live Preview 与详情页布局**：`ui.js` `mdToHtml` 引用块改为 `q.map(esc).join('<br>')` 保留换行；`article.css` 固定 `#detail-tabs`、设置 `.pv-stage` `min-width:380px` 及 `max-width:1480px` 下 `.edit-layout` 自动换行。
+
 ## [0.7.1] - 2026-12-01
 
 **硅基流动文生图传输层修复 + 真实出图实测通过。** 0.7.0 带出的媒体生成只在假响应上验过，对硅基流动从未可用；本次按官方 OpenAPI 逐项核实重写传输层，并用真 key 走通完整链路（Z-Image-Turbo / 768×1024，12.8 秒出图，成图符合提示词）。全量测试 4,190 passed。

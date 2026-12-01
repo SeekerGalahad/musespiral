@@ -95,7 +95,10 @@ def test_css_split_rule_multiset_equivalent_to_head() -> None:
     # 5a5ad5433e 早于 FEAT-1，新功能合法新增样式须在此登记（否则等价门误红）。
     missing, extra = before - after, after - before
     known_missing = {(b"(max-width:900px)",
-                      b".pg-detail,.pr-rungrid{grid-template-columns:1fr}")}
+                      b".pg-detail,.pr-rungrid{grid-template-columns:1fr}"),
+                     b".pv-stage{flex:0 1 697px;min-width:0;display:flex;justify-content:center;background:var(--tint);border-radius:var(--radius-card);padding:14px 10px;overflow:hidden}",
+                     (b"(max-width:900px)",
+                      b".edit-stage,.pv-stage{height:56vh;flex:none}")}
     known_extra = {(b"(max-width:900px)",
                     b".pg-detail{grid-template-columns:1fr}"),
                    (b"(max-width:900px)",
@@ -276,7 +279,14 @@ def test_css_split_rule_multiset_equivalent_to_head() -> None:
                    b".lb-title{font-weight:600;font-size:var(--fs-caption);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
                    b".lb-meta{display:flex;flex-wrap:wrap;gap:0 8px;font-size:var(--fs-micro)}",
                    b".lb-del{position:absolute;top:6px;right:6px;opacity:0;font-size:var(--fs-micro);padding:1px 5px}",
-                   b".lb-card:hover .lb-del,.lb-card:focus-within .lb-del{opacity:1}"}
+                   b".lb-card:hover .lb-del,.lb-card:focus-within .lb-del{opacity:1}",
+                   # UI 修复批（2026-12-01）：#mat-drawer 固定侧滑大抽屉 + #detail-tabs 吸顶 + .pv-stage 保底宽与换行
+                   b"#mat-drawer{position:fixed;right:16px;top:60px;bottom:44px;width:min(760px,100vw - 48px);max-height:none;z-index:var(--z-pop);box-shadow:var(--shadow-lg)}",
+                   b"#detail-tabs{position:sticky;top:0;z-index:var(--z-sticky);background:var(--paper-0);padding-top:4px}",
+                   b".pv-stage{flex:0 1 697px;min-width:380px;min-height:62vh;display:flex;justify-content:center;background:var(--tint);border-radius:var(--radius-card);padding:14px 10px;overflow:hidden}",
+                   (b"(max-width:1480px)", b".edit-layout{flex-wrap:wrap}"),
+                   (b"(max-width:1480px)", b".pv-stage{height:70vh}"),
+                   (b"(max-width:900px)", b".edit-stage,.pv-stage{height:56vh;flex:none;min-width:0;max-width:none}")}
     # 2026-11-24 W2 源中枢重设计：表格→卡片，旧 eco-tile/src-table 规则退役、
     # 新 .src-*/.st-*/.pl-*/.con-*/.rg-*/.sf-* 规则进入 core+sources；这是
     # 一次**有意的大替换**（原型=源中枢-输入端重设计.html），故本轮按域精确

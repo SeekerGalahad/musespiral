@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import re
 import tempfile
 from pathlib import Path
 
@@ -317,9 +318,10 @@ def _title_and_hook(
     if hook is None:
         first_para = next(
             (
-                str(b.get("text", "")).strip()
+                cleaned
                 for b in article.blocks
-                if b.get("type") == "paragraph" and str(b.get("text", "")).strip()
+                if b.get("type") == "paragraph"
+                and (cleaned := re.sub(r"<[^>]+>", "", str(b.get("text", ""))).strip())
             ),
             "",
         )

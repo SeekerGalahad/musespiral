@@ -654,3 +654,22 @@ def test_t64_3_truncation_visibility(server, _isolate_home) -> None:
         assert _triage(server, r["material"]["id"], tags=["批量"])[0] == 200
     _, out = _request(server, "GET", f"/api/materials?tag={_quote('批量')}&limit=5")
     assert len(out["items"]) == 5 and out["total"] == 6  # total 不随截断缩水
+
+
+def test_materials_render_strips_leading_frontmatter(server, _isolate_home) -> None:
+    """_materials_render 渲染前剥离 YAML frontmatter，避免 mistune 误判为 Setext h2。"""
+    m = model.make_material(
+        mtype="text",
+        source_id="kb",
+        uri="fm.md",
+        title="带头信息素材",
+        payload={
+            "text": "---\ntitle: 带头信息素材\ntags: [demo]\n---\n\n正文第一段内容。",
+        },
+        fetched_at="2026-12-01T10:00:00",
+    )
+    ms.add_material(m)
+    status, out = _request(server, "GET", f"/api/materials/render?id={m['id']}")
+    assert status == 200, out
+    assert "正文第一段内容。" in out["html"]
+    assert "tags: [demo]" not in out["html"]

@@ -139,17 +139,20 @@ class Renderer:
             return f'<section style="{style}">{block["text"]}</section>'
         if btype == "paragraph":
             text = block["text"]
-            # inline code
+            # inline code & image
             text = self._inline_code(text)
+            text = self._inline_image(text)
             return f'<section style="{self.styles["paragraph"]}">{text}</section>'
         if btype == "list":
             tag = "ol" if block["ordered"] else "ul"
             items = "".join(
-                f'<li style="{self.styles["list_item"]}">{it}</li>' for it in block["items"]
+                f'<li style="{self.styles["list_item"]}">{self._inline_image(self._inline_code(it))}</li>'
+                for it in block["items"]
             )
             return f'<{tag} style="{self.styles["list"]}">{items}</{tag}>'
         if btype == "quote":
-            return f'<blockquote style="{self.styles["quote"]}">{block["text"]}</blockquote>'
+            text = self._inline_image(self._inline_code(block["text"]))
+            return f'<blockquote style="{self.styles["quote"]}">{text}</blockquote>'
         if btype == "code":
             highlighted = _highlight_code(block["code"], block["lang"], self.code_theme)
             return f'<pre style="{self.styles["code_block"]}">{highlighted}</pre>'
@@ -184,6 +187,21 @@ class Renderer:
             text,
         )
 
+    def _inline_image(self, text: str) -> str:
+        style = self.styles.get("image", "")
+        if not style:
+            return text
+
+        def repl(m: re.Match[str]) -> str:
+            tag = m.group(0)
+            if re.search(r"\bstyle\s*=", tag, re.IGNORECASE):
+                return tag
+            if tag.endswith("/>"):
+                return tag[:-2].rstrip() + f' style="{style}" />'
+            return tag[:-1].rstrip() + f' style="{style}">'
+
+        return re.sub(r"<img\b[^>]*>", repl, text, flags=re.IGNORECASE)
+
     def _render_footnotes(self, links: list[str]) -> str:
         items = "".join(
             f'<li style="font-size: 13px; color: #9ca3af; margin: 4px 0;">'
@@ -198,7 +216,8 @@ class Renderer:
         # <title> 并在同源预览 iframe（studio /api/article/html）里执行
         return (
             f'<!DOCTYPE html><html><head><meta charset="utf-8">'
-            f"<title>{html_escape(title)}</title></head>"
+            f"<title>{html_escape(title)}</title>"
+            f"<style>img{{max-width:100%;height:auto}}</style></head>"
             f'<body style="background: {bg}; max-width: 677px; margin: 0 auto; padding: 20px;">'
             f"{body}</body></html>"
         )

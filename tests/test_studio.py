@@ -1954,3 +1954,30 @@ def test_sanitize_error_masks_bare_tokens_from_upstream_errors() -> None:
 
     keep = "上游做了 task-123 与 risk-averse 两件事"
     assert _sanitize_error(RuntimeError(keep)) == keep
+
+
+def test_asset_and_media_url_unquote_chinese_filenames(tmp_path: Path) -> None:
+    """_asset_url 与 _media_url 须先 unquote 再判盘面文件，兼容 mistune 百分号编码中文路径。"""
+    from musespiral.studio.assets import _asset_url, _media_url
+
+    root = tmp_path / "articles"
+    art_dir = root / "guide"
+    shots = art_dir / "shots"
+    shots.mkdir(parents=True)
+    img = shots / "S02-源中枢.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n")
+    vid = shots / "演示片段.mp4"
+    vid.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    article_path = art_dir / "05-前端功能导览.md"
+    article_path.write_text("---\ntitle: test\n---\n", encoding="utf-8")
+
+    asset_url = _asset_url(root, article_path, "shots/S02-%E6%BA%90%E4%B8%AD%E6%9E%A2.png")
+    assert asset_url is not None and asset_url.startswith("/asset?path=")
+    assert "S02-" in asset_url
+
+    media_url = _media_url(root, article_path, "shots/%E6%BC%94%E7%A4%BA%E7%89%87%E6%AE%B5.mp4")
+    assert media_url is not None and media_url.startswith("/media/guide/shots/")
+
+    # 安全边界：编码后的绝对路径或越界路径仍被拒绝
+    assert _asset_url(root, article_path, "%2Fetc%2Fpasswd") is None
+    assert _media_url(root, article_path, "..%2F..%2Fetc%2Fpasswd.mp4") is None

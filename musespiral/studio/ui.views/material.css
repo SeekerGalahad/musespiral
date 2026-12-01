@@ -103,6 +103,7 @@
 .bk-line{font-size:var(--fs-caption);color:var(--ink-2)}
 .bk-line a{color:var(--indigo)}
 
-/* 素材查看器批（2026-11-26）：md 沙箱渲染容器 */
-.mat-mdframe{border:1px solid var(--line-1);border-radius:8px;overflow:hidden;max-height:400px}
-.mat-mdframe iframe{display:block;width:100%;height:360px;border:0}
+/* 素材查看器批（2026-11-26）：md 沙箱渲染容器 + 宽敞侧滑预览抽屉 */
+#mat-drawer{position:fixed;right:16px;top:60px;bottom:44px;width:min(760px,100vw - 48px);max-height:none;z-index:var(--z-pop);box-shadow:var(--shadow-lg)}
+.mat-mdframe{border:1px solid var(--line-1);border-radius:8px;overflow:hidden}
+.mat-mdframe iframe{display:block;width:100%;height:58vh;min-height:420px;border:0}

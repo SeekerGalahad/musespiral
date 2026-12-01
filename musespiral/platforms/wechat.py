@@ -80,7 +80,7 @@ def publish_flow(
         # 45004 修复（2026-11-26）：digest 兜底须字节级截断 ≤120B（中文 3B/字
         # ×54 字 = 162B 超公众号上限 120B）——UTF-8 安全截：先按字节截，再
         # 回退到最后一个完整字符边界（避免截到多字节中间产生乱码）
-        _plain = re.sub(r"<[^>]+>", "", html).strip()
+        _plain = _html_to_plain(html)
         _b = _plain.encode("utf-8")
         if len(_b) > 120:
             _cut = _b[:120]
@@ -103,6 +103,12 @@ def publish_flow(
         platform="mp",
         log_path=log_path,
     )
+
+
+def _html_to_plain(html: str) -> str:
+    """Strip <style> blocks and HTML tags to extract plain text for digest fallback."""
+    no_style = re.sub(r"<style\b[^>]*>.*?</style>", "", html, flags=re.IGNORECASE | re.DOTALL)
+    return re.sub(r"<[^>]+>", "", no_style).strip()
 
 
 class WeChatAdapter(PlatformAdapter):
@@ -184,7 +190,7 @@ class WeChatAdapter(PlatformAdapter):
         digest = str(article.metadata.get("digest", ""))
         if not digest:
             # 与 publish 命令同口径: 渲染后 HTML 去标签取正文前 54 字
-            digest = re.sub(r"<[^>]+>", "", html)[:54].strip()
+            digest = _html_to_plain(html)[:54].strip()
         return {
             "title": title,
             "html": html,

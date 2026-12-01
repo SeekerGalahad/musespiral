@@ -20,7 +20,7 @@ import re
 from importlib import resources
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from .. import __version__
 from ..infra.ai import ai_configured
@@ -50,10 +50,11 @@ def _asset_url(root: Path, article_path: Path, src: str) -> str | None:
     parsed = urlparse(raw)
     if parsed.scheme or parsed.netloc or raw.startswith("//"):
         return None  # 外链 / data: / 协议相对：不是本地文件，保持原样
-    if Path(raw).is_absolute():
+    decoded = unquote(raw)
+    if Path(decoded).is_absolute():
         return None  # 绝对文件系统路径不是可服务的 root 相对引用
     try:
-        target = (article_path.parent / raw).resolve()
+        target = (article_path.parent / decoded).resolve()
     except (OSError, ValueError):
         return None
     if not target.is_relative_to(root) or not target.is_file():
@@ -172,10 +173,11 @@ def _media_url(root: Path, article_path: Path, src: str) -> str | None:
     parsed = urlparse(raw)
     if parsed.scheme or parsed.netloc or raw.startswith("//"):
         return None
-    if Path(raw).is_absolute():
+    decoded = unquote(raw)
+    if Path(decoded).is_absolute():
         return None
     try:
-        target = (article_path.parent / raw).resolve()
+        target = (article_path.parent / decoded).resolve()
     except (OSError, ValueError):
         return None
     if not target.is_relative_to(root) or not target.is_file():

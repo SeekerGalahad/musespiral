@@ -725,3 +725,21 @@ def test_cover_platform_choices_no_literal_copy() -> None:
     help_text = cover_cmd.get_help(click.Context(cover_cmd))
     assert "900×383" not in help_text  # 帮助文本去字面尺寸
     assert "规格以 platform list 为准" in help_text
+
+
+def test_title_and_hook_skips_image_only_para_and_strips_html(tmp_path: Path) -> None:
+    """_title_and_hook 跳过纯图段落并剥离行内 HTML 标签，避免 <img ... /> 漏进封面。"""
+    from musespiral.core.visual.cover import _title_and_hook
+
+    md = tmp_path / "img_first.md"
+    md.write_text(
+        "---\ntitle: 星河闭环测试\n---\n\n"
+        "![](media/6740fddfba27.jpeg)\n\n"
+        "**第一句**才是真正的钩子！第二句忽略。\n",
+        encoding="utf-8",
+    )
+    title, hook = _title_and_hook(md, None, None)
+    assert title == "星河闭环测试"
+    assert "<img" not in hook
+    assert "<" not in hook
+    assert hook == "第一句才是真正的钩子！"

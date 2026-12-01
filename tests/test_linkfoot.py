@@ -87,3 +87,27 @@ def test_wechat_prefix_requires_https() -> None:
     html, links = _convert_links_to_footnotes('<a href="http://mp.weixin.qq.com/s/x">旧协议</a>')
     assert links == ["http://mp.weixin.qq.com/s/x"]
     assert "旧协议<sup>[1]</sup>" in html
+
+
+def test_renderer_inlines_image_style_and_wrap_css(tmp_path: Path) -> None:
+    """paragraph/list/quote 内的行内 <img> 注入主题 image 样式，且文档头含防溢出规则。"""
+    html = _render_md(
+        tmp_path,
+        "inline_img.md",
+        """---
+title: 图片样式
+---
+
+段落图片 ![p](a.png) 在此。
+
+- 列表图片 ![l](b.png)
+
+> 引用图片 ![q](c.png)
+""",
+    )
+    renderer = Renderer()
+    img_style = renderer.styles["image"]
+    assert "<style>img{max-width:100%;height:auto}</style>" in html
+    assert f'<img src="a.png" alt="p" style="{img_style}" />' in html
+    assert f'<img src="b.png" alt="l" style="{img_style}" />' in html
+    assert f'<img src="c.png" alt="q" style="{img_style}" />' in html

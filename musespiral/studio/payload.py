@@ -560,7 +560,8 @@ def _materials_render_payload(ctx: _StudioContext, query: dict[str, list[str]]) 
     from ..core.content.renderer import Renderer
 
     title = str((material.get("origin") or {}).get("title") or material.get("title") or "")
-    article = ParsedArticle(metadata={"title": title}, blocks=parse_blocks(text), raw_body=text)
+    _, body = _split_head_body(text)
+    article = ParsedArticle(metadata={"title": title}, blocks=parse_blocks(body), raw_body=body)
     html = Renderer().render(article)
     return {
         "ok": True,
