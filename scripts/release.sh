@@ -53,12 +53,19 @@ else
 fi
 
 echo "── [5/7] 构建产物"
+# 判例5（0.9.1 实测）：`[1/7]` 的清理会被 `[3-4/7]` 的两个全量**重新写回**——
+# pytest 导入 `plugins_builtin/*/plugin.py` 会生成 `__pycache__/plugin.cpython-{310,313}.pyc`，
+# 而 `plugins_builtin/**` 的 package-data 递归 glob 会把它们卷进 wheel/sdist（判例1 的同一路径）。
+# 本轮首次带全量的上传即在此处被拦（wheel 22 条 / sdist 33 条）——**构建前必须再清一次**。
+find musespiral -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 rm -rf dist/
 $PY -m build 2>&1 | tail -1
 WHL=$(ls dist/*.whl); SDIST=$(ls dist/*.tar.gz)
 PYC=$($PY -c "import zipfile,sys; z=zipfile.ZipFile('$WHL'); print(sum(1 for n in z.namelist() if '__pycache__' in n))")
+PYC_SD=$($PY -c "import tarfile,sys; t=tarfile.open('$SDIST'); print(sum(1 for n in t.getnames() if '__pycache__' in n))")
 [ "$PYC" = "0" ] || { echo "✗ wheel 含 $PYC 个 __pycache__ 条目——回查构建环境"; exit 1; }
-echo "✓ ${WHL} + ${SDIST}（pycache=0）"
+[ "$PYC_SD" = "0" ] || { echo "✗ sdist 含 $PYC_SD 个 __pycache__ 条目——回查构建环境"; exit 1; }
+echo "✓ ${WHL} + ${SDIST}（pycache=0/0）"
 
 echo "── [6/7] 干净 venv 安装冒烟"
 SMOKE=$(mktemp -d)
@@ -88,5 +95,5 @@ rm -rf "$SMOKE"
 # 由 release.yml 在 tag push 时生成；推送留给「上游同步」步骤人工执行）。
 VERSION=$($PY -c "import re; print(re.search(r'version\s*=\s*\"([^\"]+)\"', open('pyproject.toml').read()).group(1))")
 git tag -f "v$VERSION" >/dev/null 2>&1 || true
-echo "✓ 发布完成：v$VERSION → $REPO_URL（本地标记 tag 已更新，未推本仓 origin）"
-echo "  下一步（顺序纪律）：上游 musespiral 仓推 main + tag v$VERSION → 等 CI/Release 绿 → ctl.sh backup && ctl.sh update"
+echo "✓ 发布完成：v${VERSION} → ${REPO_URL}（本地标记 tag 已更新，未推本仓 origin；macOS bash 3.2 下 \${VAR} 紧跟全角字符会吞变量名——留改为花括号）"
+echo "  下一步（顺序纪律）：上游 musespiral 仓推 main + tag v${VERSION} → 等 CI/Release 绿 → ctl.sh backup && ctl.sh update"
