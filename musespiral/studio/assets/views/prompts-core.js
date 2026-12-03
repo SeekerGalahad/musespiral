@@ -1,5 +1,4 @@
 var PM_SIZES=["1:1","16:9","9:16"];
-var PVSZ={"1:1":"1024x1024","3:2":"1536x1024","16:9":"1536x864","9:16":"864x1536"};
 var E=esc;
 var PM_ORIGIN={manual:'手写',ai:'AI 起草',history:'历史存入',import:'导入',seed:'模板'};
 var PM={items:[],sel:'',q:'',kind:'all',star:false,tag:'',fail:'',loaded:false,rec:null,draft:false,tab:'ver',diff:0,gen:0,seq:0,busy:false,rsLock:0,ai:0};
@@ -26,7 +25,7 @@ function ph(){
 var n=PM.items.length,star=PM.items.filter(function(r){return r.starred;}).length,sub=$('pm-sub');
 if(sub)sub.textContent=n?'共 '+n+' 条'+(star?' · 常用 '+star:''):'把一个好写法存下来，下次改两个词就能用。';
 }
-function ss(body){var out=[],m,re=/\{\{([^{}]+)\}\}/g;while((m=re.exec(String(body||'')))){var k=m[1].trim();if(k&&out.indexOf(k)<0)out.push(k);}return out;}
+var ss=slotsOf;
 function pl(){
 var box=$('pm-list');if(!box)return;
 if(PM.fail){box.innerHTML='<div class="pm-empty"><div class="pm-et">读列表失败</div><p class="pm-ex">'+E(PM.fail)+'</p><button class="btn" data-pmretry="1">重试</button></div>';return;}
@@ -37,7 +36,7 @@ var hasFilter=PM.q.trim()||PM.kind!=='all'||PM.star||PM.tag;
 box.innerHTML='<div class="pm-empty"><div class="pm-et">'+(hasFilter?'没有匹配的结果':'还没有提示词')+'</div><p class="pm-ex">'+(hasFilter?'换个词，或清除筛选':'存下常用写法；右侧「AI 起草」可让 AI 先写一版。')+'</p>'+(hasFilter?'<button class="btn" data-pmclear="1">清除筛选</button>':'<button class="btn" data-pmseed="1">载入起步模板</button>')+'</div>';return;}
 box.innerHTML=PM.items.map(function(r){
 var sl=(r.slots||[]).map(function(s){return '<span class="pm-slot">{{'+E(s)+'}}</span>';}).join('');
-return '<div class="pm-item'+(r.id===PM.sel?' is-active':'')+'"><button class="pm-main" data-pid="'+E(r.id)+'" aria-pressed="'+(r.id===PM.sel)+'" aria-label="'+(PM.pick?'用「':'')+E(r.title||'（未命名）')+(PM.pick?'」生成':'')+'"><span class="pm-t">'+E(r.title||'（未命名）')+'</span><span class="pm-x">'+E(r.excerpt||'')+'</span><span class="pm-m"><span>v'+(r.version||0)+'</span>'+sl+'</span></button><button class="pm-star" data-pstar="'+E(r.id)+'" aria-pressed="'+(r.starred?'true':'false')+'" aria-label="'+(r.starred?'取消常用':'设为常用')+'">'+I('star')+'</button></div>';
+return '<div class="pm-item'+(r.id===PM.sel?' is-active':'')+'"><button class="pm-main" data-pid="'+E(r.id)+'" aria-pressed="'+(r.id===PM.sel)+'" aria-label="'+E(r.title||'（未命名）')+'"><span class="pm-t">'+E(r.title||'（未命名）')+'</span><span class="pm-x">'+E(r.excerpt||'')+'</span><span class="pm-m"><span>v'+(r.version||0)+'</span>'+sl+'</span></button><button class="pm-star" data-pstar="'+E(r.id)+'" aria-pressed="'+(r.starred?'true':'false')+'" aria-label="'+(r.starred?'取消常用':'设为常用')+'">'+I('star')+'</button></div>';
 }).join('');
 }
 function pt(){
@@ -219,7 +218,6 @@ function bp(){
 on2('pm-new',nw);
 on2('pm-export',function(){pmPart('io').then(function(){pmExport();},pmIoFail);});
 on2('pm-import',function(){pmPart('io').then(function(){pmImportOpen();},pmIoFail);});
-on2('pm-pick-x',function(){PM.pick='';psub();});
 var q=$('pm-q');if(q)q.addEventListener('input',function(){clearTimeout(PM.t);PM.t=setTimeout(function(){PM.q=this.value;ld();}.bind(this),220);});
 on2('pm-star-chip',function(){PM.star=!PM.star;this.setAttribute('aria-pressed',PM.star?'true':'false');ld();});
 var kinds=$('pm-kinds');if(kinds)kinds.addEventListener('click',function(e){
@@ -228,8 +226,7 @@ PM.kind=c.getAttribute('data-kind');QA('#pm-kinds [data-kind]').forEach(function
 var list=$('pm-list');if(list)list.addEventListener('click',function(e){
 var s=e.target.closest('[data-pstar]');if(s){e.stopPropagation();st(s.getAttribute('data-pstar'));return;}
 var b=e.target.closest('[data-pid]');if(b){
-var pid=b.getAttribute('data-pid');if(PM.pick){applyFromLib(pid);return;}
-sw(pid);return;}
+sw(b.getAttribute('data-pid'));return;}
 if(e.target.closest('[data-pmretry]')){ld();return;}
 if(e.target.closest('[data-pmseed]')){pmPart('io').then(function(){pmSeed();},pmIoFail);return;}
 if(e.target.closest('[data-pmclear]')){PM.q='';PM.kind='all';PM.star=false;PM.tag='';if($('pm-q'))$('pm-q').value='';QA('#pm-kinds [data-kind]').forEach(function(x){x.setAttribute('aria-pressed',x.getAttribute('data-kind')==='all'?'true':'false');});$('pm-star-chip').setAttribute('aria-pressed','false');ld();return;}
@@ -238,6 +235,7 @@ var tags=$('pm-tags');if(tags)tags.addEventListener('click',function(e){
 var t=e.target.closest('[data-ptag]');if(!t)return;var v=t.getAttribute('data-ptag');PM.tag=PM.tag===v?'':v;ld();});
 var tw=$('pm-tabs');if(tw)tw.addEventListener('keydown',pmTabKey);
 var ed=$('pm-editor');if(ed)ed.addEventListener('click',pmEditClick);
+$('pm-mg').addEventListener('click',function(e){var t=e.target.closest('[data-mg]');if(t&&/^(gen|retry)$/.test(t.getAttribute('data-mg'))&&pvRender().miss.length){e.stopImmediatePropagation();pmGen();}});
 var us=$('pm-use');
 if(us){us.addEventListener('click',pmUseClick);
 us.addEventListener('input',pvTyped);us.addEventListener('change',pvTyped);}
@@ -249,30 +247,16 @@ var q=route.params.get('q');if(q!=null&&q!==PM.q&&$('pm-q'))$('pm-q').value=q;
 if(q!=null)PM.q=q;
 if(!state.settings)await loadSettings();
 await ld();
-var pick=route.params.get('pick');
-PM.pick=route.params.get('gen')?'1':'';
-psub();
-if(pick){PM.draft=false;PM.sel=pick;pl();await op(pick);return;}
+var pid=route.params.get('prompt_id'),pick=pid||route.params.get('pick');
+if(pick){PM.draft=false;PM.sel=pick;pl();await op(pick);if(pid)pmUseFocus();return;}
 }};
-async function applyFromLib(id){
-var rec=null;
-try{rec=(await getJSON('/api/prompt?id='+encodeURIComponent(id))).record;}catch(e){toast('读取失败：'+e.message,ER);return;}
-if(!rec){toast('这条提示词读不到',ER);return;}
-var c=cu(rec),sl=ss(c.body);
-if(sl.length){toast('这条有 '+sl.length+' 个变量，先去右侧「使用」填值再生成',WN);return;}
-var p=rec.params||{},ps=String(p.size||'');
-state.gen.fromLib={id:String(rec.id||''),body:String(c.body||''),size:PVSZ[ps]||(/^\d{2,5}x\d{2,5}$/.test(ps)?ps:''),profile:p.profile||''};
-PM.pick='';
-location.hash='#material';
+function pmUseFocus(){
+$('pm-use').scrollIntoView({block:'start'});
+var f=[].filter.call(QA('#pm-use-body [data-pvslot]'),function(x){return !x.value;})[0]||$('pm-gen');
+if(f)f.focus();
 }
-function psub(){
-var bar=$('pm-pick');
-if(!bar)return;
-bar.hidden=!PM.pick;
-if(PM.pick)bar.querySelector('span').textContent='挑一条提示词填进素材库生成面板（带变量且未填值的会提示先用「使用」）';
-}
-var PV={id:'',vals:Object.create(null),busy:0,img:null,err:'',miss:[],ad:0,n:0};
-function pvReset(id){PV.id=id;PV.vals=Object.create(null);PV.busy=0;PV.img=null;PV.err='';PV.miss=[];PV.ad=0;PV.n=0;return PV;}
+var PV={id:'',vals:Object.create(null),mg:null,err:'',miss:[]};
+function pvReset(id){var m=PV.mg;PV.id=id;PV.vals=Object.create(null);PV.err='';PV.miss=[];PV.mg=null;if(m)m.close();return PV;}
 function pvHas(name){return Object.prototype.hasOwnProperty.call(PV.vals,name);}
 function pvRender(){
 var b=pk()?String(cu(pk()).body||''):'',miss=[],h='',last=0,m,re=/\{\{([^{}]+)\}\}/g;
@@ -285,7 +269,7 @@ function pu(){
 var box=$('pm-use-body'),rec=pk();if(!box)return;
 if(!rec||!rec.versions||!rec.id){box.innerHTML='<p class="pm-todo">选中一条后，在这里填值生成。</p>';var m0=$('pm-use-model');if(m0)m0.textContent='';return;}
 if(PV.id!==rec.id)pvReset(rec.id);
-var sl=ss(cu(rec).body),d=rec.slots||{},h='',im=PV.img,mi=PV.miss||[];
+var sl=ss(cu(rec).body),d=rec.slots||{},h='',mi=PV.miss||[],done=!!(PV.mg&&PV.mg.result());
 var mp=(((state.settings||{}).ai||{}).media||{}),pr=mp.profiles||{},pn=String((rec.params||{}).profile||mp.default||''),mm=$('pm-use-model');
 if(mm)mm.textContent=(pr[pn]||{}).model||(Object.keys(pr).length?'':'未配置媒体档案');
 h+=sl.length?'<div class="pm-slots">'+sl.map(function(n){
@@ -297,9 +281,7 @@ return '<label class="pm-slotf"><span>'+E(o.label||n)+'</span>'+c+(o.hint?'<smal
 h+='<div class="pm-render" id="pm-render" tabindex="0" aria-label="最终发给模型的文本">'+pvRender().h+'</div>';
 if(rec._neg&&!rec._neg.send&&String(cu(rec).negative||'').trim())h+='<p class="action-hint" id="pm-neg-hint">'+E(rec._neg.hint)+'</p>';
 if(PV.err)h+='<p class="pm-err" role="alert">缺少变量：'+E(PV.err)+'</p>';
-if(PV.busy)h+='<p class="pm-busy" role="status">正在生成，通常 3–30 秒…</p>';
-else if(im)h+='<figure class="pm-shot"><img src="'+E(im.url)+'" alt="生成预览"><figcaption>'+E(im.model+(im.size?' · '+im.size:''))+'</figcaption></figure><div class="pm-acts"><button class="btn btn-primary" id="pm-adopt"'+(PV.ad?' disabled':'')+'>存为素材</button><button class="btn" id="pm-regen">重新生成</button></div>';
-else h+='<div class="pm-acts"><button class="btn" id="pm-gen">生成预览</button></div>';
+h+='<div class="pm-acts"><button class="btn" id="pm-gen"'+(done?' hidden':'')+'>生成预览</button><button class="btn" id="pm-regen"'+(done?'':' hidden')+'>再修一版</button></div>';
 box.innerHTML=h;
 }
 function pvTyped(e){
@@ -307,21 +289,24 @@ var t=e.target;if(!t||!t.getAttribute||!t.getAttribute('data-pvslot'))return;
 var n=t.getAttribute('data-pvslot'),v=String(t.value||'').trim();
 if(v)PV.vals[n]=v;else delete PV.vals[n];
 var el=$('pm-render');if(el)el.innerHTML=pvRender().h;
+if(PV.mg)PV.mg.setValues(PV.vals);
 }
 function pvTake(){PV.vals=Object.create(null);QA('#pm-use-body [data-pvslot]').forEach(function(el){var v=String(el.value||'').trim();if(v)PV.vals[el.getAttribute('data-pvslot')]=v;});}
-async function pg(){
-var rec=pk(),n=++PV.n;if(!rec||!rec.id||PV.busy)return;
+function pmGen(){
+var rec=pk();if(!rec||!rec.id)return;
 pvTake();var r=pvRender();
 if(r.miss.length){
-PV.err=r.miss.map(function(x){return (((pk()||{}).slots||{})[x]||{}).label||x;}).join('、');PV.miss=r.miss;pu();
-var f=QA('#pm-use-body [data-pvslot]').filter(function(x){return r.miss.indexOf(x.getAttribute('data-pvslot'))>=0;})[0];
-if(f)f.focus();return;}
-PV.err='';PV.miss=[];PV.busy=1;pu();
-try{var d=await postJSON('/api/action/generate_image',{confirm:true,prompt_id:rec.id,values:PV.vals});
-if(n!==PV.n||PV.id!==rec.id)return;
-PV.busy=0;PV.img={url:d.url,model:d.model,size:d.size||''};pu();prf(rec);}
-catch(e){if(n!==PV.n||PV.id!==rec.id)return;PV.busy=0;pu();toast('生成失败：'+e.message,ER);}
+PV.err=r.miss.map(function(x){return ((rec.slots||{})[x]||{}).label||x;}).join('、');PV.miss=r.miss;pu();
+var f=QA('#pm-use-body [aria-invalid]')[0];if(f)f.focus();return;}
+PV.err='';PV.miss=[];pu();
+return mgLoad().then(function(){
+PV.mg=MG.mount($('pm-mg'),{context:'prompts',promptId:rec.id,values:PV.vals,onGen:pmMgDone,onAdopt:pmMgDone,onClose:pmMgClosed});
+return PV.mg.ready;
+}).then(function(){if(PV.id!==rec.id||!PV.mg)return;PV.mg.setValues(PV.vals);PV.mg.el.querySelector('[data-mg="gen"]').click();})
+.catch(function(e){toast('生成面板加载失败：'+e.message,ER);});
 }
+function pmMgDone(){pu();var b=$('pm-regen');if(b)b.focus();return prf(pk());}
+function pmMgClosed(){PV.mg=null;$('pm-mg').hidden=true;pu();}
 async function prf(rec){
 try{var d=await getJSON('/api/prompt?id='+encodeURIComponent(rec.id)),r=d&&d.record;
 if(!r||r.id!==rec.id||PM.draft||!PM.rec||PM.rec.id!==rec.id)return;
@@ -329,16 +314,7 @@ r._neg=d.negative_policy;PM.rec=r;
 var i=PM.items.findIndex(function(x){return x.id===r.id;});if(i>=0)PM.items[i]=io(r);pd();}
 catch(e){}
 }
-async function padr(){
-var rec=pk(),img=PV.img,n=PV.n;if(!rec||!img||PV.ad)return;
-PV.ad=1;pu();
-try{await postJSON('/api/action/adopt_generated',{confirm:true,preview_id:img.url.split('id=')[1]});
-if(n!==PV.n||PV.id!==rec.id){PV.ad=0;return;}
-PV.ad=0;PV.img=null;pu();prf(rec);}
-catch(e){PV.ad=0;pu();toast('存为素材失败：'+e.message,ER);}
-}
 function pmUseClick(e){
-if(e.target.closest('#pm-gen'))return pg();
-if(e.target.closest('#pm-adopt'))return padr();
-if(e.target.closest('#pm-regen')){PV.img=null;PV.err='';pu();}
+if(e.target.closest('#pm-gen'))return pmGen();
+if(e.target.closest('#pm-regen')){var i=PV.mg&&PV.mg.el.querySelector('[data-mg="ins"]');if(i)i.focus();}
 }

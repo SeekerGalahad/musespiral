@@ -46,16 +46,17 @@ def _split_head_body(text: str) -> tuple[str, str]:
     return "".join(lines[: close + 1]), "".join(lines[close + 1 :])
 
 
-def _save_body(path: Path, new_body: str) -> None:
+def _save_body(path: Path, new_body: str) -> Path:
     """仅替换正文：frontmatter 头字节不动，正文整体换 new_body，原子落盘。
 
     保存前当前版入滚动版本池（F43：backup_article 落 <file>.md.bak.<时间戳>
     保留 N 份——三处写回共用 helper；正典 §四-R7「服务端留 .bak 一次」的
     升级形态）；并发编辑最后写胜出，不做合并（单人工具，§八已写明的取舍）。
-    原子写与 core.article._rewrite_status_line 同款。
+    原子写与 core.article._rewrite_status_line 同款。返回落盘的备份路径
+    （闭环收口 C3：/api/article/apply 把它回给前端打开版本池）。
     """
     head, _ = _split_head_body(_read_article_text(path))
-    backup_article(path)
+    backup = backup_article(path)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
@@ -68,6 +69,7 @@ def _save_body(path: Path, new_body: str) -> None:
         except OSError:
             pass
         raise
+    return backup
 
 
 def _annotations_file(path: Path) -> Path:

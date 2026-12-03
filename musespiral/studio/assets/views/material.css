@@ -84,7 +84,8 @@
 .syn-doc{border-left:2px solid var(--indigo);padding-left:8px}
 .syn-doc h1,.syn-doc h2,.syn-doc h3,.syn-doc h4{color:var(--indigo)}
 .gen-ai{color:var(--indigo)}
-#gen-result img{max-width:100%;max-height:240px}#gen-result .gen-fail{color:var(--crimson)}#gen-panel{grid-column:3}
+#gen-panel{grid-column:3}
+.mat-row.is-new{box-shadow:inset 3px 0 0 var(--vermilion);animation:fade-in var(--dur-slow) var(--ease-out)}
 .bk-line{font-size:var(--fs-caption);color:var(--ink-2)}
 .bk-line a{color:var(--indigo)}
 #mat-drawer{position:fixed;right:16px;top:60px;bottom:44px;width:min(760px,100vw - 48px);max-height:none;z-index:var(--z-pop);box-shadow:var(--shadow-lg)}

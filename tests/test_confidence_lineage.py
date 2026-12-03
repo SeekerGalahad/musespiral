@@ -454,6 +454,26 @@ def test_lineage_js_frontend_literals_have_backend_routes() -> None:
     assert "/api/materials/verify" in _ACTION_ROUTES
 
 
+def test_lineage_ops_labels_cover_every_provenance_op_including_edit() -> None:
+    """闭环收口 C2（C1 交接）：血统 tab 的 OPS 标签表覆盖 core 侧全部血统动作——
+    op=edit（指令修图采纳）有中文标签「指令修图」，不回落到裸 op；表与 PROVENANCE_OPS
+    对拍，新增 op 漏标签即红。"""
+    import re as _re
+
+    lineage = (Path(__file__).resolve().parent.parent / "musespiral" / "studio"
+               / "assets" / "lineage.js").read_text(encoding="utf-8")
+    table = _re.search(r"var OPS=\{([^}]*)\}", lineage)
+    assert table is not None, "lineage.js 未找到 OPS 标签表"
+    labels = dict(
+        (key, value) for key, value in _re.findall(r"(\w+):'([^']*)'", table.group(1))
+    )
+    assert labels["edit"] == "指令修图"
+    assert set(model.PROVENANCE_OPS) <= set(labels), (
+        f"PROVENANCE_OPS 有 op 未进 lineage.js 标签表: {sorted(set(model.PROVENANCE_OPS) - set(labels))}"
+    )
+    assert all(labels.values())  # 没有空标签
+
+
 def test_frontend_confidence_wiring() -> None:
     """前端接线结构锚（N-4）：三态徽/筛选 chip/血统 tab/核验端点四处全接。
 

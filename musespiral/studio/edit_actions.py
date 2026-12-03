@@ -5,6 +5,9 @@
 改写（长动作，执行体在 services.annotate_service）。_runner 延迟导入——
 actions 顶部导入本模块装配路由表，反向顶部互导会成环（与 payload/scan 的
 既有纪律一致）。
+
+闭环收口 C3（2026-12-01）新增 `_action_article_apply`：把 AI 改写稿 / 质量环修复稿
+应用到原文正文（整篇或按选段，服务层 services.article_apply；落盘仍走 annotations._save_body）。
 """
 from __future__ import annotations
 
@@ -13,7 +16,7 @@ from typing import Any
 
 from ..infra import ai
 from ..jobs.store import now_iso
-from ..services import annotate_service
+from ..services import annotate_service, article_apply
 from .annotations import _mutate_annotations, _read_annotations, _save_body
 from .security import (
     _HttpError,
@@ -42,6 +45,53 @@ def _action_save(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
     except OSError as exc:
         return _error_payload(exc, ctx.root)
     return {"ok": True, "article": article_rel}
+
+
+def _action_article_apply(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/article/apply {confirm:true, article, source, scope?, selected?}（闭环收口 C3 §6.1）。
+
+    把 AI 产物应用到原文正文：source=annotated（按批注改写稿）/ quality_fix（质量环修复稿）。
+    scope=all（缺省）整篇替换；scope=selection 只换与选段相交的改动块——**仅 quality_fix**
+    （annotated 是整篇改写，只支持整篇，裁决②）。正文经 annotations._save_body 落盘：应用
+    前当前版自动入版本池 + frontmatter 字节不动 + 原子写（§6.2 回退保障）。同步文件操作，
+    不建 job。形状/入参错（含选段找不到 / 不唯一 / 无对应改动 / 修复稿早于原文）→ 400；
+    文章 / 产物不存在 → 404。返回 `{ok, backup: "<stem>.md.bak.<ts>", applied: N}`——`applied`
+    恒为改动的块数（整篇应用 = 全文改动块数；产物与正文一致 → 400，不写盘）。写回保持
+    原文的换行风格（CRLF / LF）。
+    """
+    article_rel = _require_str(data, "article")
+    source = data.get("source")
+    if not isinstance(source, str) or source not in article_apply.SOURCE_SUFFIXES:
+        raise _HttpError(400, f"source 必须是 {'/'.join(article_apply.SOURCE_SUFFIXES)} 之一: {source!r}")
+    scope = data.get("scope", "all")
+    if scope not in article_apply.SCOPES:
+        raise _HttpError(400, f"scope 必须是 {'|'.join(article_apply.SCOPES)} 之一: {scope!r}")
+    if scope == "selection" and source != "quality_fix":
+        raise _HttpError(400, article_apply.SELECTION_ONLY_HINT)
+    selected = data.get("selected")
+    if selected is not None and not isinstance(selected, str):
+        raise _HttpError(400, "selected 必须是字符串（选中的原文片段，可省略）")
+    selected = (selected or "").strip()
+    if scope == "selection" and not selected:
+        raise _HttpError(400, "scope=selection 时缺少必填字段 selected（选中的原文片段）")
+    article_path = _resolve_file(ctx.root, article_rel)
+    try:
+        new_body, applied = article_apply.new_body(
+            article_path, source=source, scope=scope, selected=selected or None,
+        )
+    except FileNotFoundError:
+        product = article_apply.product_path(article_path, source)
+        how = "按批注改写" if source == "annotated" else "质量环"
+        raise _HttpError(404, f"产物不存在: {product.name}（先运行一次{how}生成）") from None
+    except ValueError as err:
+        raise _HttpError(400, str(err)) from None
+    except OSError as exc:
+        return _error_payload(exc, ctx.root)
+    try:
+        backup = _save_body(article_path, new_body)
+    except OSError as exc:
+        return _error_payload(exc, ctx.root)
+    return {"ok": True, "backup": backup.name, "applied": applied}
 
 
 def _action_annotation_add(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:

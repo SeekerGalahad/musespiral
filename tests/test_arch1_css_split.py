@@ -94,7 +94,11 @@ def test_css_split_rule_multiset_equivalent_to_head() -> None:
     # ② FEAT-1 语义搜索（2026-11-22）在 ui.css 新增的八条规则——基线锚
     # 5a5ad5433e 早于 FEAT-1，新功能合法新增样式须在此登记（否则等价门误红）。
     missing, extra = before - after, after - before
-    known_missing = {(b"(max-width:900px)",
+    # 闭环收口 C5（2026-12-02）：素材库旧生成面板（#gen-result）交共享块退役——
+    # 两条旧规则随骨架一起删（共享块样式在 assets/imagegen.css，自包含不进本级联）。
+    known_missing = {b"#gen-result img{max-width:100%;max-height:240px}",
+                     b"#gen-result .gen-fail{color:var(--crimson)}",
+                     (b"(max-width:900px)",
                       b".pg-detail,.pr-rungrid{grid-template-columns:1fr}"),
                      b".pv-stage{flex:0 1 697px;min-width:0;display:flex;justify-content:center;background:var(--tint);border-radius:var(--radius-card);padding:14px 10px;overflow:hidden}",
                      (b"(max-width:900px)",
@@ -281,12 +285,31 @@ def test_css_split_rule_multiset_equivalent_to_head() -> None:
                    b".lb-del{position:absolute;top:6px;right:6px;opacity:0;font-size:var(--fs-micro);padding:1px 5px}",
                    b".lb-card:hover .lb-del,.lb-card:focus-within .lb-del{opacity:1}",
                    # UI 修复批（2026-12-01）：#mat-drawer 固定侧滑大抽屉 + #detail-tabs 吸顶 + .pv-stage 保底宽与换行
+                   # 闭环收口 C5（2026-12-02）：① 采纳后列表插行/?focus 定位的高亮（material.css）；
+                   # ② 文章详情页头部封面缩略图（article.css）；③ compose.html 的 9 条行内样式
+                   # 等价迁入 compose.css（给「插图」折叠区腾 8KiB 档——声明逐字不变，只换了落点）。
+                   b".mat-row.is-new{box-shadow:inset 3px 0 0 var(--vermilion);animation:fade-in var(--dur-slow) var(--ease-out)}",
+                   b".detail-cover{flex:none;width:96px;height:41px;object-fit:cover;border:1px solid var(--line-1);border-radius:var(--radius-btn);margin-right:var(--space-sm)}",
+                   b"#cm-sessions{margin-bottom:var(--space-md)}",
+                   b"#cm-add-path{flex:1;min-width:140px}",
+                   b".action-row.cm-mt{margin-top:12px}",
+                   b"#cv-title,#cv-hook{flex:1;min-width:160px}",
+                   b"#cm-rounds{margin-bottom:10px}",
+                   b"#sc-count{align-self:center;font-size:12px}",
+                   b"#sc-topic{min-height:72px;font-family:var(--font-body)}",
+                   b"#sc-q{flex:1;min-width:120px}",
+                   b"#cm-blocks .cm-block.is-sel{box-shadow:inset 3px 0 0 var(--vermilion)}",
                    b"#mat-drawer{position:fixed;right:16px;top:60px;bottom:44px;width:min(760px,100vw - 48px);max-height:none;z-index:var(--z-pop);box-shadow:var(--shadow-lg)}",
                    b"#detail-tabs{position:sticky;top:0;z-index:var(--z-sticky);background:var(--paper-0);padding-top:4px}",
                    b".pv-stage{flex:0 1 697px;min-width:380px;min-height:62vh;display:flex;justify-content:center;background:var(--tint);border-radius:var(--radius-card);padding:14px 10px;overflow:hidden}",
                    (b"(max-width:1480px)", b".edit-layout{flex-wrap:wrap}"),
                    (b"(max-width:1480px)", b".pv-stage{height:70vh}"),
-                   (b"(max-width:900px)", b".edit-stage,.pv-stage{height:56vh;flex:none;min-width:0;max-width:none}")}
+                   (b"(max-width:900px)", b".edit-stage,.pv-stage{height:56vh;flex:none;min-width:0;max-width:none}"),
+                   # 闭环收口 C6 第二轮（2026-12-02）：应用改写模态（assets/views/article-apply.js）守 5,000B
+                   # 档，把行内样式等价迁进 article.css（.art-apply 作用域）——声明逐字同原行内值，零视觉变化。
+                   b".art-apply .sbs-body{white-space:pre-wrap}",
+                   b".art-apply #art-apply-err{color:var(--vermilion)}",
+                   b".art-apply-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}"}
     # 2026-11-24 W2 源中枢重设计：表格→卡片，旧 eco-tile/src-table 规则退役、
     # 新 .src-*/.st-*/.pl-*/.con-*/.rg-*/.sf-* 规则进入 core+sources；这是
     # 一次**有意的大替换**（原型=源中枢-输入端重设计.html），故本轮按域精确

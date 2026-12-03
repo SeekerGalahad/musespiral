@@ -90,6 +90,77 @@ def test_validate_error_cases() -> None:
     assert any("payload" in e for e in model.validate_material({**_material(), "payload": "text"}))
 
 
+# ── 闭环收口 C1 §7.4：op=edit 血缘（校验面；edit_chain 内容写入归 C2）────
+
+
+def _edited_image(uri: str, chain: list[dict], derived_from: list | None = None):
+    return _material(
+        mtype="image", source_id="ai_gen", uri=uri, license="AI-GENERATED",
+        provenance={"chain": chain, "derived_from": derived_from or []},
+    )
+
+
+def test_provenance_edit_op_single_chain_passes() -> None:
+    """op=edit 进 PROVENANCE_OPS 与 single_op 白名单：image 单链 edit 合法，derived_from 仍空。"""
+    assert "edit" in model.PROVENANCE_OPS
+    # 父素材 id（from_id 存在且非删除即通过）与无父时的虚拟标记 "ai" 两种形态
+    assert model.validate_material(
+        _edited_image("generate://sha256:x", [{"from_id": "a" * 12, "op": "edit"}])
+    ) == []
+    assert model.validate_material(
+        _edited_image("generate://sha256:y", [{"from_id": "ai", "op": "edit"}])
+    ) == []
+
+
+def test_provenance_edit_op_still_single_chain_and_empty_derived_from() -> None:
+    """edit 豁免只放开「单链」：generate+edit 两段链 / 带 derived_from 照旧拒（immutable 红线不变）。"""
+    two = _edited_image(
+        "generate://sha256:z",
+        [{"from_id": "ai", "op": "generate"}, {"from_id": "a" * 12, "op": "edit"}],
+    )
+    assert any("原始素材" in e for e in model.validate_material(two))
+    derived = _edited_image(
+        "generate://sha256:w", [{"from_id": "a" * 12, "op": "edit"}], derived_from=["a" * 12]
+    )
+    assert any("原始素材" in e for e in model.validate_material(derived))
+
+
+# ── 闭环收口 C2 §7.4：edit_chain 上限与截断（纯函数；写入面在 media_gen_service.adopt）──
+
+
+def _edit_step(i: int) -> dict:
+    return {"op": "edit", "instruction": f"第 {i} 步"}
+
+
+def test_truncate_edit_chain_keeps_chain_within_limit_untouched() -> None:
+    """≤ 8 段原样返回（恰 8 段不截）；空链原样。"""
+    assert model.EDIT_CHAIN_MAX == 8
+    chain = [{"op": "generate", "prompt": "黄昏神社"}] + [_edit_step(i) for i in range(7)]  # 恰 8 段
+    assert model.truncate_edit_chain(chain) == chain
+    assert model.truncate_edit_chain([]) == []
+
+
+def test_truncate_edit_chain_keeps_head3_tail3_with_elision_item() -> None:
+    """超出 8 段：保头 3 + 尾 3，中间插一条 {"op":"…","note":"中间 N 步略"}（N=被略去的段数）。"""
+    chain = [{"op": "generate", "prompt": "黄昏神社"}] + [_edit_step(i) for i in range(10)]  # 11 段
+    out = model.truncate_edit_chain(chain)
+    assert len(out) == 7 and len(out) <= model.EDIT_CHAIN_MAX
+    assert out[:3] == chain[:3] and out[-3:] == chain[-3:]
+    assert out[3] == {"op": "…", "note": "中间 5 步略"}
+    # 原链不被就地修改（采纳路径拿它当只读输入）
+    assert len(chain) == 11
+
+
+def test_truncate_edit_chain_retrunculation_keeps_elided_count_honest() -> None:
+    """已截断的链（含省略项）再追加再截：省略段数累计，不把省略项当 1 步算丢。"""
+    once = model.truncate_edit_chain([_edit_step(i) for i in range(11)])  # 略 5 步
+    assert once[3] == {"op": "…", "note": "中间 5 步略"}
+    twice = model.truncate_edit_chain(once + [_edit_step(i) for i in (11, 12, 13)])  # 10 段再截
+    assert len(twice) == 7
+    assert twice[:3] == once[:3] and twice[-3:] == [_edit_step(i) for i in (11, 12, 13)]
+    assert twice[3] == {"op": "…", "note": "中间 8 步略"}  # 5 + 这次略去的 3 步
+
+
 # ── 读侧宽容归一 ────────────────────────────────────────────────────
 
 

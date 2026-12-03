@@ -412,7 +412,8 @@ def test_editor_js_inline_research_anchors():
     # 面板 DOM + debounce + 搜索端点（q + limit=8，与 §3.2 交互流一致）
     for token in ("rp.id='ed-rp'", 'id="ed-rp-q"', 'id="ed-rp-list"',
                   "RP_DEB=300", "RP_LIMIT=8",
-                  "'/api/materials?q='+encodeURIComponent(kw)+'&limit='+RP_LIMIT",
+                  # 闭环收口 C5：显式 sort=score（C1 起服务端缺省 recent——保持「取分最高的 8 条」）
+                  "'/api/materials?q='+encodeURIComponent(kw)+'&limit='+RP_LIMIT+'&sort=score'",
                   "setTimeout(edRpFetch,RP_DEB)", "seq!==rpSeq",
                   # 标题取值兜底链：接口行无顶层 title（title 在 origin.title）
                   "m.title||(m.origin||{}).title||m.id"):

@@ -9,10 +9,17 @@
     W2（2026-11-30）：可选 prompt_id + values——以记录为准，服务端渲染
     （缺值 400「缺少变量：…」），记录 params 作默认、请求 size/profile 可覆盖，
     负向按方言表决定是否随请求发送；出参 +rendered/+prompt_version。
-  - POST /api/action/adopt_generated：同步瞬时本地搬正（零网络）。
+  - POST /api/action/adopt_generated：同步瞬时本地搬正（零网络）。闭环收口
+    C1（2026-12-01，§3.1）入参增 collection_id/collection_name/collection_color/
+    tags/enabled（形状校验 400 在本层），出参增 collection/tags/warnings。
+  - POST /api/action/edit_image：同步指令修图（闭环收口 C2，§10.1）——服务层
+    preview(op="edit")，仍不建 job（与「预览不建 job」同一裁决）。MediaGenError
+    → 200 {ok:false}；父节点不可读/形状错 → 400。
   - POST /api/action/media_verify：探活三态，永不 4xx/5xx 业务失败。
   - GET /api/media/preview?id=：预览字节流（A-2 服务端临时文件的消费面——
     前端 <img src> 直指，不过 b64；与 /api/materials/file 同构不同域）。
+  - GET /api/media/preview/tree?id=：预览版本树（闭环收口 C2 §7.3）——按根
+    汇总未过期节点，已采纳节点以 adopted+material_id 呈现。
   - POST /api/action/prompt_from_preview：预览 → 提示词记录（W2 §7.3；
     旁车读正文与档案，`source.origin="history"`）。
 
@@ -21,11 +28,14 @@ confirm 闸门由 server.py 全局收口（§1.2）；参数校验 400 在本层
 """
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
+from ..core.materials.tags import normalize_tags
 from ..infra.ai import profiles as ai_profiles
 from ..infra.media_gen import MediaGenError
+from ..services import collections_service
 from ..services import media_gen_service
 from ..core.prompts.dialects import negative_policy
 from .security import (
@@ -40,9 +50,16 @@ from .security import (
 _SIZE_RE = re.compile(r"^\d{2,5}x\d{2,5}$")
 # preview_id 形状（与 media_gen_service._PREVIEW_ID_RE 同款；HTTP 面独立声明）
 _PREVIEW_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+# 素材 id 形状（core/materials/model.make_material_id：sha1 前 12 位）——修图父节点 base 的 id 门
+_MATERIAL_ID_RE = re.compile(r"^[0-9a-f]{12}$")
+# 修图比例形状（W:H；官方比例之外的由传输层就近折算）
+_ASPECT_RE = re.compile(r"^\d{1,3}:\d{1,3}$")
 # 透传参数白名单（P-2 2026-11-29，设计 §6.2）：只认负向提示，其余一律 400
 _PARAMS_KEYS: tuple[str, ...] = ("negative_prompt",)
 NEGATIVE_PROMPT_MAX_CHARS = 2000
+# 采纳标题上限（闭环收口 §3.1 入参表「title ≤ 80」）：与面板输入框的 maxlength=80、提示词
+# 记录的 core/prompts/model.TITLE_MAX_CHARS 同口径。此前只有前端兜底，直连 API 可落任意长度。
+TITLE_MAX_CHARS = 80
 
 
 def _optional_size(data: dict[str, Any]) -> str:
@@ -50,6 +67,16 @@ def _optional_size(data: dict[str, Any]) -> str:
     if not isinstance(size, str) or not _SIZE_RE.match(size.strip()):
         raise _HttpError(400, f"size 必须是 WxH 形态（如 1024x1024）: {size!r}")
     return size.strip()
+
+
+def _require_positive_size(size: str) -> str:
+    """宽或高为 0 的像素串 → 400（形状门只认位数）。generate_image 与 edit_image 同一口径：
+    文生图的 size 原样发给服务商，`00x00` 此前既不 400 也不在提交期报可读错（验收加固
+    2026-12-02）；修图只在 size 参与约分时校验（给了 aspect_ratio 则 size 不参与）。"""
+    width, height = (int(part) for part in size.lower().split("x", 1))
+    if not width or not height:
+        raise _HttpError(400, f"size 的宽和高必须大于 0: {size!r}")
+    return size
 
 
 def _optional_seed(data: dict[str, Any]) -> int | None:
@@ -219,6 +246,7 @@ def _action_generate_image(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
         if not isinstance(prompt, str) or not prompt.strip():
             raise _HttpError(400, "缺少必填字段 prompt（生成提示词）")
         prompt_text = prompt
+    size = _require_positive_size(size)  # 生效画幅（记录默认或请求覆盖）宽高须 > 0：不出网、400 可读
 
     # 方言取舍：只有计划走负向判定（不给 prompt_id 的老路径保持原样——它本来
     # 就没有记录级负向，`params.negative_prompt` 透传是既有行为，P-2 已把它
@@ -245,12 +273,85 @@ def _action_generate_image(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
     return out
 
 
+def _edit_base(data: dict[str, Any]) -> dict[str, str]:
+    """修图父节点 `base` → 服务层的 parent 入参（16 hex 预览 / 12 hex 素材，恰一形状）。"""
+    base = data.get("base")
+    if not isinstance(base, str) or not base.strip():
+        raise _HttpError(400, "缺少必填字段 base（父节点：预览 id 或素材 id）")
+    base = base.strip()
+    if _PREVIEW_ID_RE.match(base):
+        return {"parent_preview_id": base}
+    if _MATERIAL_ID_RE.match(base):
+        return {"parent_material_id": base}
+    raise _HttpError(400, f"base 必须是 16 位 hex 预览 id 或 12 位 hex 素材 id: {base!r}")
+
+
+def _ratio_from_size(size: str) -> str:
+    """像素串 WxH → 约分后的比例串（1536x864 → 16:9）：修图画幅走 aspect_ratio（§7.2）。
+
+    宽或高为 0 → 400：形状门只认位数，`00x00` 此前在这里 gcd(0,0)=0 再整除崩成 500，
+    `00x768` 会约分成无意义的 0:1（C2 评审加固项 a）。
+    """
+    _require_positive_size(size)
+    width, height = (int(part) for part in size.lower().split("x", 1))
+    divisor = math.gcd(width, height)
+    return f"{width // divisor}:{height // divisor}"
+
+
+def _action_edit_image(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/action/edit_image {prompt, base, prompt_id?, values?, size?, aspect_ratio?,
+    seed?, profile?}（闭环收口 C2 §10.1）。
+
+    `prompt` 即修图指令（必填）；`base` = 父节点 id——预览 id（16 hex，未采纳的
+    预览）或素材 id（12 hex，已采纳过的图：采纳即删预览，只能从素材再修，§2.2-2）。
+    `aspect_ratio`（W:H）缺省时若显式给了 `size` 则由像素串约分出比例；两者都不给
+    → 保持原图比例。`prompt_id` / `values` 只作溯源写旁车（指令不做服务端渲染）。
+    同步、不建 job（与「预览不建 job」同一裁决）。形状错 / 父节点不可读 → 400；
+    MediaGenError（未配置 / 档案拒修图 / 网络错）→ 200 {ok:false} 降级面。
+    出参 = preview() 结果 + `op` / `root_preview_id` / 父指针 / `aspect_ratio`。
+    """
+    prompt = data.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise _HttpError(400, "缺少必填字段 prompt（修图指令）")
+    parent = _edit_base(data)
+    aspect_ratio = data.get("aspect_ratio")
+    if aspect_ratio is not None:
+        if not isinstance(aspect_ratio, str) or not _ASPECT_RE.match(aspect_ratio.strip()):
+            raise _HttpError(400, f"aspect_ratio 必须是 W:H 形态（如 16:9）: {aspect_ratio!r}")
+        aspect_ratio = aspect_ratio.strip()
+    size = _optional_size(data)
+    if aspect_ratio is None and data.get("size") is not None:
+        aspect_ratio = _ratio_from_size(size)
+    prompt_id = data.get("prompt_id", "")
+    if prompt_id is None:
+        prompt_id = ""
+    if not isinstance(prompt_id, str):
+        raise _HttpError(400, "prompt_id 必须是字符串（可省略）")
+    values = data.get("values")
+    if values is not None and not isinstance(values, dict):
+        raise _HttpError(400, "values 必须是对象（变量名 → 文本，可省略）")
+    try:
+        result = media_gen_service.preview(
+            prompt,
+            size=size, seed=_optional_seed(data), profile=_optional_profile(data),
+            prompt_id=prompt_id.strip(), values=values,
+            op="edit", edit_instruction=prompt, aspect_ratio=aspect_ratio, **parent,
+        )
+    except media_gen_service.MediaGenServiceError as err:
+        raise _HttpError(400, str(err)) from None
+    except MediaGenError as err:
+        return _error_payload(err, ctx.root)
+    return {"ok": True, **result}
+
+
 def _action_prompt_from_preview(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/action/prompt_from_preview {preview_id, title?}（W2 §6.1/§7.3）。
+    """POST /api/action/prompt_from_preview {preview_id, title?, material_id?}（W2 §6.1/§7.3）。
 
     素材库手写生成（没有 prompt_id）的预览 → 「存为提示词」：读旁车建一条
     `source.origin="history"` 的记录。预览过期/不存在 → 400 可读（预览是临时
-    态，用户需要重新生成——这是形参失效，不是业务态）。
+    态，用户需要重新生成——这是形参失效，不是业务态）。`material_id`（可选，
+    闭环收口验收 2026-12-02）：预览已随采纳删除时按采纳产物回填——采纳后的
+    「存为新提示词」（前端设计 §四）此前必然 400。
 
     预览来自库里的某条记录（旁车带 prompt_id 且记录还在）→ 不建重复记录：
     `{ok, id, version, title, existing:true}`，前端提示「已在提示词库里」并给跳转。
@@ -263,21 +364,84 @@ def _action_prompt_from_preview(ctx: _StudioContext, data: dict[str, Any]) -> di
     title = data.get("title")
     if title is not None and not isinstance(title, str):
         raise _HttpError(400, "title 必须是字符串或省略")
+    material_id = data.get("material_id")
+    if material_id is not None and not isinstance(material_id, str):
+        raise _HttpError(400, "material_id 必须是字符串或省略")
     try:
-        return prompts.prompt_from_preview(preview_id=preview_id, title=title)
+        return prompts.prompt_from_preview(
+            preview_id=preview_id, title=title, material_id=(material_id or "").strip() or None,
+        )
     except prompts.MediaPromptInputError as err:
         raise _HttpError(400, _sanitize_error(err, ctx.root)) from None
     except prompts.MediaPromptError as err:
         raise _HttpError(400, _sanitize_error(err, ctx.root)) from None
 
 
-def _action_adopt_generated(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/action/adopt_generated {preview_id, title?}。
+def _optional_tags(data: dict[str, Any]) -> list[str] | None:
+    """采纳副作用的 tags（闭环收口 C1 §3.1）：list[str]，规范化/限额走 tags 面唯一契约。"""
+    tags = data.get("tags")
+    if tags is None:
+        return None
+    if not isinstance(tags, list):
+        raise _HttpError(400, "tags 必须是字符串列表（可省略）")
+    try:
+        return normalize_tags(tags)
+    except ValueError as err:
+        raise _HttpError(400, f"tags 不合法：{err}") from None
 
-    形状/存在性 → 400（preview_id 16hex / 预览过期可读错误）；成功返回
-    `{ok, id, material, dedup}`（落库形状见 media_gen_service.adopt）。同一预览的
-    重复请求（双击/重放）回首次结果并带 `dedup:true, replayed:true`——不另落素材、
-    不重复计数（评审 2026-11-30）。
+
+def _optional_collection(data: dict[str, Any]) -> tuple[str, str, str | None]:
+    """采纳副作用的集合参数 → (collection_id, collection_name, collection_color)。
+
+    空串/纯空白视同未给；id 与 name 互斥（给了名就新建/复用，给 id 就并入既有）；
+    名 ≤ collections_service.MAX_NAME_CHARS；色只在新建（给了名）时可用且须在
+    COLLECTION_COLORS 枚举内——全部 400 可读（§3.1-1 形状校验在动作层）。
+    """
+    cid = data.get("collection_id")
+    if cid is None:
+        cid = ""
+    if not isinstance(cid, str):
+        raise _HttpError(400, "collection_id 必须是集合 id 字符串（可省略）")
+    name = data.get("collection_name")
+    if name is None:
+        name = ""
+    if not isinstance(name, str):
+        raise _HttpError(400, "collection_name 必须是字符串（可省略）")
+    cid, name = cid.strip(), name.strip()
+    if cid and name:
+        raise _HttpError(400, "collection_id 与 collection_name 互斥（并入既有 / 新建复用，二选一）")
+    if len(name) > collections_service.MAX_NAME_CHARS:
+        raise _HttpError(
+            400,
+            f"collection_name 上限 {collections_service.MAX_NAME_CHARS} 字符: {len(name)}",
+        )
+    color = data.get("collection_color")
+    if color is not None:
+        if not name:
+            raise _HttpError(400, "collection_color 只在新建集合（给 collection_name）时可用")
+        if color not in collections_service.COLLECTION_COLORS:
+            raise _HttpError(
+                400,
+                f"collection_color 必须是 {collections_service.COLLECTION_COLORS} 之一: {color!r}",
+            )
+    return cid, name, color
+
+
+def _action_adopt_generated(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/action/adopt_generated {preview_id, title?, tags?, enabled?,
+    collection_id? | collection_name?+collection_color?}。
+
+    形状/存在性 → 400（preview_id 16hex / 预览过期可读错误 / 副作用参数形状错 /
+    title 超 TITLE_MAX_CHARS）；
+    成功返回 `{ok, id, material, dedup, collection, tags, warnings}`（落库形状与
+    副作用阶段见 media_gen_service.adopt；`material`/`tags` 为盘上现状）。同一
+    预览的重复请求（双击/重放）回首次结果并带 `dedup:true, replayed:true`——不
+    另落素材、不重复计数（评审 2026-11-30），tags/集合按本次入参照常执行
+    （闭环收口 C1 §3.1-6）；默认置真只在首次采纳生效，回放不覆盖此后的手动关闭。
+
+    服务层漏出的裸 `ValueError`（collections_service / add_material 的 immutable
+    冲突等）显式映射 400——不漏成 500（§10.2）。`warnings` 经脱敏（副作用失败
+    文本可能带 home 下路径，与错误面同纪律）。
     """
     preview_id = data.get("preview_id")
     if not isinstance(preview_id, str) or not _PREVIEW_ID_RE.match(preview_id):
@@ -285,10 +449,25 @@ def _action_adopt_generated(ctx: _StudioContext, data: dict[str, Any]) -> dict[s
     title = data.get("title", "")
     if title is not None and not isinstance(title, str):
         raise _HttpError(400, "title 必须是字符串或省略")
+    if title is not None and len(title.strip()) > TITLE_MAX_CHARS:
+        raise _HttpError(400, f"title 上限 {TITLE_MAX_CHARS} 字符: {len(title.strip())}")
+    tags = _optional_tags(data)
+    enabled = data.get("enabled")
+    if enabled is not None and not isinstance(enabled, bool):
+        raise _HttpError(400, f"enabled 必须是布尔值（可省略）: {enabled!r}")
+    collection_id, collection_name, collection_color = _optional_collection(data)
     try:
-        return media_gen_service.adopt(preview_id, title=title or "")
+        out = media_gen_service.adopt(
+            preview_id, title=title or "", tags=tags, enabled=enabled,
+            collection_id=collection_id, collection_name=collection_name,
+            collection_color=collection_color,
+        )
     except media_gen_service.MediaGenServiceError as err:
         raise _HttpError(400, str(err)) from None
+    except ValueError as err:
+        raise _HttpError(400, _sanitize_error(err, ctx.root)) from None
+    out["warnings"] = [_sanitize_error(warning, ctx.root) for warning in out.get("warnings") or []]
+    return out
 
 
 def _action_media_verify(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
@@ -321,3 +500,22 @@ def _media_preview_response(
     except ValueError as exc:
         raise _HttpError(400, _sanitize_error(exc, ctx.root)) from None
     return 200, ctype, body
+
+
+def _media_preview_tree_payload(
+    ctx: _StudioContext, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    """GET /api/media/preview/tree?id=<preview_id|material_id>：预览版本树（闭环收口 C2 §7.3）。
+
+    `{ok, root, nodes:[{preview_id, op, edit_instruction, w, h, bytes, created_at,
+    adopted, material_id?, parent_preview_id?, parent_material_id?}]}`——节点按生成
+    先后；已采纳节点以 `adopted=true` + `material_id` 呈现。缺 id / 形状错 → 400；
+    查不到 → 200 空树（`root:null, nodes:[]`，不是错误）。纯读、零写、零网络。
+    """
+    ref = _query_str(query, "id")
+    if ref is None:
+        raise _HttpError(400, "缺少必填参数 id")
+    try:
+        return media_gen_service.preview_tree(ref)
+    except media_gen_service.MediaGenServiceError as err:
+        raise _HttpError(400, str(err)) from None

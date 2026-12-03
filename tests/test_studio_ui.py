@@ -175,6 +175,19 @@ CONTRACT_PATHS = {
     "/api/action/media_verify",
     # 注：GET /api/media/preview 走 <img src>（不进 fetch 字面量集合）——
     # test_architecture.CONTRACT_GET_EXACT 已锁该 GET 面
+    # 闭环收口 C4（2026-12-01）前端共享块（assets/imagegen.js）消费面：修图端点 + 预览版本树
+    # 查询（后端路由锁同在 test_architecture.CONTRACT_*_EXACT；预览字节流走 <img src>，
+    # 同既有 /api/materials/file 形态，不进 fetch 字面量集）。
+    "/api/action/edit_image",
+    "/api/media/preview/tree",
+    # 闭环收口 C3（2026-12-01）后端先行：POST /api/article/apply 同判例**刻意不入本集**——
+    # 前端字面量随 C6 应用改写 UI 批出现时再登记；后端路由锁同在 CONTRACT_POST_EXACT。
+    # 闭环收口 C6（2026-12-02）：应用改写 UI 落地——views/article-apply.js 的模态发这条 POST
+    #（{confirm,article,source,scope?,selected?}，C3 已锁后端路由面），自本批登记入本集；
+    # 同批模态用**单引号字面量**读 GET /api/article/body（原仅 mountEdit 走模板串，不入集），
+    # 故同批一并登记（后端路由锁同在 test_architecture.CONTRACT_GET_EXACT）。
+    "/api/article/apply",
+    "/api/article/body",
     "/api/action/pipeline",
     "/api/ai/usage",
     "/api/ai/budget",
@@ -253,9 +266,19 @@ CONTRACT_PATHS = {
     "/api/action/prompt_star",
     "/api/action/prompt_restore",  # 版本页「恢复」
     "/api/action/prompt_delete",  # 编辑器「删除」（二次确认）
-    # W2 §4.7（2026-11-30）：素材库生成面板预览图下「存为提示词」——views/
-    # material-media.js 的 gToLib 消费面（POST /api/action/prompt_from_preview）
+    # 闭环收口 C5（2026-12-02）五个调用点接入（前端设计 §5）：
+    #   /api/action/insert_media——compose 插图（cmIllus）/ article 生成封面链（views/article-apply.js）/
+    #   editor 生成图片（editor.js 不进本集）把素材图复制进文章 media/；
+    #   /api/action/cover——article 生成封面链 route=from-image+write_back（views/article-apply.js）。
+    # W2 §4.7 的 /api/action/prompt_from_preview：C5 曾随旧素材库生成面板（gToLib）退役而出集——
+    # 这是既有能力的回退（素材库手写生成的预览原本可存为提示词记录），闭环收口验收（2026-12-02）
+    # 在共享块采纳条接回（素材库 / 提示词两个上下文，设计 §四「存为新提示词」；采纳后带 material_id
+    # 由服务端按素材 meta 回填）。
+    "/api/action/insert_media",
+    "/api/action/cover",
     "/api/action/prompt_from_preview",
+    # /api/annotations 自 @view:article 的应用模态（views/article-apply.js，验收 ㉓ 批注数自取）起出现单引号字面量
+    "/api/annotations",
     # W3 AI 起草（2026-11-30，前端设计 §4.6 / 后端设计 §7.2）：views/prompts-copilot.js
     # 的 aiGo 消费面（POST /api/action/prompt_copilot——起草与打磨同一端点，只回草稿）
     "/api/action/prompt_copilot",
@@ -314,7 +337,7 @@ def _shell_bare() -> str:
 
 
 def _js() -> str:
-    """JS 全语料 = core.js + 视图 views/*.js 合并（M3 拆分）。
+    """JS 全语料 = core.js + 视图 views/*.js + **共享块 assets/*.js** 合并（M3 拆分）。
 
     M3 把原单文件 JS 拆成 core（工具/路由/状态/命令面板/toast/jobs）+ 各视图
     （各自的 render* + 专属 helper；PL-3 批起 11 视图）。绝大多数结构断言关心
@@ -322,6 +345,8 @@ def _js() -> str:
     等价域（=拆分前单文件）。需要验证视图归属的断言另用 `_view_js(name)` / `_core_js()`。
     ARCH-1（2026-11-21）：assets/views/ 下另有 <view>.html.js（HTML 骨架注入器，
     非行为脚本）——HTML 语料经 `_source()` 的占位替换覆盖，此处排除之。
+    闭环收口 C4（2026-12-01）：共享块 assets/imagegen.js（生成面板，**不属于任何视图**）
+    也进语料——它是前端消费面的一部分，fetch 契约锁与结构断言必须看得见它。
     """
     assert CORE_JS.exists(), f"core.js 产物不存在: {CORE_JS}"
     files = [CORE_JS] + sorted(
@@ -329,8 +354,12 @@ def _js() -> str:
     # UIX-3（2026-11-22）：material 三拆；W3（2026-11-24）：+reader 独立视图
     # W1（2026-11-29）：+prompts（提示词库）；提示词中心 W3（2026-11-30）：prompts 两拆
     # 提示词中心 W4（2026-11-30）：+prompts-io（导入 / 导出 / 载入模板入口）
-    # → 17 行为脚本（10 单文件视图 + material 三子段 + reader + prompts 三子段）
-    assert len(files) == 18, f"视图产物应为 17 个，实为 {len(files) - 1}: {files}"
+    # C4（2026-12-01）：+imagegen（共享块：生成面板，不属于任何视图）
+    # C5（2026-12-02）：+views/article-apply.js（共享产物：文章页两按钮/封面缩略图注入；随 VIEWS_JS.glob 收进）
+    # → 19 行为脚本（10 单文件视图 + material 三子段 + reader + prompts 三子段 + article-apply + 共享块）
+    shared = sorted((STUDIO / "assets").glob("imagegen*.js"))
+    files += shared
+    assert len(files) == 20, f"视图产物应为 19 个，实为 {len(files) - 1}: {files}"
     return "\n".join(p.read_text(encoding="utf-8") for p in files)
 
 
@@ -1173,16 +1202,15 @@ def test_annotation_sidebar_actions() -> None:
     # 「按批注修改（全文）」与顶部全局按钮都走 handleAnnotateAI → /api/action/annotate_rewrite
     assert "if(event.target.closest('[data-annot-ai]')) handleAnnotateAI();" in src
     assert "postJSON(`/api/action/annotate_rewrite`,{article:p,confirm:true})" in src
-    # AI 修改完成：toast 带「查看对照」操作按钮（遗留清偿：替代 Phase 3 的自动
-    # 弹出），点击才 fetch .annotated.md 正文并开对照模态（正典 §八「批注→AI
-    # 修改的对照预览」）——行级差异红删绿增、等值段折叠
+    # AI 修改完成：只报「已生成」（闭环收口 C6 起，批注改写稿的应用/对照统一走
+    # 操作面板的「应用批注改写（整篇）」→ views/article-apply.js 的对开双栏应用模态；
+    # 旧的内联「查看对照」浮层是死代码，已随本批删除）
     assert "var j=await waitForJob(d.job_id);" in src
-    assert "{label:'查看对照',fn:function(){" in src
+    assert "toast('AI 修改稿已生成'+(out?'：'+out:''),OK,{label:'应用',fn:function(){artApply('annotated');}});" in src
     assert "function diffHtml(a,b){" in src
     assert "'<span class=\"dl-'+(cur[0]>0?'add':'del')+'\">'" in src
     assert "行相同" in src
     assert ".dl-del{color:var(--crimson)}.dl-add{color:var(--jade)}" in src
-    assert "$('viewer-body').innerHTML=diffHtml(EA.value,b.content||'');" in src
     # 删除走既有 /api/annotations/delete
     assert "handleAnnotateDel" in src
     # 侧栏收纳开关（批注栏：开/关，让位分屏）
@@ -1451,7 +1479,7 @@ def test_custom_confirm_modal_and_toast() -> None:
 
 def test_toast_spec_follows_design() -> None:
     """Toast 正典 §5.6 规格：成功 3s/错误与警告 5s 自动消失 / hover 暂停计时 /
-    warning 类型可达 / 可选操作按钮（带操作的 toast 8s，如批注「查看对照」）。"""
+    warning 类型可达 / 可选操作按钮（带操作的 toast 8s，如应用改写「打开备份」）。"""
     src = _js()
     # ① 分型计时：成功 3s / 错误与警告 5s / 带操作按钮 8s（留点击时间）
     assert "toastLeft=action?8000:(kind==='error'||kind==='warning')?5000:3000;" in src
@@ -1709,17 +1737,26 @@ def test_ime_guards_on_all_editor_and_compose_keydown_handlers() -> None:
     UIX-3 无障碍批（2026-11-23）+4 处：源详情抽屉 Esc、素材详情抽屉 Esc
     （material-drawer 子段）、插件卡 Enter/Space 激活（plugins 段）、创作工坊
     ⌘⏎ 再生成（compose 段）——内联 22 处。
+    闭环收口 C4（2026-12-01）+1 处：生成面板共享块（assets/imagegen.js）的容器级
+    keydown 委托（Esc 关闭面板 / radiogroup ←/→ / 标签回车）——内联 23 处。
+    闭环收口 C5（2026-12-02）−3 处：创作台四处同形的「Enter 键」内联监听（slug/标题/
+    向导主题/追加搜索）合并为一个带守卫的 enterKey 助手（守卫语义逐字不变）——
+    **内联 20 处**。
     """
     src = _js()
     guard = "if(e.isComposing||e.keyCode===229)return;"
     head = "addEventListener('keydown',function(e){\n"
-    assert src.count(head + guard) == 23, (  # W3 +reader 的 Esc 收口守卫
-        f"内联 keydown 处理器首行 IME 守卫应为 23 处，实为 {src.count(head + guard)}"
+    assert src.count(head + guard) == 20, (  # W3 +reader 的 Esc 收口守卫 + C4 共享块 − C5 合并
+        f"内联 keydown 处理器首行 IME 守卫应为 20 处，实为 {src.count(head + guard)}"
     )
     # 第 23 处：askConfirm 弹层 onKey（具名函数，removeEventListener 需具名引用）
     assert "function onKey(e){ " + guard in src
-    assert src.count(guard) == 24, (
-        f"IME 守卫总数（内联 23 + onKey 1）应为 24 处，实为 {src.count(guard)}"
+    # 第 24 处：闭环收口 C4 的共享块（assets/imagegen.js）容器级 keydown 委托——
+    # 走本块的 on() 助手（不是 addEventListener 直挂），故不进「内联」计数、只进总数
+    shared_js = (STUDIO / "assets" / "imagegen.js").read_text(encoding="utf-8")
+    assert shared_js.count(guard) == 1, "共享块 keydown 委托须有 IME 守卫"
+    assert src.count(guard) == 22, (  # 内联 20（C5 把 compose 四处同形 Enter 监听合并进 enterKey 助手）+ onKey 1 + 共享块 1
+        f"IME 守卫总数（内联 20 + onKey 1 + 共享块 1）应为 22 处，实为 {src.count(guard)}"
     )
 
 
@@ -1733,10 +1770,10 @@ def test_compose_title_enter_flows_to_body_start() -> None:
     """
     src = _shell_js()
     assert 'id="cm-blocks" tabindex="-1"' in src  # 正文区可编程聚焦（不入 Tab 序）
-    assert "$('cm-new-slug').addEventListener('keydown'" in src
-    assert "$('cm-new-title').addEventListener('keydown'" in src
-    assert "$('cm-new-title').focus();" in src  # slug Enter → 焦点前进到标题
-    assert "cmNew().then(function(ok){if(ok)$('cm-blocks').focus();});" in src
+    # 闭环收口 C5：四处同形 Enter 监听合并为 enterKey 助手（守卫在助手里，语义不变）
+    assert "function enterKey(id,fn){$(id).addEventListener('keydown',function(e){" in src
+    assert "enterKey('cm-new-slug',function(){$('cm-new-title').focus();});" in src
+    assert "enterKey('cm-new-title',function(){cmNew().then(function(ok){if(ok)$('cm-blocks').focus();});});" in src
     # [锚预算 2026-11-26 棘轮] 本锚与 test_compose_new_session_flow 同串（其语料域 ⊆ 本测域，删重复不删检查面）。
 
 
@@ -2761,13 +2798,14 @@ def test_cover_studio_visual_render_two_phase() -> None:
     # M1 分域读取后，否向断言的检查域回到全产物并集（=单文件时代的
     # 等价语料）：退役文案/旧类名从任一产物回流都必须被抓到。
     all_src = _all()
-    # 换调 /api/visual/render（真 SVG，与导出同源）；/api/action/cover 保留为 CLI 对齐面
-    # 评审补批 P1-3：面板搬入 #compose 后取材改 CV.art（compose=会话正稿；空值纯参数渲染）
+    # 换调 /api/visual/render（真 SVG，与导出同源）；/api/action/cover 在封面工坊里零调用
+    # （闭环收口 C5 起它有了唯一消费方：文章页「生成封面」链 views/article-apply.js——from-image 路线；
+    # 封面工坊本身不调它）
     assert (
         "postJSON('/api/visual/render',{confirm:true,template:CV.tpl,params:cvP(),spec:'mp',article:CV.art||null})"
         in src
     )
-    assert "'/api/action/cover'" not in all_src
+    assert "'/api/action/cover'" not in _view_js("compose")
     assert "setTimeout(cvGo,300)" in src  # debounce 300ms（F71 步 2）
     assert '<div class="cv-skel"></div>' in src  # rendering(skel) 占位
     assert "$('cv-prev').innerHTML=d.svg;" in src  # SVG inline 注入预览容器
@@ -3615,11 +3653,9 @@ def test_syn_ai_indigo_marker_and_zero_autowrite() -> None:
 
 
 def _gen_src() -> str:
-    # matIngest 已随 2026-11-20 修红迁 core 段；UIX-3（2026-11-22）起 gen 族落
-    # material-media 子段——切片端标记改用同段 bindMatMedia（覆盖 gPDrop/gPaint/
-    # gGo/gAdopt 不变；D3 2026-11-29 起档位表读取函数 gPDrop 在 gPaint 之前）
-    body = _mat_part("media")
-    return body[body.index("function gPDrop("):body.index("function bindMatMedia(){")]
+    # 闭环收口 C5（2026-12-02）：素材库生成面板交给共享块 assets/imagegen.js（前端设计 §5.1）——
+    # 面板要件/状态机/请求形状/档案下拉的真身都在共享块；material-media.js 只留接线（matGenOpen 等）
+    return (STUDIO / "assets" / "imagegen.js").read_text(encoding="utf-8")
 
 
 def _src_of(start: str, end: str) -> str:
@@ -3629,71 +3665,75 @@ def _src_of(start: str, end: str) -> str:
 
 
 def test_g1_gen_panel_structure_and_entry() -> None:
-    """G1 结构：素材工具条「AI 生成图」入口（青黛 class gen-ai）+ .drawer 壳 #gen-panel。"""
+    """G1 结构（C5 改造）：素材工具条「AI 生成图」入口（青黛 class gen-ai）+ 空抽屉容器 #gen-panel；
+    面板要件（画面描述 / 画幅下拉 / 档案下拉 / 生成+取消）由共享块渲染。"""
     src = _css()
     s = _view_section("material")
     assert 'id="mat-gen-btn"' in s and "AI 生成图" in s
     assert 'class="btn gen-ai"' in s
-    assert 'id="gen-panel"' in s and 'class="drawer"' in s
-    # 面板要件：prompt textarea / 尺寸 chips / 档案下拉 / 生成+取消
-    # D3（2026-11-29）：两个无效模型芯片换成「档案」下拉（模型由档案决定）
-    assert 'id="gen-prompt"' in s
-    assert 'data-size="1024x1024"' in s and 'data-size="1536x1024"' in s
-    assert 'data-model' not in s, "模型芯片应已移除（D3：模型由档案决定）"
-    assert '<select id="gen-profile" class="input" aria-label="媒体档案"></select>' in s
-    assert 'aria-label="尺寸与档案"' in s
-    assert 'id="gen-run"' in s and 'id="gen-cancel"' in s
-    assert 'id="gen-result"' in s
+    # 容器只剩空壳（旧 gen-prompt/gen-profile/gen-run/gen-result 骨架退役；内层 DOM 由 MG.mount 注入）
+    assert '<aside class="drawer" id="gen-panel" hidden aria-label="AI 生成图"></aside>' in s
+    for gone in ('id="gen-prompt"', 'id="gen-profile"', 'id="gen-run"', 'id="gen-result"', 'id="gen-from-lib"'):
+        assert gone not in s, gone
+    body = _gen_src()
+    for need in ('data-mg="body"', 'data-mg="size"', 'data-mg="profile"', 'data-mg="gen"', 'data-mg="cancel"'):
+        assert need in body, need
+    assert "data-model" not in body, "模型芯片应已移除（D3：模型由档案决定）"
+    # 接线：入口经 matPart 载入媒体子段 → mgLoad 装载共享块 → MG.mount（context=material，内嵌形态）
+    media = _mat_part("media")
+    assert "mgLoad().then(function(){MGI=MG.mount(p,{context:'material',onAdopt:matGenAdopted});" in media
+    # 注意包一层函数：.then(matGenOpen) 会在点击那一刻同步求值标识符，而媒体子段那时还没装载（真浏览器复现过）
+    assert "$('mat-gen-btn').onclick=function(){matPart('media').then(function(){matGenOpen();});};" in _mat_part("core")
+    assert "'gen-panel'" in _core_js(), "切视图收口登记表仍要有 #gen-panel（closeOverlays）"
     # 青黛=AI 标记样式在产物 CSS 内
     assert ".gen-ai{color:var(--indigo)}" in src
 
 
 def test_g1_state_machine_idle_generating_preview_failed() -> None:
-    """G1 状态机三态齐备：生成中 skel / 失败 crimson / 预览图 + 存为素材+重新生成。"""
+    """G1 状态机（C5 起在共享块）：生成中骨架 / 失败提示条+重试+换模型 / 有结果主图+采纳条；
+    生成中禁用生成按钮 + 显示取消。"""
     body = _gen_src()
-    assert "st==='gen'" in body and "skel" in body
-    assert "st==='bad'" in body and "gen-fail" in body and "重试" in body
-    assert "g.pv" in body and '<img alt="" src=' in body
-    assert "存为素材" in body and "重新生成" in body
-    # 生成中禁用生成按钮 + 显示取消
-    assert "$('gen-cancel').hidden=st!=='gen'" in body
-    assert "$('gen-run').disabled=st==='gen'" in body
+    assert "s.st==='gen'" in body and "mg-skel" in body
+    assert "s.st='fail'" in body and 'data-mg="fail"' in body and "重试" in body and "换一个模型" in body
+    assert "mg-img" in body and "存入素材库" in body
+    assert "q('cancel').hidden=d!=='gen'" in body
+    assert "q('gen').disabled=!s.profOK||busy" in body
 
 
 def test_g1_preview_is_server_temp_url_not_b64() -> None:
-    """G1 A-2 UI 断言：预览 <img> 直指服务端临时文件 URL，前端零 b64 拼接。"""
+    """G1 A-2 UI 断言（C5 起在共享块）：预览 <img> 直指服务端临时文件 URL，前端零 b64 拼接。"""
     body = _gen_src()
-    assert "g.pv.url" in body
+    assert "url:d.url" in body
     assert "atob" not in body and "data:image" not in body and "base64" not in body
     # 采纳走 confirm:true（人审闸门）
-    assert "postJSON('/api/action/adopt_generated'" in body and "confirm:true" in body
+    assert "postJSON('/api/action/adopt_generated',b)" in body and "preview_id:n.preview_id,confirm:true" in body
 
 
 def test_g1_generate_request_shape() -> None:
-    """G1 请求形状：prompt/size/confirm 恒在；档案名走 profile 字段（D3 2026-11-29：
+    """G1 请求形状（C5 起在共享块）：size/confirm 恒在；档案名走 profile 字段（D3 2026-11-29：
     模型由档案决定，不再发 params.model——旧芯片值被档案 model 强制覆盖，按钮无效）。"""
     body = _gen_src()
-    assert "var n=++gN,b={prompt:p,size:g.size,confirm:true}" in body
-    assert "if(g.profile)b.profile=g.profile" in body
-    assert "params" not in body, "前端不再发送 params（模型走档案）"
+    # C5 复审：prompts 上下文的参数区被视图收起——请求不带 size/profile（不覆盖记录）
+    assert "if(s.ctx!=='prompts'){b.size=s.size;if(s.profile)b.profile=s.profile;}b.confirm=true;" in body
+    assert "b.params" not in body, "生成请求体不再带 params（模型走档案）"
     assert "data-model" not in body
-    assert "fetch('/api/action/generate_image'" in body
-    # 取消用 AbortController + 序号守卫（丢弃迟到响应）
-    assert "AbortController" in body and "n!==gN" in body
+    assert "run(s,GEN,b,function(d,sec){" in body and "GEN='/api/action/generate_image'" in body
+    # 取消=代际推进（s.n++）丢弃迟到响应（abort 也拦不住服务端落盘——C4 起不用 AbortController）
+    assert "cancel:function(){s.n++;idle(s);paint(s);}" in body
 
 
 def test_g1_profile_dropdown_from_settings_media_profiles() -> None:
-    """D3 档案下拉：选项来自设置面 ai.media（media_profiles/media_default 掩码面）；
-    只有一项也显示下拉（不折叠成静态标签）；未配置时给出可读空态。"""
+    """D3 档案下拉（C5 起在共享块）：选项来自设置面 ai.media（media_profiles/media_default 掩码面）；
+    只有一项也显示下拉；未配置时给出可读空态。"""
     body = _gen_src()
     assert "((state.settings||{}).ai||{}).media" in body  # 数据面=设置面 media 子域
     assert "m.profiles" in body and "m.default" in body
-    assert 'b.profile=g.profile' in body  # 生成请求携带所选档案
+    assert "b.profile=s.profile" in body  # 生成请求携带所选档案
     # 只有一项时仍渲染 <option>（ns.map 无长度门；仅零档案走空态分支）
-    assert "if(!ns.length)" in body and "ns.map(function(n)" in body
+    assert "q.innerHTML=ns.length?ns.map(function(n)" in body, "零档案才走空态分支；有一项也渲染 <option>"
     assert "（未配置媒体档案）" in body
-    # 选中态与切换：下拉 onchange 写 state.gen.profile
-    assert "$('gen-profile').onchange=function(){state.gen.profile=this.value;gPaint()}" in _mat_part("media")
+    # 选中态与切换：下拉 input 事件写 s.profile 并重绘
+    assert "else if(k==='profile'){s.profile=t.value;paint(s);}" in body
 
 
 def test_g1_ai_generated_badge_and_source_line() -> None:
@@ -3841,13 +3881,15 @@ def test_fc_pool_remove_restores_add_state() -> None:
     assert "s.path===nm" in rm and "(ps||{}).sections||[]" in rm
     assert "'该素材已选 '+ns.length+' 章，移除后后续再生成不再取其内容。'" in rm
     assert "'该素材为全文入池，移除后后续再生成不再取其内容。'" in rm
+    # 闭环收口 C5：会话详情重拉+重绘的刷新链合并为 cmRe()（行为不变）
+    assert "cmRe();" in rm and "async function cmRe(){await loadComposeDetail(state.cslug,true);renderCompose();}" in src
     assert "'已生成轮次保留，不再回改。'" in rm
     assert "askConfirm(" in rm
     # POST remove_source（confirm:true）→响应 sections 入成功 toast→重拉详情+重渲染
     # （池行恢复加入态 + cm-sources 刷新）
     assert "postJSON('/api/compose/remove_source',{slug:state.cslug,path:path,confirm:true})" in rm
     assert "d.sections&&d.sections.length?'（已选 '+d.sections.length+' 章）'" in rm
-    assert "await loadComposeDetail(state.cslug,true);renderCompose();" in rm
+    assert "cmRe();" in rm
 
 
 def test_fabc_contract_lock_remove_source_and_templates() -> None:
@@ -4039,7 +4081,10 @@ def test_m3_view_products_exist() -> None:
                                                       "material-drawer",
                                                       "material-media",
                                                       "prompts-core", "prompts-copilot",
-                                                      "prompts-io"}
+                                                      "prompts-io",
+                                                      # 闭环收口 C5（2026-12-02）：文章页共享产物（两按钮/封面
+                                                      # 缩略图注入；C6 的应用模态也落在这里）——不属于任何 @view 块
+                                                      "article-apply"}
     # ARCH-1：views/ 另有 <view>.html.js 骨架注入器（stem 带 .html 后缀）——排除
     actual = {p.stem for p in VIEWS_JS.glob("*.js")
               if not p.name.endswith(".html.js")}
@@ -4582,9 +4627,12 @@ def test_r3_keep_all_batch_decision() -> None:
     assert "!b.loc&&!dm[b.id]" in js
     # 批量函数：复用单块 decide 接口（逐块），带 slug/round/block/action=keep
     assert "async function cmKeepAll(btn){" in js
-    assert "postJSON('/api/compose/decide',{slug:state.cslug,round:state.cround,block:ids[i],action:'keep',confirm:true})" in js
+    # 闭环收口 C5：批量保留逐块复用 cmKeepBody——工作副本被插图改过的块按 adopt_edited 带文本落库，
+    # 其余仍是 action=keep（没有插图时与原请求体逐键相同）
+    assert "postJSON('/api/compose/decide',Object.assign({slug:state.cslug,round:state.cround,block:ids[i],confirm:true},cmKeepBody(ids[i])))" in js
+    assert "{action:'adopt_edited',text:b.text}:{action:'keep'}" in js
     assert "'保留中 '+(i+1)+'/'+ids.length" in js
-    assert "await loadComposeDetail(state.cslug,true);renderCompose();" in js
+    assert "cmRe();" in js
     # 点击委托（按钮启用态由 pending 数决定）
     assert "e.target.closest('[data-cm-keepall]')" in js
     assert "if(el&&!el.disabled){cmKeepAll(el);return;}" in js
@@ -4823,3 +4871,24 @@ def test_visual_editor_v2_v5_anchors() -> None:
     import inspect
     body = inspect.getsource(_vs._fill_article_defaults)
     assert 'meta.kind == "article"' in body and ":::video" in body
+
+
+def test_loop_closure_compose_refresh_chain_and_adopt_row_anchors() -> None:
+    """闭环收口 C5 评审 ⑪ / 验收 3·4·8：compose 刷新链时序——cmRe() 必须「先 await loadComposeDetail(…,true)
+    再 renderCompose()」，且每个 cmRe() 调用点都 await（不落回 fire-and-forget：renderCompose 读到旧 state.csd）。
+    共享块采纳条：素材库 / 提示词库两个「采纳条是终点」的上下文有「存为提示词」，已采纳后动作变「再采纳一次」
+    （幂等，可换集合/标签再提）；存为提示词只对生成节点开放（修图节点的 prompt 是指令）。"""
+    src = _js()
+    assert "async function cmRe(){await loadComposeDetail(state.cslug,true);renderCompose();}" in src
+    bad: list[str] = []
+    for m in re.finditer(r"cmRe\(\)", src):
+        if src[m.start() - 9 : m.start()] != "function " and src[m.start() - 6 : m.start()] != "await ":
+            bad.append(src[max(0, m.start() - 40) : m.end()])
+    assert not bad, f"cmRe() 调用点未 await：{bad}"
+    assert src.count("await cmRe();") >= 8, src.count("await cmRe();")
+    block = (STUDIO / "assets" / "imagegen.js").read_text("utf-8")
+    assert "LIB={material:1,prompts:1}" in block and 'data-mg="tolib"' in block
+    assert "n.adopted?(lib?'再采纳一次':'已存入')" in block
+    assert "tl.hidden=!lib||n.op==='edit'||!!s.tl" in block
+    # 契约：存为提示词走 prompt_from_preview（采纳后带 material_id 由服务端按素材 meta 回填）
+    assert "postJSON('/api/action/prompt_from_preview',b)" in block and "if(n.adopted)b.material_id=n.material_id" in block

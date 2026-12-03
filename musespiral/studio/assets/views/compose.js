@@ -49,6 +49,17 @@ CV.pr=(await getJSON('/api/visual/presets')).items||[];cvChips();
 finally{btn.disabled=false;}
 }
 var CM_ACT={keep:'保留',adopt_edited:'改后采纳',discard:'已丢弃'};
+async function cmRe(){await loadComposeDetail(state.cslug,true);renderCompose();}
+var cmSel='';
+function cmIllus(a){
+var r=cmRound(state.cround),w=r?cmWorkBlocks(r):null;
+if((state.csd||{}).status!=='composing')return toast('会话已采纳入稿，不能再插图',WN);
+if(!w)return toast('本轮还没有草稿块——先生成一轮再插图',WN);
+var i=cmIdx(cmSel);if(i<0)i=w.length-1;
+return postJSON('/api/action/insert_media',{id:a.id,path:(state.csd||{}).final_article||state.cslug+'.compose/draft.md',confirm:true}).then(function(j){
+w[i].text=String(w[i].text||'').replace(/\s+$/,'')+'\n\n![]('+j.rel+')';cmSel=w[i].id;renderCmBlocks();
+var el=cmBlockEl(cmSel);if(el)el.scrollIntoView({block:'nearest'});});
+}
 function blockHtml(b){return mdToHtml(b.text,'');}
 async function cmNew(){
 var slug=$('cm-new-slug').value.trim();
@@ -69,7 +80,7 @@ state.cmPaths[nm]=path;
 if(d.known_sections)state.cmKnown[nm]=d.known_sections;
 $('cm-add-path').value='';
 toast('素材已入池：'+nm,OK);
-await loadComposeDetail(state.cslug,true);renderCompose();}
+await cmRe();}
 catch(err){toast('加入素材失败：'+err.message,ER);}
 }
 async function cmAddMaterial(id){
@@ -77,7 +88,7 @@ if(!state.cslug){toast('先建会话再入素材',ER);return;}
 try{var d=await postJSON('/api/compose/add',{slug:state.cslug,material_id:id,confirm:true});
 state.cmPaths[d.path]=d.path;
 toast('素材已入池：'+d.path,OK);
-await loadComposeDetail(state.cslug,true);renderCompose();}
+await cmRe();}
 catch(err){toast('加入素材失败：'+err.message,ER);}
 }
 async function removeCmSource(path){
@@ -87,7 +98,7 @@ var msg='移除「'+nm+'」？'+(ns.length?'该素材已选 '+ns.length+' 章，
 if(!await askConfirm({title:'移除',message:msg,confirmText:'移除'}))return;
 try{var d=await postJSON('/api/compose/remove_source',{slug:state.cslug,path:path,confirm:true});
 toast('已移出:'+nm+(d.sections&&d.sections.length?'（已选 '+d.sections.length+' 章）':''),OK);
-await loadComposeDetail(state.cslug,true);renderCompose();}
+await cmRe();}
 catch(err){toast('移除失败：'+err.message,ER);}
 }
 var CMTAB='disc',cmMtQ='',cmMine=null,cmMineFail='';
@@ -102,9 +113,10 @@ var vp='material://'+m.id;
 return '<div class="cm-pool-row"><span class="badge '+(m.score>=80?'pass':'queued')+'">'+(m.score==null?'—':m.score)+'</span><span class="cm-pool-t" title="'+esc(m.title||(m.origin||{}).title||m.id)+'">'+esc(m.title||(m.origin||{}).title||m.id)+'</span>'+(added[vp]?'<button class="btn mat-del cm-rm" data-cm-mtrm="'+esc(m.id)+'">移除</button>':'<button class="btn" data-cm-mtadd="'+esc(m.id)+'">加入</button>')+'</div>';
 }).join(''):'<p class="action-hint">'+(cmMtQ?'素材库未命中『'+esc(cmMtQ)+'』':'素材库暂无带正文的素材——先在素材库采集，或 ⌘⇧I 记一条灵感。')+'</p>';
 }
+function cmMineHtml(){return (cmMineFail&&!cmMine.length)?loadFailHTML('我的素材',cmMineFail,'cmMineLoad'):cmMineRows(cmAddedMap());}
 function cmMinePaint(){
 var host=$('cm-mine-list');
-if(host)host.innerHTML=(cmMineFail&&!cmMine.length)?loadFailHTML('我的素材',cmMineFail,'cmMineLoad'):cmMineRows(cmAddedMap());
+if(host)host.innerHTML=cmMineHtml();
 }
 function cmAddedMap(){
 var added={};
@@ -112,18 +124,7 @@ var added={};
 return added;
 }
 function cmMineLoad(){
-Promise.all([
-getJSON('/api/materials?limit=200'),
-getJSON('/api/sources').then(function(ss){
-var ss2=(ss.list||ss.sources||ss.items||[]).filter(function(s){return s.enabled!==false;});
-var dirs=ss2.filter(function(s){return s.type==='dir'||s.type==='localbook';});
-return Promise.all(dirs.map(function(s){return getJSON('/api/materials?source='+encodeURIComponent(s.id)+'&limit=100').catch(function(){return {items:[]};});}));
-}).then(function(ds){return {items:ds.reduce(function(a,d){return a.concat((d&&d.items)||[]);},[])};}).catch(function(){return {items:[]};})
-]).then(function(ds){
-var seen={},rows=[];
-(ds[0].items||[]).concat(ds[1].items||[]).forEach(function(m){if(m&&m.id&&!seen[m.id]){seen[m.id]=1;rows.push(m);}});
-cmMine=rows;cmMineFail='';renderCmPool();
-}).catch(function(err){cmMine=[];cmMineFail=err.message||'服务未响应';renderCmPool();});
+loadCmMine().then(function(rows){cmMine=rows;cmMineFail='';renderCmPool();}).catch(function(err){cmMine=[];cmMineFail=err.message||'服务未响应';renderCmPool();});
 }
 function renderCmPool(){
 var added=cmAddedMap(),cand;
@@ -131,7 +132,7 @@ cand=(state.discover||[]).filter(function(c){return (c.score||0)>=80;}).slice(0,
 $('cm-pool').innerHTML=
 '<div class="chips" style="margin-bottom:8px"><button class="chip'+(CMTAB==='disc'?' is-active':'')+'" data-cmt="disc">发现候选</button><button class="chip'+(CMTAB==='mine'?' is-active':'')+'" data-cmt="mine">✦ 我的素材</button></div>'+
 (CMTAB==='mine'
-?'<div class="pub-toolbar" style="margin-bottom:8px"><input id="cm-mt-q" class="input" placeholder="搜我的素材（标题/正文）…" value="'+esc(cmMtQ)+'"></div><div id="cm-mine-list">'+((cmMineFail&&!cmMine.length)?loadFailHTML('我的素材',cmMineFail,'cmMineLoad'):cmMineRows(added))+'</div>'
+?'<div class="pub-toolbar" style="margin-bottom:8px"><input id="cm-mt-q" class="input" placeholder="搜我的素材（标题/正文）…" value="'+esc(cmMtQ)+'"></div><div id="cm-mine-list">'+cmMineHtml()+'</div>'
 :(cand.length?cand.map(function(c){
 var nm=String(c.path).split('/').pop();
 return '<div class="cm-pool-row"><span class="badge '+(c.score>=90?'pass':'warn')+'">'+c.score+'</span><span class="cm-pool-t" title="'+esc(c.path)+'">'+esc(c.title||nm)+'</span>'+(added[nm]?'<button class="btn mat-del cm-rm" data-cm-rm="'+esc(c.path)+'">移除</button>':'<button class="btn" data-cm-add="'+esc(c.path)+'">加入</button>')+'</div>';
@@ -226,9 +227,10 @@ host.querySelector('textarea').focus({preventScroll:true});
 }
 function cmBlockRow(b,dec,inh){
 var st=dec?dec.action:'',ops;
-if(b.loc)ops='<button class="btn" data-cm-edit="'+esc(b.id)+'">编辑</button><button class="btn" data-cmop="rm '+esc(b.id)+'">移除</button>';
-else ops='<button class="btn" data-cm-keep="'+esc(b.id)+'">保留</button><button class="btn" data-cm-edit="'+esc(b.id)+'">编辑</button><button class="btn" data-cm-drop="'+esc(b.id)+'">丢弃</button><button class="btn" data-cmop="i0 '+esc(b.id)+'">前插</button><button class="btn" data-cmop="i1 '+esc(b.id)+'">后插</button><button class="btn" data-cmop="sp '+esc(b.id)+'">拆分</button><button class="btn" data-cmop="mg '+esc(b.id)+'">合并</button>';
-return '<div class="cm-block '+(inh?'inh':'new')+(st?' st-'+st:'')+'" data-cm-block="'+esc(b.id)+'">'+
+var ed='<button class="btn" data-cm-edit="'+esc(b.id)+'">编辑</button>';
+if(b.loc)ops=ed+'<button class="btn" data-cmop="rm '+esc(b.id)+'">移除</button>';
+else ops='<button class="btn" data-cm-keep="'+esc(b.id)+'">保留</button>'+ed+'<button class="btn" data-cm-drop="'+esc(b.id)+'">丢弃</button><button class="btn" data-cmop="i0 '+esc(b.id)+'">前插</button><button class="btn" data-cmop="i1 '+esc(b.id)+'">后插</button><button class="btn" data-cmop="sp '+esc(b.id)+'">拆分</button><button class="btn" data-cmop="mg '+esc(b.id)+'">合并</button>';
+return '<div class="cm-block '+(inh?'inh':'new')+(st?' st-'+st:'')+'" data-cm-block="'+esc(b.id)+'" tabindex="-1">'+
 '<div class="cm-block-head"><code class="platform-code">'+esc(b.id)+'</code>'+
 (b.loc?'<span class="badge warn">本地块</span>':(inh?'<span class="badge running">锚继承</span>':'<span class="badge queued">AI 新块</span>'))+
 (b.kind!=='para'?'<span class="tag">'+esc(b.kind)+'</span>':'')+
@@ -248,7 +250,9 @@ var pending=bl.filter(function(b){return !b.loc&&!dm[b.id];});
 $('cm-blocks').innerHTML='<div class="cm-batch-keep"><button class="btn" data-cm-keepall'+(pending.length?'':' disabled')+'>全部保留（'+pending.length+'）</button><span class="muted"> 批量保留未裁决块</span></div>'+
 (state.cmWork.locN?'<p class="action-hint">本地块 '+state.cmWork.locN+' 个不随入稿——请并入正式块「保存裁决」。</p>':'')+bl.map(function(b){return cmBlockRow(b,dm[b.id],prev[b.id]);}).join('');
 $('cm-blocks-empty').hidden=true;
+var se=cmBlockEl(cmSel);if(se)se.classList.add('is-sel');
 }
+function cmKeepBody(id){var b=cmBlockById(id),o=((cmRound(state.cround)||{}).blocks||[]).filter(function(x){return x.id===id;})[0];return b&&o&&b.text!==o.text?{action:'adopt_edited',text:b.text}:{action:'keep'};}
 async function cmKeepAll(btn){
 if(!state.cslug)return toast('先建会话',ER);
 var r=cmRound(state.cround);if(!r)return;
@@ -258,10 +262,10 @@ if(!ids.length)return toast('没有未裁决的块',WN);
 btn.disabled=true;var err=0;
 for(var i=0;i<ids.length;i++){
 btn.textContent='保留中 '+(i+1)+'/'+ids.length;
-try{await postJSON('/api/compose/decide',{slug:state.cslug,round:state.cround,block:ids[i],action:'keep',confirm:true});}
+try{await postJSON('/api/compose/decide',Object.assign({slug:state.cslug,round:state.cround,block:ids[i],confirm:true},cmKeepBody(ids[i])));}
 catch(e){err++;}
 }
-await loadComposeDetail(state.cslug,true);renderCompose();
+await cmRe();
 toast(err?('全部保留完成，'+err+' 块失败'):'已保留 '+ids.length+' 块',err?WN:OK);
 }
 function renderCmRounds(){
@@ -334,7 +338,7 @@ if(cmd==='pick'){
 p=$('cm-ch-pool');
 if(p.innerHTML){p.innerHTML='';return;}
 CN.cs.forEach(function(v){h[v.id]=1;});
-cs=((await getJSON('/api/materials?limit=500')).items||[]).filter(function(x){return ((x.payload||{}).meta||{}).sub_type==='character'&&!h[x.id];});
+cs=((await getJSON('/api/materials?limit=500&sort=score')).items||[]).filter(function(x){return ((x.payload||{}).meta||{}).sub_type==='character'&&!h[x.id];});
 p.innerHTML=cs.map(function(x){return '<button class="chip" data-cn="add" data-id="'+esc(x.id)+'">'+esc(x.payload.meta.name||x.id)+'</button>';}).join('');
 return;
 }
@@ -342,7 +346,7 @@ if(cmd==='save'){await cnPost({summary:($('cm-ns-area')||{}).value||''});CN.e=0;
 else if(cmd==='refresh')await cnPost({});
 else if(cmd[0]==='k')await cnPost({action:'kind',kind:cmd.slice(2)});
 else await cnPost({action:cmd==='rm'?'character_remove':'character_add',id:id});
-await loadComposeDetail(state.cslug,true);renderCompose();
+await cmRe();
 }catch(err){toast('失败：'+err.message,ER);}
 finally{if(el)el.disabled=false;}
 }
@@ -365,7 +369,7 @@ if(!name)return toast('姓名不能为空',ER);
 try{d=await cnPost({action:'character_create',name:name,role:fv('role'),appearance:fv('appearance'),speech_style:fv('speech_style'),key_events:fv('key_events').split('\n').map(function(s){return s.trim();}).filter(Boolean),relations:cnParseRelations(fv('relations'))});
 if((d.material||{}).id)await cnPost({action:'character_add',id:d.material.id});
 closeDlg('cm-ch-modal');toast('已建卡:'+name,OK);
-await loadComposeDetail(state.cslug,true);renderCompose();
+await cmRe();
 }catch(err){toast('建卡失败：'+err.message,ER);}
 }
 function renderCompose(){
@@ -377,11 +381,12 @@ return '<button class="chip'+(s.slug===state.cslug?' is-active':'')+'" data-cm-s
 }).join('');
 $('cm-empty').hidden=L.length>0;
 $('cm-grid').hidden=!(d&&state.cslug);
-if(!d){cnPaint(null);$('compose-sub').textContent=L.length?('共 '+L.length+' 个会话 · 点上方 chip 进入三栏工作区'):'尚无会话——填 slug 建一个';return;}
+if(!d){cnPaint(null);$('compose-sub').textContent=L.length?('共 '+L.length+' 个会话 · 点上方 chip 进入三栏工作区'):'尚无会话——填 slug 建一个';$('cm-gen-btn').disabled=true;return;}
 R=d.rounds||[];
 $('compose-sub').textContent=d.title+' · '+(d.status==='composing'?'创作中':'已采纳')+(d.final_article?' · 正稿 '+d.final_article:'')+' · 素材 '+d.sources.length+' · 轮次 '+R.length;
 $('cm-generate-btn').disabled=d.status!=='composing';
 $('cm-adopt-btn').disabled=!(d.status==='composing'&&R.length);
+$('cm-gen-btn').disabled=d.status!=='composing';
 if(d.final_article&&CV.art!==d.final_article)cvInit(d.final_article);
 cnPaint(d);
 renderCmPool();renderCmSources();renderCmBudget();renderCmRounds();renderCmBlocks();renderCmDiff();
@@ -389,15 +394,17 @@ renderCmPool();renderCmSources();renderCmBudget();renderCmRounds();renderCmBlock
 async function cmDecide(bid,action,extra){
 if(!state.cslug)return;
 try{await postJSON('/api/compose/decide',Object.assign({slug:state.cslug,round:state.cround,block:bid,action:action,confirm:true},extra||{}));
-await loadComposeDetail(state.cslug,true);renderCompose();}
+await cmRe();}
 catch(err){toast('裁决失败：'+err.message,ER);}
 }
 function cmBlockEl(id){return $('cm-blocks').querySelector('[data-cm-block="'+id+'"]');}
 function cmBlocksClick(e){
-var el=e.target.closest('[data-cm-keepall]'),sb;
+var sb=e.target.closest('[data-cm-block]');
+if(sb&&!sb.classList.contains('is-sel')){QA('#cm-blocks .is-sel').forEach(function(x){x.classList.remove('is-sel');});sb.classList.add('is-sel');cmSel=sb.getAttribute('data-cm-block');}
+var el=e.target.closest('[data-cm-keepall]');
 if(el&&!el.disabled){cmKeepAll(el);return;}
 el=e.target.closest('[data-cm-keep]');
-if(el){cmDecide(el.getAttribute('data-cm-keep'),'keep');return;}
+if(el){cmDecide(el.getAttribute('data-cm-keep'),'keep',cmKeepBody(el.getAttribute('data-cm-keep')));return;}
 el=e.target.closest('[data-cm-edit]');
 if(el){cmEdit(el.getAttribute('data-cm-edit'));return;}
 el=e.target.closest('[data-cm-save]');
@@ -451,7 +458,7 @@ var ok=await askConfirm({title:'采纳入稿',message:'本轮裁决合并入 dra
 if(!ok)return;
 try{var d=await postJSON('/api/compose/adopt',{slug:state.cslug,confirm:true});
 toast('已入稿：'+(d.article||state.cslug+'.md')+'（habits 学习 '+(d.habits_learned||0)+' 对）',OK);
-await loadCompose(true);await loadComposeDetail(state.cslug,true);renderCompose();await loadArticles(true);viewRepaint('publish');}
+await loadCompose(true);await cmRe();await loadArticles(true);viewRepaint('publish');}
 catch(err){toast('采纳失败：'+err.message,ER);}
 }
 VAPI.compose={enter:async function(route){
@@ -493,9 +500,7 @@ return '<div class="sc-outline-row">'+
 function scPaint(){
 var steps=$('sc-steps').children,i;
 for(i=0;i<steps.length;i++)steps[i].className='sc-step'+(i+1===SC.step?' is-active':(i+1<SC.step?' is-done':''));
-$('sc-pane1').hidden=SC.step!==1;
-$('sc-pane2').hidden=SC.step!==2;
-$('sc-pane3').hidden=SC.step!==3;
+[1,2,3].forEach(function(n){$('sc-pane'+n).hidden=SC.step!==n;});
 $('sc-back').hidden=SC.step===1||SC.done;
 $('sc-next').textContent=SC.step===1?'下一步：搜索素材':(SC.done?'进入工坊':'确认并生成');
 if(SC.step===2){
@@ -568,14 +573,11 @@ var id=b.getAttribute('data-cm-block'),w=cmBlockById(id);
 ctxShow(e,w&&w.loc?'<button class="cp-item" data-cm-edit="'+id+'">编辑</button><button class="cp-item dg" data-cmop="rm '+id+'">移除</button>':'<button class="cp-item" data-cm-keep="'+id+'">保留</button><button class="cp-item" data-cm-edit="'+id+'">编辑</button><button class="cp-item" data-cm-drop="'+id+'">丢弃</button>');
 });
 $('cm-new-btn').addEventListener('click',cmNew);
-$('cm-new-slug').addEventListener('keydown',function(e){
+function enterKey(id,fn){$(id).addEventListener('keydown',function(e){
 if(e.isComposing||e.keyCode===229)return;
-if(e.key==='Enter'){e.preventDefault();$('cm-new-title').focus();}
-});
-$('cm-new-title').addEventListener('keydown',function(e){
-if(e.isComposing||e.keyCode===229)return;
-if(e.key==='Enter'){e.preventDefault();cmNew().then(function(ok){if(ok)$('cm-blocks').focus();});}
-});
+if(e.key==='Enter'){e.preventDefault();fn();}});}
+enterKey('cm-new-slug',function(){$('cm-new-title').focus();});
+enterKey('cm-new-title',function(){cmNew().then(function(ok){if(ok)$('cm-blocks').focus();});});
 $('cm-add-btn').addEventListener('click',function(){
 var p=$('cm-add-path').value.trim();
 if(!p){toast('请输入素材路径',ER);return;}
@@ -607,6 +609,7 @@ var boxes=[].slice.call($('cm-sources').querySelectorAll('input[type=checkbox]')
 addCmSource(path,boxes.map(function(x){return x.value;}));
 });
 $('cm-blocks').addEventListener('click',cmBlocksClick);
+on2('cm-gen-btn',function(){var w=state.cmWork,slim=!!((w&&w.locN)||document.querySelector('#cm-blocks .cm-edit-area'));mgLoad().then(function(){MG.mountDrawer({context:'compose',slim:slim,onAdopt:cmIllus});}).catch(function(e){toast('生成面板加载失败：'+e.message,ER);});});
 $('ctx').addEventListener('click',cmBlocksClick);
 $('cm-rounds').addEventListener('click',function(e){
 var c=e.target.closest('[data-cm-round]');
@@ -630,15 +633,9 @@ $('cm-smart-btn').addEventListener('click',scOpen);
 $('sc-cancel').addEventListener('click',scClose);
 $('sc-back').addEventListener('click',scBack);
 $('sc-next').addEventListener('click',function(){scNext(this);});
-$('sc-topic').addEventListener('keydown',function(e){
-if(e.isComposing||e.keyCode===229)return;
-if(e.key==='Enter'){e.preventDefault();$('sc-next').click();}
-});
+enterKey('sc-topic',function(){$('sc-next').click();});
 $('sc-search-btn').addEventListener('click',function(){var q=$('sc-q').value.trim();if(q)scProbe(q);});
-$('sc-q').addEventListener('keydown',function(e){
-if(e.isComposing||e.keyCode===229)return;
-if(e.key==='Enter'){e.preventDefault();$('sc-search-btn').click();}
-});
+enterKey('sc-q',function(){$('sc-search-btn').click();});
 $('sc-all').addEventListener('click',function(){SC.items.forEach(function(m){SC.sel[m.id]=1;});scPaint();});
 $('sc-none').addEventListener('click',function(){SC.sel={};scPaint();});
 $('sc-sort').addEventListener('click',function(){SC.sorted=!SC.sorted;scPaint();});

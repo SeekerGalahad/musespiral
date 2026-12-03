@@ -61,6 +61,25 @@ class Dialect:
 
 # 方言表（§4.3 逐行；顺序即匹配优先级，最长前缀在先）
 DIALECTS: tuple[Dialect, ...] = (
+    # 闭环收口 P1-1（2026-12-01，正典=《musespiral-闭环收口-功能与后端设计-2026-12-01》§7.1）：
+    # 指令修图的 Kontext 两条**必须排在 flux 之前**——dialect_for 按表序做前缀匹配，
+    # flux 的前缀会吃掉 flux.1-kontext*。两条负向都不支持（官方 schema 无
+    # negative_prompt）。图片字段名（pro/max=input_image / dev=image）是传输层的事
+    # （infra/media_gen.edit_image），本表只管负向取舍；dev 前缀更长，排在 kontext 之前。
+    Dialect(
+        key="kontext-dev",
+        label="FLUX.1 Kontext Dev",
+        model_prefix="flux.1-kontext-dev",
+        negative=UNSUPPORTED,
+        hint="Kontext 不支持负向，改写进指令：负向内容会保存，但不会随请求发送。",
+    ),
+    Dialect(
+        key="kontext",
+        label="FLUX.1 Kontext 系",
+        model_prefix="flux.1-kontext",
+        negative=UNSUPPORTED,
+        hint="Kontext 不支持负向，改写进指令：负向内容会保存，但不会随请求发送。",
+    ),
     Dialect(
         key="flux",
         label="FLUX 系",

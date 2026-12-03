@@ -297,6 +297,29 @@ def test_style_init_caps_at_three_excerpts(tmp_path: Path, monkeypatch: pytest.M
     assert len(sample_paragraphs(load_style_samples(out))) == 3
 
 
+def test_style_init_skips_quality_fix_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """闭环收口 C3（C1 评审同类遗漏）：<stem>.quality_fix.md 是质量环修复稿——frontmatter 沿袭
+    原文（status 同为 reviewed/published）且 mtime 更新，不排除会按 mtime 抢在原稿前被选作范文。"""
+    import os
+    import time
+
+    from musespiral.commands.style_cmds import collect_finals, init_style
+
+    monkeypatch.setenv("MUSESPIRAL_HOME", str(tmp_path / "home"))
+    root = tmp_path / "arts"
+    root.mkdir()
+    _final(root, "a.md", "reviewed", "原稿的开头段，语气要稳。")
+    fix = _final(root, "a.quality_fix.md", "reviewed", "修复稿的开头段，语气要稳。")
+    future = time.time() + 600  # 修复稿比原稿新：mtime 排序下恒在原稿之前
+    os.utime(fix, (future, future))
+
+    assert [p.name for p in collect_finals(root)] == ["a.md"]
+    out, sources = init_style(root)
+    assert sources == ["a.md"]
+    text = out.read_text(encoding="utf-8")
+    assert "原稿的开头段" in text and "修复稿" not in text
+
+
 def test_style_init_template_when_no_finals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from musespiral.commands.style_cmds import init_style
 

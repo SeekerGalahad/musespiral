@@ -33,7 +33,7 @@ mconf:'', // N-4 低置信筛选（'low'=confidence<0.5；服务端 confidence �
 mquery:'',
 searchMode:'auto', // FEAT-1：auto|keyword|语义搜索模式（auto 按输入形态自动选 hybrid/keyword）
 searchReady:null, // FEAT-1：语义路是否就绪（null=未探测；false=降级关键词）
-msort:'score',
+msort:'recent',
 mdrawer:'',
 mcoll:'',
 mtag:'',
@@ -60,7 +60,7 @@ cmWork:null,
 offline:false,
 diskLow:false,
 rfail:'',
-credsOK:null,gen:{size:'1024x1024',profile:''}
+credsOK:null
 };
 var toastTimer=null,toastLeft=0,toastHover=false,toastBound=false,toastAct=null;
 function $(id){ return document.getElementById(id);}
@@ -304,7 +304,7 @@ function toastHide(){var el=$('toast');el.hidden=true;toastTimer=null;}
 // closeDlg：关弹 → 焦点还给触发元素（触发元素已随视图隐藏/不可聚焦时 focus() 静默
 // 无操作，无害）。壳/视图弹窗共用；已开着再 openDlg 为幂等 no-op（不覆盖 from）。
 function openDlg(id,focusSel){var el=$(id);if(!el||!el.hidden)return;var p=document.activeElement;if(p&&p.id&&p!==document.body)el.setAttribute('data-dlg-from','#'+p.id);el.hidden=false;var f=focusSel?el.querySelector(focusSel):el.querySelector('input:not([hidden]),select,textarea,button:not([disabled])');if(f)f.focus({preventScroll:true});}
-function closeDlg(id){var el=$(id);if(!el||el.hidden)return;el.hidden=true;var s=el.getAttribute('data-dlg-from'),b=s&&document.querySelector(s);if(b)b.focus({preventScroll:true});}
+function closeDlg(id){var el=$(id);if(!el||el.hidden)return;el.hidden=true;if(el._mgHide)el._mgHide();var s=el.getAttribute('data-dlg-from'),b=s&&document.querySelector(s);if(b)b.focus({preventScroll:true});}
 // Esc 兜底登记表：只收「纯 hidden 关闭」的弹窗（壳 clip-form + 视图 src-form/
 // src-aicfg/coll-form/cv-pm/sc-modal/cm-ch-modal）；有专属收尾态的（#im 状态机、
 // design 双层、askConfirm、cp/kbd）由各自处理器收口，不进登记——防 Esc 双关或漏状态复位。
@@ -488,6 +488,42 @@ function __loadCss(src){return new Promise(function(res,rej){
 var l=document.createElement("link");l.rel="stylesheet";l.href=src;
 l.onload=res;l.onerror=function(){rej(new Error("样式加载失败: "+src));};
 document.head.appendChild(l);});}
+// 闭环收口 C4（2026-12-01）共享块装载器：assets/imagegen.{css,js}（生成面板，不属于任何视图——不进
+// EXPECTED_SUBVIEWS、不进壳：壳引用清单被锁为 core.css/core.js/src/main.js 三条，首屏不背共享块字节）。
+// 幂等 Promise、失败清缓存可重试（pmPart/matPart 同款）；样式先于脚本（与 ensureView 同序，面板首绘
+// 不裸闪）。装载顺序契约=core.js（壳首屏）→ 本函数 → 调用点视图块里的接线代码（.then 之后才碰 MG）。
+var __mgP=null;
+function mgLoad(){
+if(!__mgP)__mgP=__loadCss("assets/imagegen.css").then(function(){return __loadScript("assets/imagegen.js");}).catch(function(err){__mgP=null;throw new Error("生成面板装载失败（"+err.message+"）");});
+return __mgP;}
+var RATIO_PX=[['1:1','1024x1024'],['3:4','768x1024'],['3:2','1536x1024'],['16:9','1536x864'],['9:16','864x1536']];
+var SLOT_RE=/\{\{([^{}]+)\}\}/g;
+function toPx(z){z=String(z||'');return RATIO_PX.filter(function(a){return a[0]===z||a[1]===z;}).map(function(a){return a[1];})[0]||'';}
+function slotsOf(b){var out=[],m;SLOT_RE.lastIndex=0;while((m=SLOT_RE.exec(String(b||'')))){var k=m[1].trim();if(k&&out.indexOf(k)<0)out.push(k);}return out;}
+function renderSlots(b,v){return String(b||'').replace(SLOT_RE,function(w,k){k=k.trim();return v[k]?v[k]:w;});}
+var MG_COVER={mp:[900,383,'公众号','2.35:1'],xhs:[1242,1656,'小红书','3:4'],channels:[1080,1080,'视频号','1:1'],douyin:[1080,1440,'抖音','3:4']};
+function coverSpec(p){var c=MG_COVER[p];return c?{r:c[0]/c[1],t:c[2]+'封面 '+c[0]+'×'+c[1]+'（'+c[3]+'）'}:{r:16/9,t:'封面按 16:9（平台未知或无固定规格）'};}
+function cropStyle(n,p){var c=coverSpec(p),r=n.w&&n.h?n.w/n.h:c.r,w=r>c.r,x=(w?1-c.r/r:1-r/c.r)/2*100,a=(w?0:x).toFixed(1),b=(w?x:0).toFixed(1);return '--t:'+a+'%;--b:'+a+'%;--l:'+b+'%;--r:'+b+'%';}
+function parentIdx(L,n){var k=n.parent_preview_id?'preview_id':(n.parent_material_id?'material_id':'');return k?L.findIndex(function(m){return m[k]===n['parent_'+k];}):-1;}
+function node(s){return s.nodes.filter(function(n){return n.preview_id===s.cur;})[0]||null;}
+function idle(s){s.st=s.nodes.length?'ok':'idle';}
+function src(n,s){return n.adopted&&n.material_id?'/api/materials/file?id='+n.material_id+'&variant=full':((s.meta[n.preview_id]||{}).url||'');}
+// 共享生成面板的三个无闭包渲染函数（闭环收口验收 2026-12-02 自 imagegen.js 迁入以守其 24,000 档：只用 esc 与实例状态 s，
+// 不碰闭包；与上方 node/idle/src 同类）。填值表单 / 集合下拉 / 标签 chip 的 innerHTML 全在这里算，行为零变化。
+var MG_COLORS=['vermilion','indigo','jade','amber','slate'];
+function mgSlots(s){
+var q=s.q('slots');q.hidden=!s.slots.length;
+q.innerHTML=s.slots.map(function(k){var o=s.slotDef[k]||{},v=s.vals[k]||'',at=` data-slot="${esc(k)}"${s.miss.indexOf(k)>=0?' aria-invalid="true"':''}`,c=o.choices&&o.choices.length?`<select class="input"${at}><option value="">请选择</option>${o.choices.map(function(x){return `<option${x===v?' selected':''}>${esc(x)}</option>`;}).join('')}</select>`:`<input class="input"${at} value="${esc(v)}">`;
+return `<label class="field"><span>${esc(o.label||k)}</span>${c}${o.hint?`<small>${esc(o.hint)}</small>`:''}</label>`;}).join('');
+}
+function mgColl(s){
+var c=s.coll==='__new'?s.nc.color:((s.colls.filter(function(x){return x.id===s.coll;})[0]||{}).color||''),d=s.q('dot');
+s.q('coll').innerHTML='<option value="">不加入集合</option>'+s.colls.map(function(x){return `<option value="${esc(x.id)}"${x.id===s.coll?' selected':''}>${esc(x.name)}（${x.active_member_count||0}）</option>`;}).join('')+'<option value="__new"'+(s.coll==='__new'?' selected':'')+'>新建集合…</option>';
+d.hidden=!c;d.style.background=`var(--${c},var(--ink-2))`;
+s.q('newc').hidden=s.coll!=='__new';
+s.q('ncd').innerHTML=MG_COLORS.map(function(k){return `<button class="cf-dot${k===s.nc.color?' on':''}" data-mg="nc" data-v="${k}" style="background:var(--${k},var(--ink-2))" aria-label="集合颜色 ${k}" aria-pressed="${k===s.nc.color}"></button>`;}).join('');
+}
+function mgTags(s){s.q('tags').innerHTML=s.tags.map(function(t){return `<span class="badge mg-tag">${esc(t)}<button data-mg="rmtag" data-v="${esc(t)}" aria-label="移除标签 ${esc(t)}">×</button></span>`;}).join('');}
 // HTML 注入后的补装钩子：①mountChrome 重跑（[data-icon] 图标装配在 core 装载时
 // 只覆盖壳，懒视图的图标在此补）；②article 编辑器全局重抓取；③绑定型独立产物
 // （outline/rolling/dual/tts/versions/quickstart）boot 时目标 DOM 未到即早退，
@@ -533,7 +569,7 @@ var VAPI={};
 // 悬挂的确认一旦被后续无关确认的「确认」点触发，就会执行已离开上下文的动作
 // （判例见 _confirmAbort 注释）；结算后 onOk/onCancel 已摘除，之后点不到。
 // im 有状态机但 imOpen 首态自清（§3.3），纯 hidden 复位安全。
-var OVERLAY_DLGS=['modal','clip-form','viewer','kbd-modal','src-form','src-aicfg','coll-form','mat-cm-pick','cv-pm','sc-modal','cm-ch-modal','im','dv-sw','dv-ex','src-drawer','mat-drawer','syn-panel','gen-panel'];
+var OVERLAY_DLGS=['modal','clip-form','viewer','kbd-modal','src-form','src-aicfg','coll-form','mat-cm-pick','cv-pm','sc-modal','cm-ch-modal','im','dv-sw','dv-ex','src-drawer','mat-drawer','syn-panel','gen-panel','mg-drawer']; // mg-drawer=闭环收口 C4 生成面板抽屉（imagegen.js 自建，切视图只 hidden；mountDrawer 复用同元素）
 var CURVIEW='';
 function closeOverlays(){
 cpClose();
@@ -1028,6 +1064,7 @@ function dkey(dt){return dt.getFullYear()+'-'+('0'+(dt.getMonth()+1)).slice(-2)+
 // 全库检索不在 state.mats 截断集上做（正典 F64 交互流 1）
 function matQS(limit){
 var p=['limit='+limit];
+if(state.msort==='score'||state.msort==='recent')p.push('sort='+state.msort);
 if(state.msrc)p.push('source='+encodeURIComponent(state.msrc));
 if(state.mtype)p.push('type='+encodeURIComponent(state.mtype));
 if(state.mspark)p.push('sub_type='+encodeURIComponent(state.mspark)); // N-2：灵感 chip 读 sub_type 非 type（枚举不动裁决）
@@ -1167,6 +1204,15 @@ lc.type='button';lc.id='mat-lowconf';lc.className='chip';
 lc.title='只看低置信素材（AI 自评 confidence<0.5，引用前先核对原文）';
 lc.textContent='⚠ 低置信';
 sk.insertAdjacentElement('afterend',lc);
+var ag=$('mat-aigen');
+if(!ag){
+ag=document.createElement('button');
+ag.type='button';ag.id='mat-aigen';ag.className='chip';
+ag.setAttribute('data-msrc','ai_gen');ag.setAttribute('data-mtab','all');
+ag.title='只看 AI 生成并采纳的图片（来源=ai_gen）';
+ag.textContent='AI 生成';
+lc.insertAdjacentElement('afterend',ag);
+}
 lc.onclick=function(){
 state.mconf=state.mconf?'':'low';
 this.classList.toggle('is-active',!!state.mconf);
@@ -1185,6 +1231,13 @@ if(!slug){state.csd=null;state.cslug='';state.cround=0;return;}
 if(!force&&state.csd&&state.cslug===slug)return;
 try{state.csd=await getJSON('/api/compose/session?slug='+encodeURIComponent(slug));state.cslug=slug;}
 catch(err){state.csd=null;state.cslug='';toast('加载会话失败：'+err.message,ER);}
+}
+// C5：自 @view:compose 迁入的装载工具（load* 归 core；compose.js 贴 40KiB 锚）。两处显式 sort=score=C1 之前的「取分最高的 N 条」
+function loadCmMine(){
+var dirs=getJSON('/api/sources').then(function(ss){
+return Promise.all((ss.list||ss.sources||ss.items||[]).filter(function(s){return s.enabled!==false&&(s.type==='dir'||s.type==='localbook');}).map(function(s){return getJSON('/api/materials?source='+encodeURIComponent(s.id)+'&limit=100&sort=score').catch(function(){return {items:[]};});})).then(function(ds){return ds.reduce(function(a,d){return a.concat((d&&d.items)||[]);},[]);});
+}).catch(function(){return [];});
+return Promise.all([getJSON('/api/materials?limit=200&sort=score'),dirs]).then(function(r){var seen={},rows=[];(r[0].items||[]).concat(r[1]).forEach(function(m){if(m&&m.id&&!seen[m.id]){seen[m.id]=1;rows.push(m);}});return rows;});
 }
 function renderSkeleton(){
 var html='';

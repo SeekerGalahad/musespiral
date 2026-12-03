@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import re
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -680,9 +681,36 @@ def bump_stats(
 # ── 写面：从预览回填（W2 §6.1 `prompt_from_preview` / §7.3）────────
 
 
+_MATERIAL_ID_RE = re.compile(r"^[0-9a-f]{12}$")
+
+
+def _sidecar_from_material(material_id: Any) -> dict[str, Any]:
+    """已采纳预览的旁车替身（闭环收口验收 2026-12-02）：采纳即删旁车，采纳之后「存为提示词」
+    只能从采纳产物的 meta 回填——`prompt` / `profile` / `prompt_id` 是旁车进 meta 的同名键
+    （media_gen_service._sidecar_extras）。`size` 不回填：meta 只记成图实测像素，不是发给
+    接口的画幅档，拿它当记录的画幅会被模型档位校验拒掉。素材不存在 / 形状错 →
+    MediaPromptError / MediaPromptInputError。"""
+    from . import materials_service
+
+    if not isinstance(material_id, str) or not _MATERIAL_ID_RE.match(material_id):
+        raise MediaPromptInputError(f"material_id 必须是 12 位 hex: {material_id!r}")
+    row = materials_service.get_material(material_id)
+    if row is None:
+        raise MediaPromptError(f"素材不存在或已删除: {material_id}")
+    meta = (row.get("payload") or {}).get("meta") or {}
+    return {
+        "prompt": str(meta.get("prompt") or ""),
+        "profile": str(meta.get("profile") or ""),
+        "prompt_id": str(meta.get("prompt_id") or ""),
+    }
+
+
 @_serialized
-def prompt_from_preview(*, preview_id: Any, title: Any = None) -> dict[str, Any]:
+def prompt_from_preview(*, preview_id: Any, title: Any = None, material_id: Any = None) -> dict[str, Any]:
     """从素材库生成面板的预览建一条记录（`source.origin="history"`，§7.3）。
+
+    `material_id`（可选）：预览已随采纳删除时按采纳产物回填（前端设计 §四「存为新提示词」
+    是采纳之后的动作，而采纳即删旁车——§2.2-2）；旁车还在时以旁车为准。
 
     **并发**：本函数「查重（_load_all）→ save_prompt」是两次独立取锁的 check-then-act，
     不加锁时两线程同起会各自判定「无重」并各建一条（实测 40/40 轮出 2 条）。
@@ -716,7 +744,9 @@ def prompt_from_preview(*, preview_id: Any, title: Any = None) -> dict[str, Any]
         )
         if not shaped:
             raise MediaPromptInputError(str(exc)) from None
-        raise MediaPromptError(str(exc)) from None
+        if material_id is None:
+            raise MediaPromptError(str(exc)) from None
+        sidecar = _sidecar_from_material(material_id)  # 采纳后旁车已删：按采纳产物回填
     from_id = sidecar.get("prompt_id")
     if isinstance(from_id, str) and from_id:
         try:

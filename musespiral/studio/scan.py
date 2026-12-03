@@ -32,10 +32,13 @@ _PLATFORM_CODES: frozenset[str] = frozenset(
     p.name for p in list_platforms()
 ) | frozenset(adapt.PLATFORM_SPECS)
 
-# 衍生文件名后缀（配对笔记 + 平台变体 + R7 批注改写预览）：不进队列，
-# 只做源文章的 flags（.annotated.md 是 AI 按批注生成的预览件，人对照后
+# 衍生文件名后缀（配对笔记 + 平台变体 + R7 批注改写预览 + 质量环修复稿）：不进
+# 队列，只做源文章的 flags（.annotated.md 是 AI 按批注生成的预览件，人对照后
 # 自行替换，不应作为可发布文章参与队列/筛选）
-_DERIVED_SUFFIXES: tuple[str, ...] = (".note.md", ".annotated.md") + tuple(
+# .quality_fix.md（闭环收口 C1 §6.3，2026-12-01）：质量环 job 的修复稿带完整
+# frontmatter（含 title），不排除就会作为重复文章出现在队列里；对比两版改走
+# 详情页版本池。与 services/quality_loop.FIX_SUFFIX 同一后缀。
+_DERIVED_SUFFIXES: tuple[str, ...] = (".note.md", ".annotated.md", ".quality_fix.md") + tuple(
     f".{code}.md" for code in sorted(_PLATFORM_CODES)
 )
 

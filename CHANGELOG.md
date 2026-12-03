@@ -1,6 +1,172 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.0] - 2026-12-02
+
+**闭环收口：生成 → 修图 → 采纳入库 → 设为封面 / 插入正文 → 应用 AI 改写，一条线打通（C1–C7 七批）。** 后端：指令式修图（Kontext 一族）、预览版本树、采纳一步入集合 / 打标签 / 默认启用、把 AI 改写稿或质量环修复稿应用到原文（整篇或按选段）、封面写回。前端：一个共享生成块（`assets/imagegen.js` + `imagegen.css`）接进素材库 / 提示词 / 创作台 / 编辑器 / 文章封面五个调用点；应用改写由只读浮层改为对开双栏应用模态。设计正典=《musespiral-闭环收口-功能与后端设计-2026-12-01》《musespiral-闭环收口-前端设计-2026-12-01》；各批偏离与字节回写见两篇末尾的「实施回写」节。赛道 B（文章转讲解视频）只出调研与裁决建议：《musespiral-赛道B-文章转讲解视频-调研-2026-12-01》。发版前验证：3 次真实图片调用走通新闭环（Z-Image-Turbo 文生图 → Kontext-pro 两次修图，生产档案）；Python 3.10 全量通过；内置浏览器五个调用点真实走查。全量测试 4,422 passed / 1 skipped（py3.13）、4,421 passed / 2 skipped（py3.10）。
+
+**发版前浏览器控制测试与修复（2026-12-02）。** 用 ZCode 内置浏览器对两个隔离实例真实点按（传输层换纯色 PNG 桩，零出网零费用；文章写操作只落临时工作区）。
+
+### Fixed
+- **生成面板在素材库 inline 形态下横向溢出**（面板底部出现横向滚动条、档案下拉右侧被裁）：`.mg-sect,.mg-slots,.mg-pick{display:grid}` 未定义列宽，唯一的 auto 列按内容最大宽定尺、撑破 320px 抽屉的内容盒；加 `grid-template-columns:minmax(0,1fr)`（`imagegen.css` 5,912→5,948 / 档 6,000）。380px 固定抽屉的内容盒装得下，所以只在 inline 形态露出。
+
+**闭环收口 C7：验收走查（真浏览器全流程）。** 一份走查件（无产品代码改动）把 C1–C6 的八个场景各写成一条真浏览器用例，逐条按设计文档的状态矩阵与调用点走真实交互链（`studio.make_server` + 隔离 `MUSESPIRAL_HOME` + 真 chromium + 进程内 monkeypatch 传输层，零出网/零付费）。
+
+### Added
+- **全流程走查用例**（`tests/e2e/test_loop_closure_e2e.py`，8 例）：① `#material` 生成两态 → 版本条出现并切换 → 采纳条（标题/集合/标签/启用）→ 列表顶部高亮 + 「AI 生成」芯片与 `sort=score` 切换；② `#prompts?from=lib&gen=1&prompt_id=` 选中并展开填值表单 → 生成 → 采纳 Toast「查看」+ 预览保留标「已采纳」；③ `#compose` 插图折叠区抽屉 → 插入选中区块末尾（列表刷新）；④ `#editor` 页签切「生成图片」→ 抽屉 + 编辑器让位（396px＝380+16）、关闭复原 → 插入光标处；⑤ `#article` 两按钮 + 封面抽屉 900×383 裁切框 → 缩略图刷新；⑥ 应用模态范围切换（仅本条只对 quality_fix 可用）→ 正文更新、常驻横幅（1.5s 后仍在）→「知道了」→「打开备份」进版本池；⑦ 传输层抛错面板给可读错误且不丢输入、空态文案；⑧ 暗色主题下面板与模态破版判据（可见元素两两不相交，实测比较面板 25/27、模态 11 个元素、零重叠）。夹具复用 C4 文件（不另抄一份）；文章与 `.annotated.md` / `.quality_fix.md` 产物在 tmp 工作区现造。
+
+**闭环收口 C7 修复批：验收 17 条 + 已知小项 29 条逐条处置（2026-12-02）。** 按「设计范围内的修实现或补测试；走查用例写错的改用例；裁决后置/不该做的不改并给依据」处理，全部改动在 `feat/loop-closure` 工作副本，逐条证据见工作流结果（本条只记结论）。设计偏离与裁决项回写进两篇设计文档末尾的「实施回写」节。
+
+### Fixed
+- **后端（C1/C3 语义补齐）**：① 采纳标题上限（后端设计 §3.1 `title ≤ 80`）此前只在 HTML `maxlength` 层，服务端不拦——`media_actions` 增 `TITLE_MAX_CHARS=80`，超限 400 `title 上限 80 字符: N`；② `generate_image` 的 `size` 宽或高为 0 → 400 `size 的宽和高必须大于 0`（原会带 0 出网；`edit_image` 配 `aspect_ratio` 时仍允许单边为 0，不动）；③ 预览旁车 `op` **恒写**（`generate` / `edit`，§9.1 原文如此；此前仅修图节点写——树接口里生成节点没有 op，前端靠「有没有 op」区分节点类型即失效）；④ `_adopted_node_locked` 套预览 TTL（过期的已采纳预览不再被当成在途节点）；⑤ `prompt_from_preview` 接受可选 `material_id`：采纳后旁车已删，按素材 meta 回填 prompt/profile/prompt_id（不回填 size——像素尺寸不是画幅预设）；⑥ `article_apply.new_body`：选段应用加**过期门**（原文 mtime 晚于修复稿 → 400 提示重新运行质量环，避免把其后的手工编辑换成基于旧稿的修复文本）、**换行归一化**（定位/对齐在 LF 文本上做，写回用原文风格 `_eol_of`，未改动行保留原字节；CRLF 原文 + LF 产物此前会退化成整篇替换、多行选段「找不到」）、`applied` **恒为改动块数**（整篇=全文块数，不再返回 `"all"`，横幅「已应用 AI 改正（N 处）」读真实数）、产物与正文一致 → 400 `没有可应用的改动`（不写盘、不入版本池）；⑦ `backup_article` 同一秒内多次备份追加序号 `-1/-2/…`（原覆盖同名文件——应用模态「防双击」的秒级窗口由此关闭）；⑧ `payload._materials_payload` 复用 `services/materials/search.SORT_MODES`（③）。
+- **前端共享块（`imagegen.js` 23,639→23,706 / 24,000）**：采纳条补「**存为提示词**」（设计 §四「存为新提示词」；旧面板 `gToLib` 随 C5 退役后是能力回退——验收 3 / 前端设计 §2.3 的 prompts 采纳条 8 / C5 ⑬；走 `POST /api/action/prompt_from_preview`，采纳后带 `material_id`；同图重复点回已有那条并 Toast「去提示词库」）；已采纳后主按钮变「**再采纳一次**」（幂等，可换集合/标签再提；此前显示不可点的「已存入」，验收 4）；副作用失败措辞按 §九（全部落在集合那一步时写「已入库，但未加入集合：…」，验收 14）；采纳完成徽章带时间「这张已存入素材库（HH:MM）」（14）；封面裁切说明「从横/竖图中心裁切」（14）；✕ 关闭作废在途生成的旁注如实写「取消或关闭面板只停本页显示，已发起的生成仍会计费 / 不自动重试，取消或关闭同样计费」（C5 ⑭）；版本条加载骨架（验收 13）。`mgSlots/mgColl/mgTags` 与调色板等价迁入 core（`core.js` 88,257→90,265）——为把 imagegen.js 守在 24,000 档内。
+- **竖条态（72px）接上真调用点（验收 9）**：`#editor` 正文有未保存修改（`state.saveSt==='dirty'`）、`#compose` 有区块在编辑（块内编辑框开着）或有未入稿的本地块时抽屉以竖条态打开，点竖条才展开。
+- **编辑器媒体页签激活态（C5 ⑮）**：「素材库 / 生成图片」页签的 `is-active` / `aria-selected` 跟着点击切换（此前恒停在「素材库」）；抽屉开着时弹层重开，激活页签是「生成图片」（`editor.js` 60,269→60,855）。
+- **应用模态状态矩阵补全（验收 11/12、C6 ㉑㉔）**：产物与正文一致 → 「应用到正文」禁用并写「没有可应用的改动」；正文 > 16,000 字 → 不跑整篇逐行对照、写明「文章较长（N 字）」并引导「仅本条」（已选段落时自动选上）；失败（选段不唯一/找不到/无改动）→ 红字 `role=alert` 落在范围区正下方、模态不关、编辑器选区移到冲突处第一处（`artLocate`）；「应用前」说明按 §九 原文「应用前会自动备份，可在版本池回退（保留 5 份）」；来源行：批注改写写「· N 条批注」（模态自取 `/api/annotations`，不依赖编辑器是否装载过）、质量环修复写「· N 行改动」（对开对照里的改动行数；轮次/修复数产物不带，见设计回写）。范围状态机 `AS.sel/AS.sync` 与 `artLocate` 自 `views/article-apply.js` 等价迁入 `@view:article` 段（`article-apply.js` 4,973→4,707 / 5,000；`article.js` 35,802→37,179 / 40,960）。
+- **措辞与命名（C5 ①②④）**：本文件「采纳默认启用」条更正为「已有 AI 判定（不论置信高低）保持关闭」（实现与测试如此，`media_gen_service` 同句 docstring 同步）；`test_media_gen` 模块 docstring 更正（素材侧 `add_material` 不可变，提示词侧才有版本表）；`edit_actions` 模块 docstring 补记 `_action_article_apply`。
+
+### 不改（依据）与待追认
+- **回放不重复应用默认置真（验收 2）**：后端设计 §3.1-4 明文「默认置真只在首次采纳那一次生效」，回放只认显式 `enabled=True`——否则会把用户此后的手动关闭改回去。
+- **封面 `platform:"mp"`（验收 5）**：后端设计 §5.1「`write_back` 仅在 `platform ∈ {None, mp}` 写 frontmatter」、`cover.DEFAULT_PLATFORM` 即 `mp`；文章详情页没有「当前平台」可取，暂不引入新入参。
+- **次按钮「设为封面 / 插入正文」（验收 10）→ 待追认**：后端设计 §5.1 表把 `#material` 定为「采纳条即终点」，「设为封面」只属 `#article` 调用点且那里它就是主按钮「存入并设为封面」；`#material` 没有文章上下文，两个次按钮无处可落。前端设计 §2.3 那句与后端表相左，已回写请裁决（若要 `#editor` 的次按钮「设为封面」，是新增功能，且 imagegen.js 余 294B 需另腾）。
+- **状态矩阵两处差异（验收 13）**：集合下拉保留「不加入集合」（首项）与「新建集合…」（末项）两个功能项；版本条加载骨架已补（见上）。
+- **`views/material-media.js` 9,357B（验收 15）**：在单视图 15,360 档内，8,000 是设计 §7.1 的目标值而非门；本批不动它。
+- **手写总量（验收 16）**：`TOTAL_MAX` 三次抬档与 assert→warn 已在 C5/C6 条目的待追认清单（#7/#8/#9），本批未再抬任何数字；本批后手写总量 817,132→**820,937B**（观测档；首屏/单视图 gzip 与各分档硬门全绿）。增量全部来自守档等价迁移（→core / →article.js）与 editor.js 页签逻辑。
+- **C5 ⑲**：`sources.js:387` 的 `/api/materials` 调用未在 C1 的 sort 清单内（它不带 sort，走缺省 recent，与 C1 语义一致），登记于此。
+- **C5 ⑳**：跨上下文在途找回——C5 已按上下文各自停放抽屉实例（`s.nodes` 留在原实例里），无需新机制，写进设计回写。
+- **C6 ㉙**：防双击秒级窗口（备份按秒命名、同秒再应用会覆盖唯一一份应用前备份）自本批 ⑦ 起不再成立（同秒追加序号）；**仍存的已知限制**：备份文件名只到秒，版本池按名字排序时同一秒的多份靠序号后缀区分。
+
+### Tests
+- 后端：`test_article_apply.py` 41 passed（新增 4：一致产物 400 且不写盘 / 过期修复稿 400→重跑后可用 / CRLF 选段与整篇保持 CRLF / `_eol_of`）；`test_media_gen.py` 208 passed 1 skipped（新增 4：size 零值 400 不出网 / 标题 81 字 400 / 采纳后 `prompt_from_preview` 走素材 meta / `_adopted_node_locked` TTL）；`test_restore.py` 11 passed（新增同秒序号）；`test_studio_ui.py` 198→199（新增 ⑪ 静态断言：`cmRe()` 先 await `loadComposeDetail` 再 `renderCompose()`、8 处调用点全部 await、采纳条锚点）。
+- 真浏览器：`test_studio_imagegen_e2e.py` 新增 7 例（存为提示词采纳前/后、部分失败措辞 + 时间徽章、双击单请求、版本条骨架、TTL 后再采纳、挑自库后改正文走手写）；`test_studio_imagegen_callsites_e2e.py` 新增 2 例（编辑器脏稿→竖条→展开 + 页签激活态；创作台区块编辑中→竖条）并把创作台用例改成真实路径（整页重进让 `cmSel` 自然为空，不再 `page.evaluate` 重置）；`test_studio_article_apply_e2e.py` 新增 5 例（无改动禁用、超大引导、选段不唯一红字位置 + 光标定位、整篇 N 处 + 改动行数、批注数）。
+- 契约锁同步：`CONTRACT_PATHS` 增 `/api/action/prompt_from_preview`（前端重新以单引号字面量消费）与 `/api/annotations`（应用模态自取批注数）。
+- C7 走查件（`tests/e2e/test_loop_closure_e2e.py`，未提交、属走查批）有 3 处断言随本批文案变更同步（「已存入」→「再采纳一次」×2、备份说明文案），用例逻辑未动。
+
+**闭环收口 C6：应用改写界面。** 文章详情页只读的 AI 改写 diff 浮层改为**对开双栏应用模态**（左「现在」右「AI 的建议」，下方全部改动）；范围「整篇 / 仅本条」（仅本条只对质量环修复开放，且须在正文里选中）；底部「打开备份对比 / 关闭 / 应用到正文」。应用走 C3 的 `POST /api/article/apply`，成功后 Toast + 详情页顶部常驻横幅（设计 §六/§九/§十/§十一）。
+
+### Added
+- **应用改写模态**（`assets/views/article-apply.js` 4,973B ≤5,000 档；**首次点「应用」时按需装载**）：对开双栏**复用 `article.css` 既有 `.sbs-grid/.sbs-col/.sbs-head/.sbs-body`（二轮评审为守 5,000 档把模态行内样式等价迁入 3 条 `.art-apply` 作用域规则，零视觉变化）**，行级「全部改动」复用既有 `diffHtml` 与 `.dl-add/.dl-del` 红删绿增；复用外壳既有 `#viewer` 弹层（`role="dialog" aria-modal="true"` + `aria-describedby` 指备份说明、关闭时经 `#viewer._mgHide` 清除，Esc 关闭走 `core.js` 的 `DM_ESC` 收口表，焦点困在模态内（`#viewer` 容器级 Tab 环）；内容自带 `white-space:normal` 容器、`#viewer-body` 本身一字不改，✕/Esc 直关也不残留覆盖）。范围切换：`仅本条` 只对 `quality_fix` 开放（annotated 是整篇改写，禁用并说明）；须先在编辑器里选中，未选禁用并点名「先在正文里选中要替换的段落」，选中时写明「仅本条只替换选中段落命中的修复块」。
+- **应用入口**（`#article` 操作面板新增「应用 AI 改写」组）：`应用批注改写（整篇）` / `应用质量环修复` 两条目（与 C5 的封面两钮同处 `#panel-actions`）。
+- **应用与回退**（后端设计 §6.2）：`POST /api/article/apply {confirm,article,source,scope?,selected?}` 成功后模态关闭、Toast「已应用改正，原稿已备份（保留 5 份）」带「打开备份」（切版本历史页签），详情页顶部出现**常驻**横幅「已应用 AI 改正（N 处 / 整篇）· 可回退」（240ms 自上滑入，`prefers-reduced-motion` 下直接出现）——不自动消失，点「知道了」或再次编辑正文才清。失败（选段找不到 / 不唯一 / 无对应改动）红字留在模态内，不关窗、可改范围重试。
+- **防双击**（C3 评审：备份按秒命名，同秒连点会覆盖唯一一份应用前备份）：「应用到正文」点击后立即禁用并显示「应用中…」，请求返回即恢复；失败时恢复可点。
+- **取消语义文案**（C4 评审）：共享生成面板「正在生成」旁注补「（取消只停本页显示，已发起的生成仍会计费）」。
+- **真浏览器用例**（`tests/e2e/test_studio_article_apply_e2e.py`，1 例）：真实 chromium 走完「进文章详情 → 打开应用模态 → 切范围（未选禁用 / 选中可用两态都断言）→ 确认应用 → 正文更新 → 横幅出现 → 点「知道了」横幅消失」；后端用真实隔离工作区，**不 monkeypatch `article_apply`**。
+
+### Changed
+- **落点调整（设计 §7.2 预算漏项；经升级提问后按运行 owner 裁决 B 处置）**：`views/article-apply.js` 的 5,000B 档在设计 §7.1 是给「模态骨架 + 双栏 diff + 应用/回退」的，C5 先把封面两钮/缩略图放进同一文件占掉 2,792B，模态写不进。故把**封面两钮 + `#detail-cover` 缩略图**从该文件**迁回 `assets/views/article.js`（源=`ui.js` 的 `@view:article` 段）**，并入既有 `renderActions()`/detail 渲染链（不另起 `A.paint` 空转骨架）；`views/article-apply.js` 只留模态。设计 §7.2 已预告「一次小偏离，须写明理由」。
+- **删死码**（被新模态取代）：`@view:article` 段里「批注修改对照」内联块（含 `label:'查看对照'` 的 fn）与 `handleQualityDiff` 及其「查看修复对比」触发按钮——**共删 1,586B**（质量循环结果行改为一行指引，指向操作面板的「应用质量环修复」）。
+- **契约锁同步**：`CONTRACT_PATHS` 增 `/api/article/apply`（C3 已锁后端路由面）与 `/api/article/body`（模态首次以单引号字面量消费该 GET，原仅 `mountEdit` 走模板串）。
+- **体积（越线→回归 W16 观测档）**：`views/article-apply.js` 2,792→**4,973** / 5,000；`assets/views/article.js` 33,005→35,802 / 40,960；`imagegen.js` 23,576→23,639（+63，C4 评审的取消计费旁注）；手写总量 811,910→**817,132B，超 `TOTAL_MAX` 812,000 共 5,132B**。照 C5 边界③「本线之后再撞此锚，不再抬数字」，本批先做零行为变化瘦身（删死码 1,586B + `views/article-apply.js`（未经 build 压缩的共享产物）注释压到最短；源注释被 build 剥离、本不计入交付面），两轮独立评审修复又 +349B（article-apply.js 4,890→4,973；article.js 因横幅/接线与批注 Toast 指引 +55；article.css 因迁入 3 条 `.art-apply` 作用域规则 +181），仍越线后**未改锚数值**。经升级由运行 owner 裁决 **(b)「回归权威口径」**：本测试内 `handwritten > TOTAL_MAX` 由 `assert raise` 改为与 `test_build_ui::_assert_assets_total_tier` **同形态**（常数名与值都不动、越线 `warnings.warn(UserWarning)` + 醒目 `print`、**不 raise**），**对价＝同一测试内补 gzip 双轨真断言**（首屏 gzip 45,331 ≤51,200 / 单视图 gzip 最大 13,013（compose.js）≤15,360）。这是**代运行 owner 执行 2026-11-24 W16 既有裁决**（非抬锚、非新政策），已列入待追认（主会话收尾清单单列一行、可恢复硬门）。分档锚（imagegen.js 23,639/24,000、imagegen.css 5,981/6,000、views/article-apply.js 4,973/5,000、VIEW_MAX 35,802/40,960）与 gzip 双轨全绿。
+- **回归 W16 同源口径（`tests/test_plugins_ui.py`）**：磁盘手写总量由硬 `assert` 降为观测（`warnings.warn` + `print`，常数 `TOTAL_MAX` 812,000 不动、仍计算 `handwritten`），并补 **gzip 双轨真断言**（新增 `FIRST_SCREEN_GZIP_MAX` 50KB / `SINGLE_VIEW_GZIP_MAX` 15KB 与 `_gzip_size`，逐字同形于 `test_build_ui`）——本文件自此与 `test_build_ui` 同源（其 `:57-58` 早已自述三档权威=`test_build_ui::_assert_assets_total_tier`）。
+- **独立评审三条修复（2026-12-02，逐条 + 真浏览器用例）**：
+  ① **模态不再残留 `#viewer-body` 的 white-space**：原实现 `vb.style.whiteSpace='normal'` 只在 `A.close` 复原，而 Esc（`ui.js` 全局 keydown）与 ✕（`#viewer-close`）走 `closeDlg` 直关**不经 `A.close`**，于是共享 viewer 的多行内容（任务详情缩进 JSON、文件预览）此后被压成一行。改为**内容自带 `white-space:normal` 容器、`#viewer-body` 本身一字不改**（其默认 `pre-wrap` 来自 `core.css`），三条关闭路径统一安全。
+  ② **应用横幅随文章切换复位**：`AS.applied` 原只由「知道了」/再次编辑清，切到另一篇时 `artChrome` 只改 `AS.path`，旧横幅留在 DOM 顶部且「打开版本池」指向新文章。改为 `artChrome` 开头 `if(AS.path!==path)artClear();`（同篇重渲染仍保留横幅）。
+  ③ **正文有未保存修改时拦下应用**：应用后置 `state.editLoaded=0` 并按磁盘正文重拉，编辑器里未保存的改动会被**静默丢弃**、而备份只含磁盘版（Toast 却说「原稿已备份」）。改为 `A.go` 在派发前用既有脏标记 `state.saveSt==='dirty'`（+ `editPath===A.path && editLoaded` 限定同一篇的在载缓冲）拦下并点名「正文有未保存修改，先保存（⌘S）或撤销后再应用」——不丢缓冲、不发请求。
+  三条各配套真浏览器用例：`test_article_apply_modal_never_leaves_viewer_whitespace`（✕/Esc 两路 + 多行对拍）、`test_article_apply_banner_clears_when_switching_article`（hash 原地切篇）、`test_article_apply_blocked_when_editor_dirty`（脏后断言报错、零请求、模态不关）。①的守护用例做过负向对照（把旧 inline 写法放回即 `assert 'normal' == ''` 变红，还原即绿）。`views/article-apply.js` 仍 ≤5,000 档（4,973B）。
+- **独立评审（第二轮 11 条）处置（2026-12-02）**：
+  **修复**：① 模态异步回调写 DOM 前先确认容器还在（`if(!g('art-apply-old'))return;`）——原实现开模态后在产物未落地前关窗、期间把共享 `#viewer-body` 交给别的用途（如任务详情 `viewJob`），回调落地时 `g()` 为 null 抛未捕获 TypeError（会让 pageerror 零容忍的 e2e 直接红）；`err()` 同批改成「容器不在/弹层已关 → 落 Toast」，不再静默。② `aria-describedby` 不再悬空：登记 `#viewer._mgHide` 在 `closeDlg` 时移除（✕/Esc 直关也覆盖，不只 `A.close`）。④ 注释/文档数字回填真值（`build_ui.py` 4,764→4,973、`test_build_ui` 的「C5 交付 2,792B」→「C5 交付、C6 扩展为模态（4,973B）」）。⑦ 批注改写完成 Toast 补「应用」动作（→ `artApply('annotated')`），与质量环那侧的一行指引对齐，生成后知道下一步去哪。
+  为守住 `views/article-apply.js` ≤5,000 档（修复后仍须在档内），把这批行内样式**等价迁进 `article.css`**（`.art-apply` 作用域：`.sbs-body{white-space:pre-wrap}` / `#art-apply-err` 色 / `.art-apply-foot`）——零视觉变化，属 C5 已立的「把字节搬到别的预算」惯例。
+  **不认同/仅记录**：③ 磁盘总量观测档——W16（2026-11-24）既有裁决即「磁盘=观测指标、硬门=gzip 双轨」，`test_plugins_ui:57-58` 自述三档权威=`test_build_ui::_assert_assets_total_tier`（后者自 W16 起即观测，`test_build_ui::test_w16_disk_total_is_observation_not_gate` 断言之）；本文件此前「硬 assert」与之背离，改回观测是回归权威口径而非新政策；再改回硬门须用户裁决且不得动 `TOTAL_MAX`。⑤ ⑥ 文案/§八 状态：§八 不在 C6 任务书列举的阅读面（§六/§九/§十/§十一/§七 7.1），且 6c 所需「超大文章」阈值设计未给、6b「冲突处」语义未定义——记录待后续批次。⑧ ⑨ ⑪ 后端秒级命名窗口 / 横幅切篇取舍 / 落点授权不可核实——均记录（⑪ 授权系会话内事实，仓内无签名凭证，同 C5 注档自述）。⑩ 单测层——`article-apply.js` 无纯函数，仓库对这类 DOM/异步视图脚本的既有约定即真浏览器 e2e（本轮已扩到 6 条，含新加的「容器被替换」与「aria 清理」两路），未另造 DOM 桩单测（避免与 e2e 重复且更脆），此条**不认同其必要性**。
+- **一次对「结构归 html.js」惯例的延续**：应用模态的 DOM 由 `views/article-apply.js` 在首次打开时注入（`#viewer-body`），不进 `article.html.js`（该文件余 126B）；与 C5 的两钮同一理由。
+
+**闭环收口 C5：五个调用点接入。** 把 C4 的共享生成块接进 `#material` / `#prompts` / `#compose` / `#editor` / `#article`；顺手修掉 C4 评审交接的抽屉生命周期四项（a–d）、把 C1 的排序语义变更在五个调用方上显式钉回，并更正 C1 条目漏记的创作台两处。
+
+### Added
+- **`#material` 生成面板交共享块接管**（前端设计 §5.1）：「AI 生成图」打开的是内嵌形态的共享面板（`#gen-panel` 只剩空壳容器，旧 `gen-prompt`/`gen-profile`/`gen-run`/`gen-result` 与跳页式「从提示词库选」退役）；筛选条加「AI 生成」芯片（`data-msrc=ai_gen`，与左轨来源芯片共用同一条委托处理器，core 不直呼视图函数）与排序下拉（「最新」= `sort=recent` 缺省、「评分降序」= `sort=score` 旧语义，两者显式传参；相关度/时间/标题仍是客户端重排）；`#material?focus=<id>` 定位并高亮 2 秒（该行被筛掉时先清筛选再重拉）；采纳后抽屉不关、列表顶部插入该行并高亮 2 秒、副标题下出现「已存入《标题》· 查看」。
+- **`#prompts` 槽位直达与生成交接**（§5.2）：`?from=lib&gen=1&prompt_id=<id>` 进视图即跳过列表、直接选中该记录并展开使用面板，有变量时焦点落到第一个空槽（不再弹「先去右侧『使用』填值」）；「生成预览」把生成交给共享块（`context=prompts`，带 `promptId` 与 `values`；共享面板在提示词视图里收起参数区，只留生成键、结果区与采纳条），缺值仍按本面板的状态矩阵点名（红框 + 焦点 + 已填不清空）；有结果后键位换「再修一版」（焦点进共享面板的修图指令框）；采纳成功 Toast「已存入素材库 · 《标题》」+「查看」（`#material?focus=<id>`），预览保留并标「已采纳」。`?gen=1` 跳页式挑选模式退役。
+- **`#compose` 插图折叠区**（§5.3）：在「视觉设计」上方新增折叠区（默认收起，一行说明 + 「生成图片」→ 抽屉，预置 16:9、`path` = 当前会话的文章目录/草稿）；`insert_media` 成功后把 `![](rel)` 追加到**当前选中区块**（点过的块；没点过 = 最后一块）末尾、刷新区块列表并滚到新图；插入的是草稿内容——「保留」会按 `adopt_edited` 带文本落库（否则合并回原块文本、插图被静默丢掉），插入与裁决之间仍是 `keep`/`adopt_edited`/`discard` 三态原有语义。
+- **`#editor` 媒体选择器页签**（§5.4）：既有「插入媒体」弹层顶部加「素材库 / 生成图片」两页签；「生成图片」= 抽屉（`context=editor`，预置 16:9、`insert_media` 的 `path` = 当前文章），抽屉打开时编辑器右侧让出 380px（不遮挡），✕ 关闭或切视图被收走时复原；采纳并插入与素材库选图同一条路（`insert_media` → `edImgMd(rel)` → 光标处）。
+- **`#article` 封面与直达两入口**（§5.5/§5.6）：新共享产物 `views/article-apply.js` 在操作面板顶部注入「生成封面」与「在视觉编辑器打开」（`location.hash='#design?article='+…`，与 `publish.js` 同一手法），并在详情页头部注入封面缩略图（frontmatter `cover`）；「生成封面」= 抽屉（`context=cover`，900×383 中心裁切框预览 + 「主体偏上会被裁掉，可先修一版」提示，裁切框只展示不给拖动），采纳后 `insert_media` + `/api/action/cover`（`route=from-image` + `write_back`）串起 mp 封面，成功后头部缩略图刷新、Toast「封面已更新 · 900×383」+「打开备份」（版本池页签）。
+- **真浏览器用例**（`tests/e2e/test_studio_imagegen_callsites_e2e.py`，7 例）：五个调用点各至少一条真实 chromium 用例（服务端进程内 monkeypatch 传输层，零出网）：material 面板接管/缺省 `sort=recent`/采纳置顶高亮/`?focus=` 定位；prompts 槽位直达 + 生成交接（请求带 `prompt_id`+`values`）+ 采纳 Toast 与「查看」；compose 插图追加到选中块末尾 + 「保留」按 `adopt_edited` 落库；editor 页签/让位 380px/插入光标处；article 两按钮注入 + 封面全链（盘上 frontmatter、`.md.bak` 版本池与 900×383 尺寸为证）。
+
+### Fixed
+- **独立评审复审六条**（2026-12-02，逐条修复 + 配套真浏览器用例）：
+  ① `#editor` 媒体弹层的页签属性名由 `data-msrc` 改为 `data-edmsrc`——素材库的来源芯片委托挂在 `document` 上且不校验取值，撞名会把 `state.msrc` 写成 `lib`/`gen` 并经 `syncMatHash()` 把地址栏改成 `#material?src=gen`（此后素材库落在空筛选态）。
+  ② `#editor` 的「生成图片」抽屉：`insert_media` 的 `path` 改为**采纳那一刻**读 `__mdpubEditor.article`（抽屉是 body 级非模态，开着时可能已换文章——旧写法图落旧文章目录、引用插进新文章形成断链）。
+  ③ `#article` 的封面链同理：采纳那一刻读 `A.path`（不再写回已离开的那一篇，也不把详情页切回旧文章）。
+  ④ 提示词视图复用实例时**重读记录**（`inst.reuse` 里 `usePrompt`），且 prompts 上下文的请求**不带 `size`/`profile`**——共享面板的参数区在提示词视图里被收起，用户看不到也改不了，不得覆盖记录的画幅/档案（旧 `pg()` 也不带）。
+  ⑤ `#prompts`：界面上清空变量要传播到共享面板（`setValues` 由合并语义改为**整表替换**），且共享面板自己的「生成/重试」也要先过本面板的缺值矩阵（红框点名 + 焦点跳转、不出网）；此前清空后点面板里的生成键会带旧值发出付费请求。
+  ⑥ `#compose`：已采纳入稿的会话禁用插图入口（随「再生成/采纳入稿」同一处状态判断），`cmIllus` 也加终态守卫——此前能付费生图并「存入并插入正文」，图落正稿目录却永远进不了正稿（adopt 拒绝重跑）。
+- **独立评审复审·第二轮四条**（2026-12-02，逐条修复 + 配套真浏览器用例）：
+  ① **抽屉跨上下文不再丢已计费的图**：`#mg-drawer` 现在按 `context` 各留一份实例**收池**（`PD`；换上下文时只把旧实例移出 DOM，实例、版本树与在途请求都保留），切回该上下文取回同一实例、图还在、不重复发请求；并保证同一时刻 DOM 里只有一个 `#mg-drawer`。修复前 `open()` 对任何换上下文都走 `mount`（推进代际），别的上下文一开抽屉就把在途/尚未采纳（真实场景已计费）的图作废。新增真浏览器用例 `test_c5_cross_context_drawer_parks_and_recovers`。
+  ② **「AI 生成」芯片改全库服务端筛**：由客户端在已截断的 `state.mats` 上筛改为服务端 `source=ai_gen`（F64 交互流 1：全库检索不在截断集上做）；点左轨「全部」也回服务端取全量（否则只剩残留集）。`#material` 调用点用例现已断言该请求带 `source=ai_gen`、取消时不再带 `source`。
+  ③ **创作台刷新链恢复 `await cmRe()`**：8 处调用点还原为 await（原 `try` 内 `await loadComposeDetail(...)` 的语义——刷新失败走 catch、不与后续语句乱序）。`cmRe` 的合并本身保留（零行为瘦身不变）。
+  ④ **文档/注释更正与出处加强**：`scripts/build_ui.py` 与 `tests/test_build_ui.py` 里「`views/article-apply.js` 由 C6 新增、本批只登记档位」改为「由 **C5 交付**（2,792B），C6 只在既有 5,000 档内扩展应用改写模态」；`TOTAL_MAX` 注档补裁决原文与四条边界，并明示「裁决是会话内事实、仓内无签名式凭证」（同见施工报告 deviations 与实施记录「待追认清单 #8」）。
+
+### Changed
+- **共享块生命周期修复（C4 评审交接 a–d）**：① 同容器（或同 `#mg-drawer`）且 `context`+`promptId` 相同 → **复用同一实例**：切视图被 core 隐藏时经 `closeDlg` 的逐元素 `_mgHide` 钩子回调 `onClose`（编辑器让位复原）但**不作废在途请求**，已生成（真实场景已计费）的图与在途结果切回即可见；显式 ✕ 关闭后（有过结果）只隐藏不销毁，换上下文才卸旧挂新。② `Instance.result()` 对已采纳节点统一返回**素材地址**（预览地址随采纳删除，调用点拿它插入正文/设为封面才安全）。③ 同图复用既有素材（`dedup`）时面板标「（同图，复用既有素材）」。④ `opts.onAdopt` / `opts.onGen` 的失败单独提示（同步抛错与异步拒绝都算），不再被外层 catch 说成「采纳失败」；采纳请求本身失败时 Toast 带「重试」。C4 用例 `test_review4` 同步改写为新契约（同上下文=复用、换上下文=卸旧挂新）。
+- **排序语义钉回（C1 评审发现，设计未覆盖）**：编辑器引用搜索、极速启动候选、创作台「我的素材」池（主路 `limit=200` 与按源补拉 `source=&limit=100`）与人物卡池（`limit=500`）显式补 `sort=score`，保持 C1 之前的「取分最高的 N 条」；素材库自己的列表改缺省 `sort=recent` 并显式传参。**C1 条目更正**：那条「不带 `sort` 的调用方」清单漏了创作台的按源补拉（`source=&limit=100`）与人物卡池（`limit=500`），两处同批补 `sort=score`。
+- **体积**：`imagegen.js` 23,576 / `imagegen.css` 5,981 / `views/article-apply.js` 2,792（各自档内，`article-apply.js` 余 2,208 留给 C6 的应用模态）；`material-media.js` 12,072→9,357（旧生成面板骨架退役；**目标 8,000 未达成**，档位 15,360 内——共享块接线本身需约 1.9KB）；`prompts-core.js` 22,830→21,485（**目标 ≤21,500 达成**）；`compose.js` 40,534→40,662（先做零行为瘦身：8 处刷新链合并为 `cmRe()`、四处同形 Enter 监听合并为 `enterKey`、素材池渲染去重、两个装载器迁 core，再接入插图入口；目标 ≤40,700 达成）；`compose.html.js` 8,176（余 16B——行内样式等价迁 `compose.css`）。手写总量 809,241→811,910（+2,669，含复审修复的 766B——就地零行为瘦身回锚内）；**第二轮复审**又净增约 0.5KB 真实代码（抽屉池 + 服务端筛 + 8 处 await），全部由零行为变化瘦身抵消（`node/idle/src` 三个纯函数迁 core + 共享块注释就地精简），实测手写总量**仍 811,910B（未变）**。**先瘦身后抬锚**：`TOTAL_MAX` 810,000→812,000（2026-12-02 运行 owner 收到升级提问后裁决，原文「选 (A)：TOTAL_MAX 810,000→812,000」+ 四条边界；轨迹与边界写在 `tests/test_plugins_ui.py` 的注档：本线之后再撞不再抬数字，要么继续零行为变化瘦身，要么由用户裁决是否按 `test_build_ui` 的 W16 口径把总量降为观测档——真正的硬门是分档锚与 gzip 双轨，全部仍绿）。
+- **对「结构归 html.js」惯例的一次小偏离**：`#article` 的两个按钮（生成封面 / 在视觉编辑器打开）与详情页封面缩略图由共享产物 `views/article-apply.js` 注入，**不进 `article.html.js`**——该文件实测余 126B 放不下这两个按钮（前端设计 §7.2 硬约束②；本批按裁决③接受这次偏离，理由同上）。
+- **退役与出契约**：素材库旧生成面板骨架与 `state.gen` 记忆、`#prompts` 的跳页式挑选模式（`?gen=1` + `applyFromLib` + `#pm-pick` 横幅）、提示词使用面板的生成两态（`pg`/`padr`）。`/api/action/prompt_from_preview` 随 gToLib 出前端契约集（`tests/test_studio_ui.py` 的 `CONTRACT_PATHS`；后端路由不动）：该动作在提示词视图里对带记录的预览恒回原记录（`existing=true`），接回没有意义。
+- **契约锁同步**：`CONTRACT_PATHS` 增 `/api/action/insert_media`、`/api/action/cover`；`assets/views/article-apply.js` 进 `_js()` 语料（19→20 行为脚本）与 `test_build_ui` 的产物枚举。
+
+**闭环收口 C4：前端共享生成面板。** 一个共享块（`assets/imagegen.js` + `imagegen.css`）承载生成面板的全部行为——参数区、结果区五态、版本树、采纳条、就地选库、上下文预置、封面裁切预览；`#material`/`#prompts` 用内嵌形态（`MG.mount`），`#compose`/`#editor`/`#article` 用抽屉形态（`MG.mountDrawer`），共用同一状态机与渲染函数、样式差异只在容器类（`mg--inline` / `mg--drawer`）。本批只做「共享块 + 装载 + 注册」，四个调用点的接线在 C5、应用改写模态在 C6。
+
+### Added
+- **生成面板共享块**（`assets/imagegen.js` 24,000B 档、`assets/imagegen.css` 6,000B 档）：经典脚本、零 import，`window.MG` 命名空间——`MG.mount(el,opts)`（内嵌）与 `MG.mountDrawer(opts)`（抽屉）返回同一类 Instance（`setPrompt` / `setValues` / `setSize` / `setProfile` / `setContext` / `focus()` / `result()` / `close()`）。面板只发三类请求：`generate_image` → `edit_image` → `adopt_generated`；采纳之后的动作（插入正文 / 设为封面）由调用点经 `opts.onAdopt` 接续——面板不认识文章与路径。
+- **结果区五态**（§3.5）：待生成（虚线框 + 「填好提示词后点生成」）/ 生成中（骨架 3:4 + 转圈 + 「正在生成，通常 3–30 秒…」+ 取消）/ 有结果（主图 + 版本条 + 信息行）/ 修图中（主图保持上一版不动 + 右上角小转圈 + 「正在修图 vN…」）/ 失败（主图保留上一版 + 原因 + 重试 + 「换一个模型」）。在途请求用代际作废——取消 / 关闭只推进代际，响应被丢弃（abort 拦不住服务端已落盘的预览）。
+- **版本树**（§3.2）：横排缩略条（`role="radiogroup"` + 每节点 `role="radio"` + `aria-checked`，←/→ 切换、Enter 确认），选中节点朱砂描边 + 12% 朱砂底；已采纳节点带玉绿「已采纳」徽章与左侧虚线连「素材」图标（此节点已入库，可从素材再修），根节点带灰「根」徽章；分叉用 1px 折线连回父节点；单节点时只显示「还没有修过」；≥8 节点时提示「新版本会替换最早的预览（预览只保留 24 小时）」；树查询失败给「版本列表暂时不可用，主图仍可采纳」。
+- **采纳条**（§4）：标题（≤80）/ 集合下拉（LED 色点 + 名称 + 成员数，首项「不加入集合」、末项「新建集合…」——新建走 `collection_name` 一步建并入，可选五色点；**未选色不发 `collection_color`**，空串会 400）/ 标签（chip 可删、`+` 手输或 datalist 建议，≤12）/ 启用（默认勾上，附「进入选题推荐的候选池；不影响素材库可见性」）。成功后按钮变「已存入」+ 就地出现「查看素材 ↗」，**面板不关闭不清空**（P0-2 反馈契约）；副作用失败进 `warnings` 时如实显示「已入库，但未全部完成：…」，素材仍成功。
+- **就地选库与上下文预置**（§3.4）：「从提示词库选」内嵌选择器（搜索 + 列表，不跳页）+「在提示词中心打开 ↗」；`#prompts?from=lib&gen=1&prompt_id=<id>` 的变量填值表单就在眼前（`{{变量}}` 声明驱动，缺值红框点名 + 焦点跳转，已填内容不清空）。抽屉态在输入框上方显示上下文 chips（画幅 / 平台封面规格），`slim` 时可收成 72px 竖条。
+- **封面裁切预览**（§3.1/§5.6）：结果图上叠 2.35:1（或平台比例）的半透明暗底 + 1px 亮框（居中固定、只展示，不给拖动），下方一行「公众号封面 900×383（2.35:1）· 从图中心裁切」；主体偏上时提示「主体偏上会被裁掉，可先修一版」。平台未知或无固定规格 → 退回 16:9 并写明。
+- **装载器 `mgLoad()`**（`ui.js` core 段）：幂等 Promise、失败清缓存可重试（`pmPart`/`matPart` 同款）；样式先于脚本（与 `ensureView` 同序，面板首绘不裸闪）。`mg-drawer` 登记进 `OVERLAY_DLGS`——切视图只 `hidden` 不卸载，下次 `mountDrawer` 复用同一元素。
+- **构建注册**（`scripts/build_ui.py`）：新常量 `SHARED_PRODUCTS`（三项）/ `SHARED_ORDER`（css → js → article-apply）/ `SHARED_MAX_BYTES`（24,000 / 6,000 / 5,000）；`build()` 对已在册的共享产物做「在档」校验（越档即拒构建——纪律是精简，不是抬档），`__main__` 报告共享产物字节数。`views/article-apply.js` 由 C6 批交付——本批只登记档位，文件缺席时跳过。
+- **真浏览器用例**（`tests/e2e/test_studio_imagegen_e2e.py`，8 例）：真实 chromium 验证共享块能被装载（`mgLoad` → `MG.mount`，Instance 面齐全）、面板渲染、点「生成」走两态并出图、修一版后版本条出现（radiogroup 语义）、采纳条提交后**真调用到** `adopt_generated`（不 mock：集合经真实端点创建、素材真落盘，再从服务端读回集合成员与 `triage` 取证）且携带集合 / 标签 / 启用、成功后按钮变「已存入」+「查看素材 ↗」且面板不关闭不清空；另有 5 例独立评审回归（设置已预载时的首帧 / 画幅预置与下拉同步 / 抽屉收成 72px 竖条 / 同容器重挂载作废旧在途请求 / 手写 `{{变量}}` 的填值表单），对修复前产物 5 例全红、修复后全绿。**生成与修图的传输层在服务层接缝 monkeypatch（假 PNG），零真实出网、零付费调用**（采纳是本地零网络动作，走真实服务端）；中间态用 threading 闸门确定性观察（不加闸门时中间态只存在数毫秒，断言会随机失败）。
+
+### Changed
+- **体积锚**：`tests/test_build_ui.py` 新增共享产物三项档位（`imagegen.js` ≤24,000 / `imagegen.css` ≤6,000 / `views/article-apply.js` ≤5,000，C5 已交付 2,792B、缺席分支只为未交付批次保留）+ `test_shared_products_registered_and_within_caps`（在册 / 在档 / 装载顺序 / 不进壳）；`tests/test_studio_ui.py` 的 JS 语料纳入 `assets/imagegen.js`（脚本计数 18→19）、`CONTRACT_PATHS` 登记 `/api/action/edit_image` 与 `/api/media/preview/tree`（C2 后端先行时留的登记位）、IME 守卫总数 24→25（共享块的容器级 keydown 委托走 `on()` 助手，不进「内联」计数）；`tests/test_plugins_ui.py` 新增共享产物逐件真断言（`TOTAL_MAX` **不动**）。
+- **手写总量越线与本锚最后一次调整**：手写总量 778,369→809,241B（+30,872 = imagegen.js 23,956 + imagegen.css 5,981 + core.js 接线 935），越过 `TOTAL_MAX` 780,000B 29,241B。本批任务书原写「TOTAL_MAX 不抬高、只如实上报水位」；经升级由用户裁决（2026-12-01）**`TOTAL_MAX` 780,000→810,000**（覆盖实测，留 759B 余量），越线事实记入 `test_plugins_ui.py` 的 `TOTAL_MAX` 注释档与本提交说明。**这是本锚的最后一次调整**：此后 C5/C6 再撞 `TOTAL_MAX`，一律先做零行为变化瘦身，不许再抬数字。真正的硬门（分档锚 imagegen.js ≤24,000 / imagegen.css ≤6,000 与 gzip 双轨）全部仍绿。
+
+**闭环收口 C1：后端地基。** 采纳一步入集合/打标签/默认启用、素材列表改按时间排序、集合写锁、质量环修复稿退出文章队列、`op=edit` 血缘校验位。纯后端批次，前端接入在后续批次。
+
+### Added
+- **采纳参数化**：`POST /api/action/adopt_generated` 入参增 `collection_id` / `collection_name`（配 `collection_color`，与 id 互斥）/ `tags` / `enabled`（形状错 400）。落素材之后新增**副作用阶段**：写 `triage.tags`、并入集合（`collection_id` 并入既有；`collection_name` 按名复用、不存在才新建，缺省色 `indigo`）、置 `triage.enabled`；出参增 `collection` / `tags` / `warnings`，`material` 与 `tags` 反映盘上现状。副作用互相独立，任一失败**不回滚素材**、如实进 `warnings`；同一预览的回放请求（双击/重放）同样按本次入参写 tags/并入集合——此前回放直接回首次结果，第二次点采纳带的集合/标签会被静默忽略。服务层漏出的裸 `ValueError`（如 `add_material` 的 immutable 冲突）在动作层显式映射 400，不再漏成 500。
+- **集合写锁与并集追加**：`collections_service` 新增 `append_members(cid, ids)`（读-并-写，采纳副作用专用）；全部写函数的读-改-写段进 `_LOCK`——此前采纳与前端「+集合」同时写会丢更新。既有 `add_members` 仍是全量替换。
+- **素材列表排序参数**：`GET /api/materials?sort=recent|score`（`query_scored` 同名参数；枚举外 400）。
+- **血缘 `op=edit`** 进 `PROVENANCE_OPS` 与单链豁免白名单（指令式修图采纳的血统动作位；`image` 仍只许一段链、`derived_from` 必空，两条结构性约束零放宽）。写入面与 `edit_chain` 归后续批次。
+
+### Changed
+- **素材列表默认排序由「评分降序」改为「时间降序」**（`sort=recent`：`fetched_at` 降序，`score` 只作并列时的次序）。AI 生成图没有评分，旧默认下沉底再被 200 条截断——采纳后在列表里找不到；现在新采纳的图天然在顶部。旧行为显式 `sort=score` 取回。**所有不带 `sort` 的 `GET /api/materials` 调用同步受影响**：编辑器引用搜索（`q&limit=8`）、创作台「我的素材」池（主路 `limit=200` 与按源补拉 `source=&limit=100`）、创作台人物卡池（`limit=500`）、极速启动候选（`limit=12`）现在按时间而不是按分数取前 N 条（**本条更正**：按源补拉与人物卡池两处是 C5 复核时补记的，初版漏写）；`type=image|video` 的选图器本就按时间（无分并列），无变化。合规处置见 C5 条目「排序语义钉回」——这几处已显式补 `sort=score` 取回旧语义。
+- **采纳默认启用**（待裁决①）：`triage.enabled` 由恒 `False` 改为默认 `True`——采纳是人工动作，即「创作者认可」。仅当素材没有 AI 置信判定（`triage.confidence` 为空）时置真，已有 AI 判定（不论置信高低）保持关闭（C7 修复批更正措辞：原写「有低置信判定保持关闭」，实现与测试都是「有任何置信判定即不置真」）；入参 `enabled:false` 可显式不启用。默认置真**只在首次采纳那一次生效**（落素材或同图去重命中）：同一预览的回放（「再采纳一次」）不重复应用，不会把用户此后的手动关闭改回去；判定基准是盘上当前行。每次采纳因此多追加一行同 id 的 triage 行（落地行仍是 `enabled=false`，读序同 id 末次胜出）。读侧实际受影响的是选题雷达的星标池（`starred=true, enabled=true`）：被星标的采纳图此后会进入；素材列表/发现页本就不按 `enabled` 过滤。
+- **行为变更：质量环修复稿 `<stem>.quality_fix.md` 不再进文章队列**。它带完整 frontmatter（含 `title`），此前会作为重复文章出现在 `/api/articles`；现在只有原稿一条。`plan_service` 的同名排除集同步（`musespiral plan` CLI 与 Studio 排期周历不再出现重复条目）。若此前靠修复稿出现在队列里对照两版，改为在详情页版本池对比；按路径直接打开修复稿不受影响。
+
+**闭环收口 C2：修图传输与预览版本树（后端）。** 指令式修图走 Kontext 一族、预览旁车扩成版本树、采纳写入修图血缘、两个新路由。纯后端批次，前端接入在 C4/C5。
+
+### Added
+- **指令修图传输 `media_gen.edit_image`**：同一出口、同一端点（`POST /images/generations`），JSON 传输、图片以 base64 data URL 进图片字段——按硅基流动官方 OpenAPI 的两个 schema 逐键核对：Kontext pro/max 用 `input_image`（可带 `aspect_ratio`，官方只写「21:9 ~ 9:21」，表外比例按长宽比就近折算）、Kontext dev 用 `image`（官方 schema **没有** `aspect_ratio`，给了也不发，成图保持原图比例）。只支持硅基流动传输（OpenAI 形状档案拒「该档案不支持指令修图」）；输入图 ≤ 4 MiB（base64 后请求体 ≈ 1.37 倍，服务端可能拒大请求）；超时沿用 180s；密钥只进 Authorization 头、异常文本零回显（canary 测试加一条）。模型随档案：档案模型不是 Kontext 族时落默认 `black-forest-labs/FLUX.1-Kontext-pro`（待裁决④：pro 比 max 便宜；max / dev 经档案可选）。
+- **方言表两条 Kontext**：`kontext`（前缀 `flux.1-kontext`）与 `kontext-dev`（前缀 `flux.1-kontext-dev`），负向不支持、提示「Kontext 不支持负向，改写进指令」。两条排在 `flux` 之前——`dialect_for` 按表序做前缀匹配，此前 `flux` 的前缀会吃掉 `flux.1-kontext*`。
+- **`POST /api/action/edit_image`**（新）：`{confirm, prompt, base, prompt_id?, values?, size?, aspect_ratio?, seed?, profile?}`。`prompt` 即修图指令；`base` = 父节点 id——16 hex 的未采纳预览，或 12 hex 的已采纳素材（采纳即删预览，被采纳过的图只能从素材再修）；`aspect_ratio`（W:H）缺省时若显式给了 `size` 则由像素串约分出比例（1536x864 → 16:9），都不给则保持原图比例；`prompt_id` / `values` 只作溯源写旁车。同步、不建 job。形参错 / 父节点不可读 → 400；未配置 / 档案拒修图 / 网络错 → 200 `{ok:false}`。出参 = 预览结果 + `op` / `root_preview_id` / 父指针 / `aspect_ratio`。
+- **预览版本树**：旁车新增 `op` / `parent_preview_id` / `parent_material_id` / `source_kind` / `root_preview_id` / `edit_instruction` / `aspect_ratio`（给了才写，老旁车零变化）。`root_preview_id` 从父旁车继承，继承不到（父是素材 / 父旁车已不在）自己作根。`GET /api/media/preview/tree?id=<preview_id|material_id>`（新）按根汇总**未过期**节点 `{ok, root, nodes:[{preview_id, op, edit_instruction, w, h, bytes, created_at, adopted, material_id?, parent_preview_id?, parent_material_id?}]}`；已采纳节点旁车已删，以 `adopted=true` + `material_id` 呈现（字段读素材 meta 反推）；给素材 id 则反查它所在的那棵树。**版本树是会话便利不是资产**（待裁决⑤）：随预览 24h GC 消失、不单独延长，要长期保存某一版请采纳；已采纳节点与预览的对应关系只活在进程内，Studio 重启后已采纳节点从树里消失（未采纳节点仍在）。
+- **采纳血缘**：修图预览采纳时 `provenance.chain` 仍一段 `{from_id: 父素材 id | "ai", op: "edit"}`（`image` 单链、`derived_from` 必空两条约束零放宽）；`payload.meta` 新增 `edit_instruction` / `aspect_ratio` / `source_kind` / `parent_material_id`（缺省不出现）与 `edit_chain`——从旁车向上回溯的修图史，根在前（`{op:"generate", prompt}` / `{op:"edit", instruction}`），上限 8 段，超出保头 3 + 尾 3 并插一条 `{"op":"…","note":"中间 N 步略"}`，再截时省略段数累计。`SIDECAR_PROMPT_KEYS` 扩为 8 键：`root_preview_id` / `parent_preview_id` 是会话便利，**不进**素材 meta。
+- **血统 tab 标签**：`assets/lineage.js` 的 OPS 表补 `edit:'指令修图'`（C1 交接，`op=edit` 素材的展示面；测试把标签表与 `PROVENANCE_OPS` 对拍）。
+
+### Changed
+- **路由面**：POST 99→100（`/api/action/edit_image`）、GET 59→60（`/api/media/preview/tree`）；`CONTRACT_POST_EXACT` / `CONTRACT_GET_EXACT` 与三处面计数锁同步。`test_studio_ui.CONTRACT_PATHS` 本批不动——它是前端字面量集合（等值断言），两条新端点的前端字面量随 C4/C5 前端批出现时再登记（`/api/prompts/export` 同判例）。
+- **测试门判据**：`test_version_pyproject_matches_changelog_head` 由「版本串出现在 CHANGELOG 前 2000 字符内」改为「第一条非 Unreleased 的 `## [x.y.z]` 标题 == pyproject version」——Unreleased 段变长后原窗口代理误红，结构化判据更贴门意也更严。
+- `Qwen/Qwen-Image-Edit` 未进首批（官方请求契约待核实）；画笔 / 选区 / 掩膜 / 撤销栈不在范围（§7.5 红线）。
+
+### Fixed
+- **采纳失败不再拖垮版本树**：树位置登记改为**落库成功之后**才写（此前先登记再落库——落库失败或旁车孤立时预览同样被删，登记表留下没有采纳对应的孤儿条目，此后查这棵树恒 500）；查树的快照也只带有采纳对应的条目（独立评审修正①）。
+- **已采纳祖先的修图史不再丢**：祖先预览先被采纳（旁车随采纳删除）后，后代再采纳时 `edit_chain` 改为经进程内回放缓存接上该祖先素材的链；此前从断点起算，「生成 → 修图 → 先采纳原图 → 再采纳修图」的修图会丢掉 generate 根（独立评审修正②）。血统链 `provenance.chain` 不变（父在旁车里是预览时 `from_id="ai"`，§7.4）。
+
+**闭环收口 C3：应用改写端点与封面后端。** 把 AI 改写稿 / 质量环修复稿一键应用到原文（整篇或按选段），「设为封面」后端复用核实，并处理 C1 / C2 评审记录在案的后端加固项（范文抽取一处遗漏 + C2 六项）。纯后端批次，应用改写 UI 在 C6、封面串与裁切预览在 C5。
+
+### Added
+- **`POST /api/article/apply`**（新）：`{confirm, article, source, scope?, selected?}`。`source` = `annotated`（按批注改写稿 `<stem>.annotated.md`）或 `quality_fix`（质量环修复稿 `<stem>.quality_fix.md`）。`scope=all`（缺省）整篇换成产物正文；`scope=selection` 只把与选段相交的改动块换成修复稿里的对应行（按段替换）——**仅 `quality_fix` 支持**（待裁决②：批注改写稿是整篇改写，取不到「对应片段」，`annotated + selection` → 400 并写明只支持整篇）。选段须在原文正文里恰好一处命中（0 / 多处 → 400）；选段落在修复稿没改的段落 → 400「没有对应改动」；对应片段由 difflib 按行精确对齐得出，不做相似度匹配。对齐之前先把产物正文首尾的换行对齐原文：两种产物都经 `frontmatter.dumps` 落盘，`---` 后恒带一个空行、没有文件尾换行（质量环的正文还先 `.strip()`；批注改写稿未带围栏时首部空行原样保留，可以不止一个）——那是落盘形态不是改动，不抹平的话原文末段（或紧接 frontmatter 的首段）会被当成假改动块，选中未改动的段落也会「应用」、整篇应用还会丢掉文件尾换行。落盘走编辑保存同一条路：应用前当前版自动入版本池、frontmatter 字节不动、原子写；同步文件操作，不建 job。返回 `{ok, backup: "<stem>.md.bak.<时间戳>", applied: "all" | N 处}`；文章 / 产物不存在 → 404 可读（点名产物与生成方式）。服务层 `services/article_apply.py` 只算新正文，落盘在表现层经 `annotations._save_body`（现返回备份路径）。
+- **封面「设为封面」后端复用**（无新端点、无行为变更）：`POST /api/action/cover` 已接受 `route:"from-image"` + `image`（root 内相对路径，即 `insert_media` 复制进 `media/` 后的返回值）+ `write_back`；`write_back` 只在 `platform` 为空或 `mp` 时写 frontmatter `cover`（并入版本池），其它平台只落 `cover.<platform>.png`、文章字节不动。此前只有服务层测试，补了 HTTP 面测试锁住这条前端串（C5）依赖的三件事。
+
+### Changed
+- **路由面**：POST 100→101（`/api/article/apply`）；`CONTRACT_POST_EXACT` 与两处 POST 面计数锁同步（`test_compose_novel` / `test_localbook_service`）。`test_studio_ui.CONTRACT_PATHS` 本批不动——它是前端字面量集合（等值断言），`/api/article/apply` 的前端字面量随 C6 应用改写 UI 批出现时再登记（C2 同判例）。
+- **行为变更：`musespiral style init` 不再把质量环修复稿当定稿范文**。`<stem>.quality_fix.md` 沿袭原文 frontmatter（`status` 同为 reviewed / published）且 mtime 更新，此前会按 mtime 抢在原稿前被选为范文来源（与 `.annotated.md` 同类的遗漏）；现在与批注改写稿一并排除。已生成的 `style_samples.md` 不受影响（该文件拒绝覆盖）。
+
+### Fixed
+- **C2 评审记录的后端加固项**（与 `article_apply` 无关，同属后端）：
+  - `POST /api/action/edit_image` 的 `size` 宽或高为 0（如 `00x00`）：形状门只认位数，约分时 `gcd(0,0)=0` 再整除 → 500；现在提交期 400 可读（`00x768` 这类会约分成无意义比例的同样拒）。
+  - `GET /api/media/preview/tree`：节点清单在锁外快照之后才读图像大小，其间节点被并发采纳 / 删除会抛 `FileNotFoundError` → 500；现在已登记采纳的按 `adopted=true` 呈现、否则跳过，读面不 500。
+  - 版本树的已采纳节点按同一 24h TTL 过滤（待裁决⑤「版本树随预览 24h GC 消失」）：此前只活在进程内、不过期，盘上节点消失后它留到重启或挤出。
+  - `generate_image` 对 Kontext 族档案（修图模型）在出网前给可读 `MediaGenError`（「文生图请换档案」）：官方 Kontext schema 没有 `image_size`，此前把通用像素串发出去、注定被拒。
+  - 带 `prompt_id` / `values` 的修图预览不再给提示词记录记 `stats.previewed` / `stats.adopted`（§7.3：修图里只作溯源；溯源四键照写旁车与素材 meta）。
+  - 补服务层与传输层的接缝合测：`preview(op=edit)` 不替身、走到真实 `edit_image`（FakeOpener 零真网），覆盖输入图魔数 ext → data URL MIME 键、以及 `aspect_ratio` 回到出参与旁车。
 
 ## [0.7.2] - 2026-12-01
 

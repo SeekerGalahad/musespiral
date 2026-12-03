@@ -27,11 +27,12 @@
 体积：三件产物的分项预算与三档之和的总量口径有真断言（`test_prompts_budget_is_asserted_not_just_commented`），
 不是只在注释里写数（D11）。
 
-素材库侧（W2 §4.7 两处入口，2026-11-30）：`_run_material` 把 `material-core.js` 的路由
-入口段（`VAPI.material.enter`）与 `material-media.js` 的生成族（gPDrop…gFromLib）按锚
-原样切出来、放进同一个函数域执行（真页面里两个子文件本就共享全局），骨架取
-`ui.views/material.html` 的 `#gen-panel`。提示词视图挑好一条后只留 `state.gen.fromLib`
-再跳转，开面板/填框是素材库自己的事——这里验的就是那一头。
+素材库侧的旧生成面板（W2 §4.7 两处入口）已在闭环收口 C5（2026-12-02）交给共享块
+`assets/imagegen.js`：跳页式挑选模式与 `state.gen.fromLib` 退役，对应用例随之删除；使用面板
+的生成/结果/采纳改经共享块，这里用替身 `mgStub` 只验「使用面板 ↔ 共享块」的交接
+（上下文/记录 id/已填值/就绪后点生成/onGen·onAdopt·onClose 三个钩子），共享块本身的行为
+由 `tests/e2e/test_studio_imagegen_e2e.py` 与 `test_studio_imagegen_callsites_e2e.py` 的
+真浏览器用例覆盖。
 
 视图两拆（W3 AI 起草，2026-11-30）：单文件 `prompts.js` 在 W2 收官时 21,868B、距分档预算
 22,700 只余 832B，AI 起草面板放不下，按注档「下次再超必须拆」拆成 `prompts-core.js`
@@ -69,11 +70,8 @@ VIEW_CSS = MS / "musespiral" / "studio" / "assets" / "views" / "prompts.css"
 VIEW_HTML_JS = MS / "musespiral" / "studio" / "assets" / "views" / "prompts.html.js"
 VIEW_HTML = MS / "musespiral" / "studio" / "ui.views" / "prompts.html"
 CORE_JS = MS / "musespiral" / "studio" / "assets" / "core.js"
-# 素材库侧（W2 §4.7）：路由入口在 -core 子文件、生成族在 -media 子文件
-MAT_CORE_JS = MS / "musespiral" / "studio" / "assets" / "views" / "material-core.js"
-MAT_MEDIA_JS = MS / "musespiral" / "studio" / "assets" / "views" / "material-media.js"
+# 素材库详情抽屉子文件（提示词血缘展示用例读它）
 MAT_DRAWER_JS = MS / "musespiral" / "studio" / "assets" / "views" / "material-drawer.js"
-MAT_HTML = MS / "musespiral" / "studio" / "ui.views" / "material.html"
 # 设计正典在 monorepo 的 docs/ 下，**不随模块独立仓分发**（模块自带 ci.yml /
 # release.yml 都以模块根为仓库根检出）——独立仓里这个文件天然缺席：缺席即 skip
 # （同 test_doc_upload_integration.py:52-55、test_arch1_css_split.py:75-83 的惯例），
@@ -104,12 +102,14 @@ DESIGN_DOC = (MS.parent.parent / "docs" / "项目方案" / "musespiral"
 # 四档之和 = BUDGET_TOTAL（不再另设更紧的总量门，否则分档余量用不上）。比 test_build_ui
 # 的权威硬门（40,960 / 8,192 / 8,192）窄一档：涨过这里就说明这条视图又开始膨胀，先红再议。
 # 改这里要同时改 ui.js @view:prompts 头注释、test_plugins_ui 的 PROMPTS_* 与设计 §10.1。
-BUDGET_JS = 23_000             # prompts-core.js：W3 实测 22,251；W4 评审修复后 22,830，档位 22,700→23,000
+BUDGET_JS = 23_000             # prompts-core.js：W3 实测 22,251；W4 评审修复后 22,830；**C5 生成两态转共享块后 21,419**（档位不动）
 BUDGET_COPILOT_JS = 6_300      # prompts-copilot.js：W3 实测 5,216（× 1.2 定档），余 1,084
 BUDGET_CSS = 8_000             # W4 前置步瘦身后实测 6,601，余 1,399（仓库硬门 8,192；W3 实测 6,658）
 BUDGET_HTML_JS = 4_200         # W3 定档 3,479；W4 加导入弹窗骨架与页头动作行后实测 4,184，余 16（档位不动）
 BUDGET_IO_JS = 4_200           # W4 新增子文件：定档时 3,404（× 1.2 ≈ 4,085 → 4,200）；单请求导入后实测 2,785，余 1,415
-BUDGET_TOTAL = 45_700          # = 五档之和（23,000 + 6,300 + 8,000 + 4,200 + 4,200）；W4 评审修复后实测 41,676
+BUDGET_TOTAL = 45_700          # = 五档之和（23,000 + 6,300 + 8,000 + 4,200 + 4,200）；W4 评审修复后实测 41,676；C5 实测 39,917
+# C5（2026-12-02）提示词视图五件实测：core 21,419 / copilot 5,216 / io 3,051 / css 6,172 / html.js 4,059 = 39,917
+# （生成两态与跳页式挑选模式退役，core 回落 1,411B；css−464、html.js−125）
 
 
 def _skeleton() -> str:
@@ -357,10 +357,18 @@ def _run(body: str) -> dict:
     if not node:
         pytest.skip("node 不可用——前端行为断言需真实执行（结构与体积门仍随全量跑）")
     view = "\n".join(path.read_text(encoding="utf-8") for path in (VIEW_CORE_JS, VIEW_COPILOT_JS, VIEW_IO_JS))
+    # 闭环收口 C5：变量槽口径归 core（prompts-core 的 `var ss=slotsOf;`）——按起止锚从 core.js 切出真函数
+    # 前置成全局（与 _run_core 同纪律：真实现，不写桩）
+    core = CORE_JS.read_text(encoding="utf-8")
+    a = core.index("var RATIO_PX=[")
+    slots_src = core[a:core.index("var MG_COVER=", a)]
     script = (
         _FAKE_DOM.replace("__SKELETON__", json.dumps(_skeleton(), ensure_ascii=False))
+        # 视图产物在 new Function（全局域）里跑：真函数要挂到 global 上才看得见
+        + "\nObject.assign(global, new Function(" + json.dumps(slots_src)
+        + " + '\\nreturn {RATIO_PX,SLOT_RE,toPx,slotsOf,renderSlots};')());\n"
         + "\nconst api = new Function(" + json.dumps(view)
-        + " + '\\nreturn {pk,pe,dty,nw,dl,ld,sv,st,pl,pt,ph,pd,PM,cu,op,sw,rs,un,lv,pmEditClick,pmProfOpts,PM_RS_GUARD_MS,PV,pu,pvRender,pvTake,pvTyped,pg,padr,pmUseClick,psub,applyFromLib,PM_SIZES,PVSZ,tb,prf,"
+        + " + '\\nreturn {pk,pe,dty,nw,dl,ld,sv,st,pl,pt,ph,pd,PM,cu,op,sw,rs,un,lv,pmEditClick,pmProfOpts,PM_RS_GUARD_MS,PV,pu,pvRender,pvTake,pvTyped,pmGen,pmMgDone,pmMgClosed,pmUseClick,pmUseFocus,PM_SIZES,tb,prf,"
           "PA,pa,aiGo,aiTake,aiDrop,aiSync,aiClick,aiKey,aiMode,pmPart,pmExport,pmImportOpen,pmImportGo,pmSeed,pmIoFail};')();\n"
         + _JS_HELPERS
         + body
@@ -374,68 +382,6 @@ def _run(body: str) -> dict:
     return json.loads(tail)
 
 
-def _mat_gen_skeleton() -> str:
-    """`ui.views/material.html` 里 `#gen-panel` 那个 <aside> 的原文。
-
-    外加会与它叠放（同一 grid 列）的抽屉/综合面板两个空壳——只看 hidden 有没有被
-    收掉。面板原文自带 hidden：没有交接时它必须还是关着的。
-    """
-    html = MAT_HTML.read_text(encoding="utf-8")
-    match = re.search(r'<aside class="drawer" id="gen-panel".*?</aside>', html, re.S)
-    assert match, "ui.views/material.html 里找不到 #gen-panel"
-    return (
-        match.group(0)
-        + '<aside class="drawer" id="mat-drawer"></aside>'
-        + '<aside class="drawer" id="syn-panel"></aside>'
-    )
-
-
-# 素材库路由入口会调的同段函数（数据面载入 / 列表与栏位重绘 / ?m= 深链开抽屉）：
-# 这里只测「入口 → 生成族」这一段交接，它们给 no-op；matPart 由用例接成记录器
-_MAT_STUBS = r"""
-['loadSettings','loadMaterials','loadColls','loadTags','fillMatType','renderCollRail','renderMaterials','openMatDrawer']
-  .forEach(k=>{global[k]=async()=>{};});
-global.matPart=()=>Promise.resolve();
-"""
-
-
-def _run_material(body: str) -> dict:
-    """素材库侧的真产物 + 假 DOM：路由入口段（material-core）+ 生成族（material-media）。
-
-    与 `_run_core` 同纪律：从构建产物按起止锚原样切出被测代码（产物是压缩的，没有
-    行号可用），锚失配即 fail。两段放进同一个 `new Function` 域——真页面里两个子文件
-    都是经典脚本、共享全局，`enter` 里对 `gFromLib` 的调用正是靠这一层才成立。
-    """
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node 不可用——前端行为断言需真实执行（结构与体积门仍随全量跑）")
-    core = MAT_CORE_JS.read_text(encoding="utf-8")
-    a = core.index("VAPI.material={enter:async function(route){")
-    end_marker = "},repaint:renderMaterials};"
-    enter_src = core[a:core.index(end_marker, a) + len(end_marker)]
-    media = MAT_MEDIA_JS.read_text(encoding="utf-8")
-    g = media.index("var gAb=null,gN=0;")
-    gen_src = media[g:media.index("function selSync(){", g)]
-    script = (
-        _FAKE_DOM.replace("__SKELETON__", json.dumps(_mat_gen_skeleton(), ensure_ascii=False))
-        + _MAT_STUBS
-        + "\nconst api = new Function(" + json.dumps(gen_src + "\n" + enter_src)
-        + " + '\\nreturn {gFromLib,gToLib,gGo,gAdopt,gPaint,enter:VAPI.material.enter,"
-          "arm:function(){gAb=new AbortController();},gen:function(){return {n:gN,ab:gAb};}};')();\n"
-        + _JS_HELPERS
-        + body
-    )
-    with tempfile.TemporaryDirectory() as td:
-        path = Path(td) / "probe.cjs"
-        path.write_text(script, encoding="utf-8")
-        proc = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=60)
-    assert proc.returncode == 0, f"node 行为断言失败:\n{proc.stdout}\n{proc.stderr}"
-    tail = proc.stdout.strip().splitlines()[-1]
-    return json.loads(tail)
-
-
-# 抽屉渲染函数依赖的同段/跨段工具（徽标/血统链/相关素材/标签建议盒）：这里只看
-# 「来源行」那一行 HTML，其余给空串
 _DRAWER_STUBS = r"""
 global.state={mdrawer:'m1',mdrawerData:null};
 global.DD=[]; global.MTY={image:'图片'}; global.Z='</span>';
@@ -1723,14 +1669,14 @@ rec.slots={'主题':{label:'文章主题'},'风格':{label:'风格'}};
 api.PM.sel='a';api.pe(rec);
 let posted=0; global.postJSON=async()=>{posted++;return {ok:true};};
 const t1=QA('#pm-use-body [data-pvslot]')[0]; t1.value='山影';
-api.pg().then(()=>{
+(async()=>{ await api.pmGen();
   const err=el('pm-use-body').querySelector('.pm-err');
   console.log(JSON.stringify({posted:posted, err:err?err.textContent:'',
     filled:QA('#pm-use-body [data-pvslot]')[0].value,
     focusId:document.activeElement&&document.activeElement.getAttribute
       ?document.activeElement.getAttribute('data-pvslot'):null,
     inputStillHasValue:QA('#pm-use-body [data-pvslot]')[0].value}));
-});
+})();
 """)
     assert out["posted"] == 0, "缺值不该发请求"
     assert "缺少变量" in out["err"] and "风格" in out["err"], out
@@ -1740,235 +1686,161 @@ api.pg().then(()=>{
     assert out["inputStillHasValue"] == "山影", "重绘后已填的那个仍在输入框里"
 
 
-def test_use_panel_generate_busy_then_result_then_adopt() -> None:
-    """§4.5：生成两态（进行中「正在生成…」→ 完成出图 + 存为素材/重新生成）。"""
-    out = _run(r"""
-const rec=mkRec('a','A','没有变量');
-api.PM.sel='a';api.pe(rec);
-let release=null;
-global.postJSON=(path,body)=>{
-  if(path==='/api/action/generate_image')return new Promise(r=>{
-    release=()=>r({url:'/api/media/preview?id=0123456789abcdef',model:'M',size:'1024x1024'});});
-  if(path==='/api/action/adopt_generated')return Promise.resolve({ok:true,dedup:false});
-  return Promise.resolve({});
-};
-const p=api.pg();
-setTimeout(()=>{
-  const busy=el('pm-use-body').innerHTML;
-  release();
-  p.then(()=>{
-    const done=el('pm-use-body').innerHTML;
-    console.log(JSON.stringify({busy:busy, done:done}));
-  });
-},10);
-""")
-    assert "正在生成" in out["busy"] and "3–30 秒" in out["busy"], "进行中态有可读等待文案"
-    assert "正在生成" not in out["done"], "完成后等待文案消失"
-    assert "pm-adopt" in out["done"] and "pm-regen" in out["done"], "完成态：存为素材 + 重新生成"
-    assert "0123456789abcdef" in out["done"], "出图 URL 进 <img src>"
+# 共享生成块的替身（闭环收口 C5：生成/结果/采纳在 assets/imagegen.js，真面板由
+# tests/e2e 的真浏览器用例覆盖；这里只验使用面板与它之间的交接）：记录挂载参数、
+# 就绪后是否点了「生成」、同步过来的值；「再修一版」要聚焦的修图指令框也可寻址。
+_MG_STUB = r"""
+function mgStub(){
+  const log={mount:[],gen:0,set:[],insFocus:0,closed:0,node:null};
+  const gen={click:()=>{log.gen++;}},ins={focus:()=>{log.insFocus++;document.activeElement=ins;}};
+  const inst={el:{querySelector:q=>q==='[data-mg="gen"]'?gen:(q==='[data-mg="ins"]'?ins:null)},
+    ready:Promise.resolve(),
+    setValues:v=>{log.set.push(JSON.parse(JSON.stringify(v)));},
+    result:()=>log.node,close:()=>{log.closed++;}};
+  global.__mgLog=log; global.mgLoad=()=>Promise.resolve();
+  global.MG={mount:(el,opts)=>{el.hidden=false;log.mount.push(opts);return inst;}};
+  return inst;
+}
+"""
 
 
-def test_use_panel_adopt_posts_preview_id_from_url() -> None:
-    """「存为素材」把预览 id（URL 的 id 段）发给 adopt_generated，成功后清预览。"""
-    out = _run(r"""
-const rec=mkRec('a','A','没有变量');
-api.PM.sel='a';api.pe(rec);
-let seen=null;
-global.postJSON=async(path,body)=>{
-  if(path==='/api/action/generate_image')
-    return {url:'/api/media/preview?id=fedcba9876543210',model:'M',size:'1:1'};
-  if(path==='/api/action/adopt_generated'){seen=body;return {ok:true,dedup:true};}
-  return {};
-};
+def test_use_panel_generate_hands_off_to_shared_block() -> None:
+    """C5（前端设计 §5.2）：「生成预览」把生成交给共享块——视图自己不发 generate_image；
+    挂载参数 context=prompts + promptId=当前记录 + values=本面板已填值（副本）；就绪后再同步一次值
+    并点共享面板的「生成」；有结果后键位换成「再修一版」（焦点落上去），点它把焦点送进共享面板的
+    修图指令框；共享面板 ✕/Esc（onClose）后放下这一条的面板、回到「生成预览」。"""
+    out = _run(_MG_STUB + r"""
+const rec=mkRec('a','A','一张关于{{主题}}的插画',{slots:{'主题':{label:'文章主题'}}});
+api.PM.sel='a'; api.pe(rec);
+const posts=[]; global.postJSON=async(p,b)=>{posts.push(p);return {ok:true};};
+const inst=mgStub();
+const t=QA('#pm-use-body [data-pvslot]')[0]; t.value='山影'; api.pvTyped({target:t});
 (async()=>{
-  await api.pg();                       // 先出预览（真链路：生成 → 完成态）
-  const done=el('pm-use-body').innerHTML;
-  await api.padr();                     // 再「存为素材」
-  console.log(JSON.stringify({seen:seen,done:done,after:el('pm-use-body').innerHTML}));
+const before={genHidden:el('pm-gen').hidden,regenHidden:el('pm-regen').hidden,mounts:__mgLog.mount.length};
+await api.pmGen(); await tick();
+const o=__mgLog.mount[0];
+const handed={posts:posts,ctx:o.context,pid:o.promptId,values:Object.assign({},o.values),
+  hooks:['onGen','onAdopt','onClose'].map(k=>typeof o[k]),
+  genClicked:__mgLog.gen,set:__mgLog.set.slice(),hostHidden:el('pm-mg').hidden,mgIs:api.PV.mg===inst};
+// 值在挂载后又改了 → 下次生成/修图要用最新的（pvTyped 同步给共享面板）
+t.value='夜色'; api.pvTyped({target:t});
+const synced=__mgLog.set[__mgLog.set.length-1];
+__mgLog.node={preview_id:'0123456789abcdef',adopted:false};
+api.pmMgDone();
+const afterGen={genHidden:el('pm-gen').hidden,regenHidden:el('pm-regen').hidden,
+  focus:document.activeElement&&document.activeElement.getAttribute('id')};
+api.pmUseClick({target:el('pm-regen')});
+api.pmMgClosed();
+console.log(JSON.stringify({before:before,handed:handed,synced:synced,afterGen:afterGen,
+  insFocus:__mgLog.insFocus,closed:{mg:api.PV.mg,hostHidden:el('pm-mg').hidden,
+    genHidden:el('pm-gen').hidden,regenHidden:el('pm-regen').hidden}}));
 })();
 """)
-    assert out["seen"]["preview_id"] == "fedcba9876543210", "从预览 URL 取 id"
-    assert out["seen"]["confirm"] is True, "写动作恒带 confirm（人审闸门）"
-    assert "pm-adopt" in out["done"], "生成完成态先出「存为素材」"
-    assert "pm-adopt" not in out["after"], "采纳后清掉预览（避免重复采纳同一个）"
+    assert out["before"] == {"genHidden": False, "regenHidden": True, "mounts": 0}, out["before"]
+    assert out["handed"]["posts"] == [], "视图自己不再发生成请求（请求由共享块发）"
+    assert out["handed"]["ctx"] == "prompts" and out["handed"]["pid"] == "a", out["handed"]
+    assert out["handed"]["values"] == {"主题": "山影"}, "交接那一刻的已填值传给共享块"
+    assert out["handed"]["hooks"] == ["function", "function", "function"], out["handed"]
+    assert out["handed"]["genClicked"] == 1, "就绪后点一次共享面板的「生成」"
+    assert out["handed"]["set"] == [{"主题": "山影"}], "就绪后同步一次值（交接快照，不含之后的填值同步）"
+    assert out["handed"]["hostHidden"] is False and out["handed"]["mgIs"] is True, out["handed"]
+    assert out["synced"] == {"主题": "夜色"}, "填值变化即时同步给共享面板"
+    assert out["afterGen"] == {"genHidden": True, "regenHidden": False, "focus": "pm-regen"}, out["afterGen"]
+    assert out["insFocus"] == 1, "「再修一版」= 焦点进共享面板的修图指令框"
+    assert out["closed"] == {"mg": None, "hostHidden": True, "genHidden": False, "regenHidden": True}, \
+        "共享面板关闭：放下这一条的面板，键位回到「生成预览」"
 
 
-# ── W2 §4.7 素材库两处入口（2026-11-30）：挑选模式 + 从预览存为提示词 ──────
+def test_use_panel_missing_values_never_mounts_shared_block() -> None:
+    """缺值时先按本面板的状态矩阵点名（不装载、不挂载共享块）。"""
+    out = _run(_MG_STUB + r"""
+const rec=mkRec('a','A','一张关于{{主题}}的{{风格}}插画',{slots:{'主题':{label:'文章主题'},'风格':{label:'风格'}}});
+api.PM.sel='a'; api.pe(rec); mgStub();
+const t=QA('#pm-use-body [data-pvslot]')[0]; t.value='山影'; api.pvTyped({target:t});
+(async()=>{ await api.pmGen();
+console.log(JSON.stringify({mounts:__mgLog.mount.length,err:(el('pm-use-body').querySelector('.pm-err')||{}).textContent,
+  hostHidden:el('pm-mg').hidden,mg:api.PV.mg===null}));
+})();
+""")
+    assert out == {"mounts": 0, "err": "缺少变量：风格", "hostHidden": True, "mg": True}, out
 
 
-def test_pick_mode_banner_and_click_applies_instead_of_selecting() -> None:
-    """§4.7 入口一：?gen=1 进挑选模式——横幅显式，点整行走「用这条」而非切记录。"""
+def test_use_panel_onAdopt_refreshes_usage_stats() -> None:
+    """共享块采纳成功 → onAdopt → 重拉记录（用法页「存为素材」计数要跟着动）。"""
+    out = _run(_MG_STUB + r"""
+const rec=mkRec('a','A','没有变量',{stats:{previewed:1,adopted:0,last_used_at:'',versions:{'1':{previewed:1,adopted:0}}}});
+let fresh=null; const gets=[];
+global.getJSON=async(p)=>{if(p.indexOf('/api/prompt?id=')===0)gets.push(p);return {record:fresh,negative_policy:{send:false,hint:''}};};
+api.PM.sel='a'; api.pe(rec); api.tb('use'); mgStub();
+(async()=>{
+  await api.pmGen(); await tick();
+  fresh=JSON.parse(JSON.stringify(rec));
+  fresh.stats={previewed:1,adopted:1,last_used_at:'2026-12-02T12:01:00',versions:{'1':{previewed:1,adopted:1}}};
+  await __mgLog.mount[0].onAdopt({id:'m1',material:{title:'图'}});
+  console.log(JSON.stringify({gets:gets,use:el('pm-tp-use').textContent,adopted:api.PM.rec.stats.adopted}));
+})();
+""")
+    assert out["gets"] == ["/api/prompt?id=a"], out
+    assert "预览 1 · 采纳 1" in out["use"] and "2026-12-02 12:01:00" in out["use"], out
+    assert out["adopted"] == 1
+
+
+def test_cleared_value_propagates_and_panel_gen_is_gated_by_missing_matrix() -> None:
+    """评审修复（C5 复审）：界面上把变量清空后——① 清空要传播到共享面板（setValues 整表替换，不再把旧值留下）；
+    ② 点共享面板自己的「生成/重试」也要先过本面板的缺值矩阵：红框点名 + 焦点跳转，不出网。"""
+    out = _run(_MG_STUB + r"""
+const rec=mkRec('a','A','一张关于{{主题}}的{{风格}}插画',{slots:{'主题':{label:'文章主题'},'风格':{label:'风格'}}});
+api.PM.sel='a'; api.pe(rec); mgStub();
+const inps=()=>QA('#pm-use-body [data-pvslot]');
+inps()[0].value='山影'; api.pvTyped({target:inps()[0]});
+inps()[1].value='水彩'; api.pvTyped({target:inps()[1]});
+(async()=>{
+  await api.pmGen(); await tick();                 // 交接：共享面板的「生成」被点了一次
+  // 用户把「主题」清空
+  inps()[0].value=''; api.pvTyped({target:inps()[0]});
+  const synced=__mgLog.set[__mgLog.set.length-1];
+  // 再点共享面板自己的「生成」（面板的容器级委托在替身里不存在——这里只有视图挂的拦截器）
+  el('pm-mg').innerHTML='<button data-mg="gen">生成</button>';
+  let stopped=false;
+  fire(el('pm-mg').querySelector('[data-mg="gen"]'),'click',{stopImmediatePropagation(){stopped=true;}});
+  console.log(JSON.stringify({synced:synced,stopped:stopped,gen:__mgLog.gen,
+    err:(el('pm-use-body').querySelector('.pm-err')||{}).textContent||'',
+    invalid:QA('#pm-use-body [aria-invalid]').map(x=>x.getAttribute('data-pvslot')),
+    focus:document.activeElement&&document.activeElement.getAttribute&&document.activeElement.getAttribute('data-pvslot'),
+    filled:inps()[1].value}));
+})();
+""")
+    assert out["synced"] == {"风格": "水彩"}, "清空的变量从传给共享面板的值表里消失（整表替换）"
+    assert out["stopped"] is True and out["gen"] == 1, "拦截面板自己的生成：不再点共享面板的「生成」"
+    assert out["err"] == "缺少变量：文章主题", out["err"]
+    assert out["invalid"] == ["主题"] and out["focus"] == "主题", "红框点名 + 焦点跳到缺项"
+    assert out["filled"] == "水彩", "另一个已填值不清空"
+
+
+def test_enter_with_prompt_id_selects_record_and_focuses_first_empty_slot() -> None:
+    """C5 槽位直达（前端设计 §5.2）：#prompts?from=lib&gen=1&prompt_id=<id> 进视图后跳过列表、
+    直接选中该记录并展开使用面板，有变量则焦点落到第一个空槽（不再弹「先去右侧使用填值」）。"""
     out = _run(r"""
-api.PM.pick='1'; api.psub();
-const bar=el('pm-pick');
-const shown=!bar.hidden;
-let applied=null, opened=0;
+const recs=[mkRec('a','A','没有变量的那条'),
+  mkRec('b','B','一张关于{{主题}}的插画',{slots:{'主题':{label:'文章主题'}},params:{size:'16:9',profile:''}})];
+let toasts=[]; global.toast=(m,k)=>toasts.push(m);
+el('pm-use').scrollIntoView=()=>{};   // 垫片节点模型没有布局方法
 global.getJSON=async(p)=>{
-  if(p.indexOf('/api/prompt?id=')===0)return {record:mkRec(decodeURIComponent(p.split('id=')[1]),'T','无变量的正文')};
-  return {items:[]};
-};
-api.applyFromLib=async(id)=>{applied=id;};
-api.sw=async()=>{opened++;};
-// 列表点整行（#pm-list 的委托处理器在开启挑选后才读 PM.pick）
-api.PM.pick='1';
-fire(QA('#pm-list [data-pid]')[0]||document.createElement('button'),'click');
-console.log(JSON.stringify({shown:shown,txt:bar.querySelector('span').textContent,applied:applied,opened:opened}));
-""")
-    assert out["shown"] is True, "挑选模式要有显式横幅"
-    assert "挑一条" in out["txt"], "横幅要说明此刻点一条会发生什么"
-
-
-def test_apply_from_lib_refuses_variable_prompt_and_passes_plain_one() -> None:
-    """§4.7/§5：带未填变量 → 可读提示（先去「使用」填值）；无变量 → 交给素材库生成面板。
-
-    「交给」= 待用位 `state.gen.fromLib={id, body, size, profile}` + 跳转，**不调素材库的
-    函数、也不替它写面板状态**（画幅/档案由素材库自己的入口落进面板）：上一版在这里
-    直调 `matPart`/`gPaint`（material 视图的函数），架构门
-    `test_rule_v1_no_cross_view_function_misplacement` 变红，且首访时素材库骨架
-    未注入、直调会落在空 DOM 上。开面板/填框归 `VAPI.material.enter → gFromLib`
-    （见 test_material_enter_consumes_carrier_and_fills_gen_panel）。带 id 是为了让
-    素材库按记录路径发（统计/溯源/负向挂在记录上，评审 2026-11-30）。
-    """
-    out = _run(r"""
-let toasts=[]; global.toast=(m)=>toasts.push(m);
-if(!global.state.gen)global.state.gen={size:'1024x1024',profile:''};   // 素材库生成面板的状态面
-let hash='';
-global.location={set hash(v){hash=v;},get hash(){return hash;}};
-let matCalls=[]; global.matPart=(n)=>{matCalls.push(n);return Promise.resolve();};   // 间谍：本视图不该调它
-global.getJSON=async(p)=>{
-  const id=decodeURIComponent(String(p).split('id=')[1]||'');
-  if(id==='v')return {record:mkRec('v','V','带{{主题}}的正文')};
-  return {record:mkRec('p','P','无变量的正文',{params:{size:'16:9',profile:'fluxbox'}})};
-};
-api.PM.pick='1';
+  if(p.indexOf('/api/prompts?')===0)return {items:recs.map(r=>({id:r.id,kind:'image',title:r.title,starred:false,
+    tags:[],version:1,stats:{},updated_at:'',excerpt:'','slots':Object.keys(r.slots||{})}))};
+  if(p.indexOf('/api/prompt?id=')===0){const id=decodeURIComponent(p.split('id=')[1]);
+    return {record:recs.find(r=>r.id===id),negative_policy:{send:false,hint:''}};}
+  return {};};
 (async()=>{
-  // 1) 带变量 → 拒绝并给出可读原因，不改跳转
-  await api.applyFromLib('v');
-  const refuse={toasts:toasts.slice(),hash:hash};
-  // 2) 无变量 → 留下 {id, 正文, 画幅, 档案} 并跳素材库
-  await api.applyFromLib('p');
-  console.log(JSON.stringify({refuse:refuse,hash2:hash,size:state.gen.size,
-    body:state.gen.fromLib,profile:state.gen.profile,matCalls:matCalls,pick:api.PM.pick}));
+  await VAPI.prompts.enter({params:new URLSearchParams('from=lib&gen=1&prompt_id=b')});
+  console.log(JSON.stringify({sel:api.PM.sel,rec:api.PM.rec&&api.PM.rec.id,
+    focus:document.activeElement&&document.activeElement.getAttribute&&document.activeElement.getAttribute('data-pvslot'),
+    slots:QA('#pm-use-body [data-pvslot]').length,toasts:toasts}));
 })();
 """)
-    assert out["refuse"]["hash"] == "", "带变量时不跳转（先让用户填值）"
-    assert any("变量" in m and "使用" in m for m in out["refuse"]["toasts"]), out["refuse"]
-    assert out["hash2"] == "#material", "无变量时跳回素材库"
-    assert out["body"] == {"id": "p", "body": "无变量的正文", "size": "1536x864",
-                           "profile": "fluxbox"}, \
-        "待用位带记录 id、正文、画幅（比例 → 像素档）与档案"
-    assert out["size"] == "1024x1024" and out["profile"] == "", \
-        "提示词视图不替素材库写面板状态（落面板归素材库路由入口）"
-    assert out["pick"] == "", "挑中即退出挑选模式（下次进提示词视图不再「点整行=用这条」）"
-    assert out["matCalls"] == [], "提示词视图不调素材库的函数（开面板/填框归素材库路由入口）"
-
-
-def test_material_enter_consumes_carrier_and_fills_gen_panel() -> None:
-    """§4.7 入口一的另一半（素材库侧）：路由入口读到待用位 → 载媒体子文件 → 开面板填框。
-
-    走的是真 `VAPI.material.enter`：prompts 跳 `#material` 后就是它（此时骨架已注入）。
-    顺带验两件容易漏的：旧预览与在途请求作废（换了正文，上一张图不再对应）；
-    叠放同列的抽屉/综合面板收掉（与「AI 生成图」入口同一手势）。记下记录 id/原文与
-    画幅/档案（记录没指定档案时置空 → 落到 media_default，不沿用面板上次选的）。
-    """
-    out = _run_material(r"""
-const parts=[]; global.matPart=(n)=>{parts.push(n);return Promise.resolve();};
-global.state={settings:{ai:{media:{profiles:{fluxbox:{model:'M',configured:true},pencil:{model:'P',configured:true}},default:'pencil'}}},
-  gen:{size:'1024x1024',profile:'pencil',st:'',err:'',
-       pv:{preview_id:'fedcba9876543210',url:'/api/media/preview?id=fedcba9876543210',model:'M',provider:'P'}}};
-global.state.gen.fromLib={id:'shan-shui',body:'一条挑来的正文',size:'1536x1024',profile:'fluxbox'};
-el('mat-drawer').hidden=false; el('syn-panel').hidden=false;   // 离开素材库前留着开的
-api.arm(); const n0=api.gen().n;                               // 一条在途的旧请求
-(async()=>{
-  await api.enter({params:new Map()});                         // #material 的路由入口
-  const first={pid:state.gen.pid,pbody:state.gen.pbody,profile:state.gen.profile,size:state.gen.size,
-    chips:QA('.gen-cfg .chip').map(c=>c.classList.contains('is-active'))};
-  // 记录没指定档案/画幅：面板不沿用上次的（fluxbox / 1536x1024），落到 media_default 与缺省档
-  state.gen.fromLib={id:'no-prof',body:'没指定档案的正文',size:'',profile:''};
-  await api.enter({params:new Map()});
-  const g=api.gen();
-  console.log(JSON.stringify({parts:parts,body:el('gen-prompt').value,fromLib:state.gen.fromLib,
-    panel:el('gen-panel').hidden,drawer:el('mat-drawer').hidden,syn:el('syn-panel').hidden,
-    result:el('gen-result').innerHTML,st:state.gen.st,pv:state.gen.pv,
-    chips:QA('.gen-cfg .chip').map(c=>c.classList.contains('is-active')),
-    profile:state.gen.profile,options:el('gen-profile').innerHTML,first:first,
-    second:{pid:state.gen.pid,pbody:state.gen.pbody,profile:state.gen.profile,size:state.gen.size},
-    nBumped:g.n===n0+2,aborted:g.ab.signal.aborted}));
-})();
-""")
-    assert out["parts"] == ["media", "media"], "入口自己经 matPart 载媒体子文件（gFromLib 在那里）"
-    assert out["first"] == {"pid": "shan-shui", "pbody": "一条挑来的正文", "profile": "fluxbox",
-                            "size": "1536x1024", "chips": [False, True]}, \
-        "记下记录 id/原文；记录的档案与画幅落到面板（3:2 芯片亮）"
-    assert out["body"] == "没指定档案的正文", "挑来的正文填进画面描述"
-    assert out["fromLib"] is None, "待用位用完即清（下次进素材库不再重放）"
-    assert out["second"]["profile"] == "pencil" and out["second"]["size"] == "1024x1024", \
-        "记录没指定档案 → 落到 media_default（与「使用」同口径）；没给画幅 → 面板原值"
-    assert out["panel"] is False, "生成面板打开"
-    assert out["drawer"] is True and out["syn"] is True, "叠放同列的抽屉/综合面板收掉"
-    assert out["result"] == "" and out["pv"] is None and out["st"] == "", \
-        "换了正文，旧预览不再挂着（否则「存为素材」存的是上一条提示词的图）"
-    assert out["chips"] == [True, False], "画幅芯片跟着记录没给画幅时的面板原值（1:1）走"
-    assert out["profile"] == "pencil" and 'value="pencil" selected' in out["options"], \
-        "档案下拉选中落到的 media_default"
-    assert out["nBumped"] is True and out["aborted"] is True, \
-        "在途的旧请求作废（序号守卫 + 取消），迟到响应不会盖掉新正文"
-
-
-def test_material_enter_without_carrier_keeps_panel_closed_and_media_lazy() -> None:
-    """没有待用位时路由入口不多做事：不载媒体子文件（首触才载的不变量）、面板仍关。"""
-    out = _run_material(r"""
-const parts=[]; global.matPart=(n)=>{parts.push(n);return Promise.resolve();};
-global.state={settings:{ai:{media:{profiles:{}}}},gen:{size:'1024x1024',profile:''}};
-(async()=>{
-  await api.enter({params:new Map()});
-  console.log(JSON.stringify({parts:parts,panel:el('gen-panel').hidden,body:el('gen-prompt').value}));
-})();
-""")
-    assert out["parts"] == [], "普通进入素材库不该为了生成面板预载媒体子文件"
-    assert out["panel"] is True and out["body"] == "", "面板照旧关着，描述框不被改写"
-
-
-def test_gen_to_lib_posts_preview_and_offers_jump_to_new_prompt() -> None:
-    """§4.7 入口二：预览图下「存为提示词」→ prompt_from_preview → 可跳转的成功提示。
-
-    在途防重（按钮置灰到请求结束）；失败给可读原因且不带跳转。
-    """
-    out = _run_material(r"""
-let posts=[],toasts=[],hash='';
-global.postJSON=async(p,b)=>{posts.push([p,b]);return {ok:true,id:'shan-shui-7f3a',version:1};};
-global.toast=(m,k,a)=>toasts.push({m:m,k:k,label:a?a.label:null,fn:a?a.fn:null});
-global.location={set hash(v){hash=v;},get hash(){return hash;}};
-global.state={settings:{ai:{media:{profiles:{fluxbox:{model:'M',configured:true}},default:'fluxbox'}}},
-  gen:{size:'1024x1024',profile:'fluxbox',st:'',pv:{preview_id:'0123456789abcdef',
-    url:'/api/media/preview?id=0123456789abcdef',model:'M',provider:'P'}}};
-(async()=>{
-  api.gPaint();
-  const btn=el('gen-tolib');
-  const underPreview=!!el('gen-result').querySelector('img')&&btn.textContent==='存为提示词';
-  btn.onclick();                       // 浏览器里置灰的按钮不再派发，所以只点一次
-  const midDisabled=btn.disabled;
-  await tick(); await tick();
-  const ok=toasts[toasts.length-1]; ok.fn();          // 点「去提示词库」
-  const after=hash;
-  global.postJSON=async()=>{throw Error('预览已过期，请重新生成');};
-  el('gen-tolib').onclick(); await tick(); await tick();
-  const bad=toasts[toasts.length-1];
-  console.log(JSON.stringify({underPreview:underPreview,posts:posts,midDisabled:midDisabled,
-    ok:{m:ok.m,k:ok.k,label:ok.label},jump:after,
-    bad:{m:bad.m,k:bad.k,label:bad.label},reEnabled:el('gen-tolib').disabled===false}));
-})();
-""")
-    assert out["underPreview"] is True, "「存为提示词」挂在预览图下（与存为素材/重新生成同排）"
-    assert out["posts"] == [["/api/action/prompt_from_preview",
-                             {"preview_id": "0123456789abcdef", "confirm": True}]], out["posts"]
-    assert out["midDisabled"] is True, "在途防重：请求结束前按钮置灰"
-    assert out["ok"]["k"] == "success" and "shan-shui-7f3a" in out["ok"]["m"], out["ok"]
-    assert out["ok"]["label"] == "去提示词库", "成功提示带跳转动作"
-    assert out["jump"] == "#prompts?pick=shan-shui-7f3a", "跳过去落在刚存的那条上"
-    assert out["bad"]["k"] == "error" and "预览已过期" in out["bad"]["m"], out["bad"]
-    assert out["bad"]["label"] is None, "失败提示不带跳转"
-    assert out["reEnabled"] is True, "失败后按钮恢复可点"
+    assert out["sel"] == "b" and out["rec"] == "b", "直接选中该记录"
+    assert out["slots"] == 1 and out["focus"] == "主题", "填值表单在眼前：焦点在第一个空槽"
+    assert out["toasts"] == [], "不再弹「先去右侧使用填值」"
 
 
 # ── W2 评审修正（2026-11-30，端到端场景 6）：负向提示的一句说明 ──────
@@ -2022,27 +1894,27 @@ def test_use_panel_slot_names_with_html_special_chars_work() -> None:
     data-pvslot 的原名永远对不上。现在在原文上切分；垫片也换成真 esc + 实体解码。
     """
     names = ["R&D team", "Q&A", "a<b", 'say "hi"', "it's"]
-    out = _run(r"""
+    out = _run(_MG_STUB + r"""
 const names=["R&D team","Q&A","a<b",'say "hi"',"it's"];
 const body=names.map(n=>'{{'+n+'}}').join('，');
 const rec=mkRec('a','A',body); rec.slots={}; names.forEach(n=>{rec.slots[n]={label:n};});
 api.PM.sel='a'; api.pe(rec);
 const fieldNames=QA('#pm-use-body [data-pvslot]').map(x=>x.getAttribute('data-pvslot'));
-let posted=0,lastBody=null;
-global.postJSON=async(p,b)=>{posted++;lastBody=b;
-  return {url:'/api/media/preview?id=0123456789abcdef',model:'M'};};
+let posted=0;
+global.postJSON=async(p,b)=>{posted++;return {url:'/api/media/preview?id=0123456789abcdef',model:'M'};};
 global.getJSON=async(p)=>({record:rec,negative_policy:{send:false,hint:''}});
+mgStub();
 (async()=>{
-  await api.pg();                       // 留空提交
+  await api.pmGen();                       // 留空提交
   const errTxt=el('pm-use-body').querySelector('.pm-err').textContent;
   const invalid=QA('#pm-use-body [data-pvslot]').map(x=>x.getAttribute('aria-invalid'));
   const focus=document.activeElement&&document.activeElement.getAttribute('data-pvslot');
   QA('#pm-use-body [data-pvslot]').forEach((x,i)=>{x.value='值'+i;api.pvTyped({target:x});});
   // 顺序取 innerHTML（垫片的 textContent 把文本节点排在子元素之前，不保留交错顺序）
   const rendered=el('pm-render').innerHTML;
-  await api.pg();                       // 填值后提交
+  await api.pmGen(); await tick();         // 填值后交给共享块
   console.log(JSON.stringify({fieldNames:fieldNames,errTxt:errTxt,invalid:invalid,focus:focus,
-    rendered:rendered,posted:posted,values:lastBody.values,
+    rendered:rendered,posted:posted,values:__mgLog.mount[0].values,genClicked:__mgLog.gen,
     stillInvalid:QA('#pm-use-body [aria-invalid]').length}));
 })();
 """)
@@ -2053,8 +1925,9 @@ global.getJSON=async(p)=>({record:rec,negative_policy:{send:false,hint:''}});
     assert out["rendered"] == "".join(
         f'<span class="pm-slot">值{i}</span>' + ("，" if i < 4 else "") for i in range(5)
     ), "预览块按原名替换，文本段原位保留"
-    assert out["posted"] == 1 and out["values"] == {n: f"值{i}" for i, n in enumerate(names)}, \
-        "第一次留空不发请求；填值后 values 的键是原名"
+    assert out["posted"] == 0 and out["values"] == {n: f"值{i}" for i, n in enumerate(names)}, \
+        "第一次留空不交接；填值后交给共享块的 values 键是原名（请求由共享块发）"
+    assert out["genClicked"] == 1, "交接后共享面板的「生成」被点了一次"
     assert out["stillInvalid"] == 0, "通过后红框清掉"
 
 
@@ -2066,7 +1939,7 @@ rec.slots={'主题':{label:'文章主题'}};
 api.PM.sel='a'; api.pe(rec);
 let posted=0; global.postJSON=async()=>{posted++;return {};};
 (async()=>{
-  await api.pg();
+  await api.pmGen();
   const err=el('pm-use-body').querySelector('.pm-err');
   console.log(JSON.stringify({posted:posted,err:err?err.textContent:'',
     fields:QA('#pm-use-body [data-pvslot]').length}));
@@ -2088,73 +1961,29 @@ console.log(JSON.stringify({m1:m1,m2:m2,m3:m3}));
     assert out == {"m1": "FLUX.1-schnell", "m2": "P", "m3": "未配置媒体档案"}
 
 
-def test_use_panel_preview_caption_has_model_and_size() -> None:
-    """§4.5：图下一行标注模型与画幅——画幅来自 generate_image 出参（此前恒为空）。"""
-    out = _run(r"""
-let n=0; global.postJSON=async()=>{n++;return n===1
-  ?{url:'/api/media/preview?id=0123456789abcdef',model:'M',size:'1536x864'}
-  :{url:'/api/media/preview?id=0123456789abcdef',model:'M'};};
-global.getJSON=async(p)=>({record:api.PM.rec,negative_policy:{send:false,hint:''}});
-const rec=mkRec('a','A','没有变量'); api.PM.sel='a'; api.pe(rec);
-(async()=>{
-  await api.pg(); const c1=el('pm-use-body').querySelector('figcaption');
-  const first={tag:c1.tag,txt:c1.textContent};
-  api.PV.img=null; await api.pg();
-  console.log(JSON.stringify({first:first,second:el('pm-use-body').querySelector('figcaption').textContent}));
-})();
-""")
-    assert out["first"] == {"tag": "figcaption", "txt": "M · 1536x864"}
-    assert out["second"] == "M", "出参没有 size 时不留悬空的分隔符"
-
-
-def test_padr_in_flight_guard_blocks_double_submit() -> None:
-    """评审：提示词视图「存为素材」无在途防重——连点只发一次，在途时按钮置灰。"""
-    out = _run(r"""
-let posts=[],release=null;
-global.postJSON=(p,b)=>{
-  if(p==='/api/action/adopt_generated'){posts.push(b);
-    return new Promise(r=>{release=()=>r({ok:true,dedup:false});});}
-  return Promise.resolve({url:'/api/media/preview?id=0123456789abcdef',model:'M',size:''});};
-global.getJSON=async(p)=>({record:api.PM.rec,negative_policy:{send:false,hint:''}});
-const rec=mkRec('a','A','没有变量'); api.PM.sel='a'; api.pe(rec);
-(async()=>{
-  await api.pg();                          // 先出预览（走真链路）
-  const p1=api.padr(),p2=api.padr();      // 连点
-  const mid={posts:posts.length,disabled:el('pm-adopt').disabled};
-  release(); await p1; await p2; await tick();
-  console.log(JSON.stringify({mid:mid,total:posts.length,
-    adoptBtnGone:!el('pm-adopt'),genBtnBack:!!el('pm-gen')}));
-})();
-""")
-    assert out["mid"] == {"posts": 1, "disabled": True}, "第二次点击被挡下；在途时按钮置灰"
-    assert out["total"] == 1
-    assert out["adoptBtnGone"] is True and out["genBtnBack"] is True, \
-        "成功后清预览（回到「生成预览」）"
-
-
 def test_usage_tab_refreshes_after_generate_and_adopt() -> None:
     """§4.4：生成/采纳后重拉记录——用法页数字、按版本拆行与最近使用时间跟着动；
-    编辑器表单不重绘（未保存的改动还在）。"""
-    out = _run(r"""
+    编辑器表单不重绘（未保存的改动还在）。C5 起生成/采纳在共享块，经 onGen/onAdopt 钩子回到这里。"""
+    out = _run(_MG_STUB + r"""
 let gets=[];
 const rec=mkRec('a','A','没有变量',{stats:{previewed:0,adopted:0,last_used_at:'',versions:{}}});
 let fresh=null;
-global.getJSON=async(p)=>{gets.push(p);return {record:fresh,negative_policy:{send:false,hint:''}};};
-global.postJSON=async(p)=>p==='/api/action/generate_image'
-  ?{url:'/api/media/preview?id=0123456789abcdef',model:'M',size:'1024x1024'}:{ok:true};
+global.getJSON=async(p)=>{if(p.indexOf('/api/prompt?id=')===0)gets.push(p);return {record:fresh,negative_policy:{send:false,hint:''}};};
 api.PM.sel='a'; api.pe(rec); api.tb('use');
+mgStub();
 (async()=>{
   const before=el('pm-tp-use').textContent;
   type('pm-f-body','还没保存的改动'); const bodyNode=el('pm-f-body');
   fresh=JSON.parse(JSON.stringify(rec));
   fresh.stats={previewed:1,adopted:0,last_used_at:'2026-11-30T12:00:00',
     versions:{'1':{previewed:1,adopted:0}}};
-  await api.pg();
+  await api.pmGen(); await tick();
+  await __mgLog.mount[0].onGen({});      // 共享块：图已生成（钩子回的重拉 Promise）
   const afterGen=el('pm-tp-use').textContent;
   fresh=JSON.parse(JSON.stringify(rec));
   fresh.stats={previewed:1,adopted:1,last_used_at:'2026-11-30T12:01:00',
     versions:{'1':{previewed:1,adopted:1}}};
-  await api.padr();
+  await __mgLog.mount[0].onAdopt({id:'m1'});   // 共享块：素材已入库
   console.log(JSON.stringify({before:before,afterGen:afterGen,
     afterAdopt:el('pm-tp-use').textContent,gets:gets.length,
     formKept:el('pm-f-body')===bodyNode&&el('pm-f-body').value,adopted:api.PM.rec.stats.adopted}));
@@ -2179,68 +2008,6 @@ api.PM.sel='a'; api.pe(rec); api.tb('use');
 console.log(JSON.stringify({rows:QA('#pm-tp-use .pm-vrow').map(r=>r.textContent)}));
 """)
     assert out["rows"] == ["v3预览 1 · 采纳 0", "v1预览 4 · 采纳 2"], "v2 没用过不列；新版本在前"
-
-
-def test_gen_go_uses_record_path_until_text_is_edited() -> None:
-    """评审：素材库挑自库里的提示词 → 带 prompt_id 发（统计/溯源/负向挂在记录上）；
-    改过正文就是手写生成；空文本不发。"""
-    out = _run_material(r"""
-let sent=[];
-global.fetch=(url,opt)=>{sent.push(JSON.parse(opt.body));return new Promise(()=>{});};   // 挂起：只看请求体
-global.state={settings:{ai:{media:{profiles:{fluxbox:{model:'M',configured:true}},default:'fluxbox'}}},
-  gen:{size:'1536x1024',profile:'fluxbox',st:'',pid:'shan-shui',pbody:'一条挑来的正文'}};
-el('gen-prompt').value='一条挑来的正文'; api.gGo();
-el('gen-prompt').value='改过的正文'; api.gGo();
-el('gen-prompt').value=''; const before=sent.length; api.gGo();
-console.log(JSON.stringify({sent:sent,emptyNoPost:sent.length===before}));
-""")
-    assert out["sent"][0] == {"prompt_id": "shan-shui", "values": {}, "size": "1536x1024",
-                              "confirm": True, "profile": "fluxbox"}
-    assert out["sent"][1] == {"prompt": "改过的正文", "size": "1536x1024",
-                              "confirm": True, "profile": "fluxbox"}
-    assert out["emptyNoPost"] is True and len(out["sent"]) == 2
-
-
-def test_gen_adopt_in_flight_guard_blocks_double_submit() -> None:
-    """评审：素材库「存为素材」连点只发一次；在途时按钮置灰；成功后清预览。"""
-    out = _run_material(r"""
-let posts=[],release=null;
-global.postJSON=(p,b)=>{posts.push([p,b]);
-  return new Promise(r=>{release=()=>r({ok:true,dedup:false});});};
-global.toast=()=>{};
-global.state={settings:{ai:{media:{profiles:{fluxbox:{model:'M',configured:true}},default:'fluxbox'}}},
-  gen:{size:'1024x1024',profile:'fluxbox',st:'',pv:{preview_id:'0123456789abcdef',url:'/x',model:'M',provider:'P'}}};
-api.gPaint();
-(async()=>{
-  el('gen-ok').onclick(); el('gen-ok').onclick();        // 连点
-  const mid={posts:posts.length,disabled:el('gen-ok').disabled};
-  release(); await tick(); await tick();
-  console.log(JSON.stringify({mid:mid,total:posts.length,pv:state.gen.pv,ad:state.gen.ad||0}));
-})();
-""")
-    assert out["mid"] == {"posts": 1, "disabled": True}, out
-    assert out["total"] == 1 and out["pv"] is None and out["ad"] == 0
-
-
-def test_gen_to_lib_existing_prompt_is_not_duplicated() -> None:
-    """评审：预览来自库里的记录时，「存为提示词」回已有记录（existing）——不建重复的 history。"""
-    out = _run_material(r"""
-let posts=[],toasts=[],hash='';
-global.postJSON=async(p,b)=>{posts.push(b);
-  return {ok:true,id:'shan-shui',version:2,title:'山水',existing:true};};
-global.toast=(m,k,a)=>toasts.push({m:m,k:k,label:a?a.label:null,fn:a?a.fn:null});
-global.location={set hash(v){hash=v;},get hash(){return hash;}};
-global.state={settings:{ai:{media:{profiles:{fluxbox:{model:'M',configured:true}},default:'fluxbox'}}},
-  gen:{size:'1024x1024',profile:'fluxbox',st:'',pv:{preview_id:'0123456789abcdef',
-    url:'/api/media/preview?id=0123456789abcdef',model:'M',provider:'P'}}};
-(async()=>{
-  api.gPaint(); el('gen-tolib').onclick(); await tick(); await tick();
-  toasts[0].fn();
-  console.log(JSON.stringify({m:toasts[0].m,k:toasts[0].k,label:toasts[0].label,jump:hash,posts:posts}));
-})();
-""")
-    assert out["m"] == "已在提示词库里：山水" and out["k"] == "success"
-    assert out["label"] == "去提示词库" and out["jump"] == "#prompts?pick=shan-shui"
 
 
 def test_material_drawer_shows_prompt_provenance_for_library_generated_image() -> None:
@@ -2270,128 +2037,27 @@ console.log(JSON.stringify({fromLib:fromLib,
 # ── 第二轮独立评审修正（2026-11-30）：注入面 / 画幅 / busy 卡死 / 尾空白 / 取消选中 / 原型键 ──
 
 
-def test_list_aria_label_escapes_title_in_both_modes() -> None:
-    """列表项的 aria-label 两个分支都转义标题（评审 R2-1）。
+def test_list_aria_label_escapes_title() -> None:
+    """列表项的 aria-label 转义标题（评审 R2-1）。
 
     缺陷现场：非挑选模式直接拼未转义的 r.title，标题 `x"><img …>` 会让列表里真的
-    出现一个 <img> 节点（标题可来自「存为提示词」对 AI 生成预览的回填）。
+    出现一个 <img> 节点。C5 起跳页式挑选模式（§4.7 ?gen=1）随共享块就地选库退役，
+    只剩普通浏览一种模式。
     """
     payload = 'x"><img src=x onerror=alert(1)>'
     out = _run(r"""
 const title=%s;
-api.PM.loaded=true; api.PM.fail=''; api.PM.pick='';
+api.PM.loaded=true; api.PM.fail='';
 api.PM.items=[{id:'t1',kind:'image',title:title,starred:false,tags:[],version:1,stats:{},updated_at:'',excerpt:''}];
 api.pl();
-const browse={html:el('pm-list').innerHTML,
-  label:el('pm-list').querySelector('[data-pid]').getAttribute('aria-label')};
-api.PM.pick='1'; api.pl();
-const pick={html:el('pm-list').innerHTML,
-  label:el('pm-list').querySelector('[data-pid]').getAttribute('aria-label')};
-api.PM.pick='';
-console.log(JSON.stringify({browse:browse,pick:pick,title:title}));
+console.log(JSON.stringify({html:el('pm-list').innerHTML,
+  label:el('pm-list').querySelector('[data-pid]').getAttribute('aria-label')}));
 """ % json.dumps(payload, ensure_ascii=False))
     esc = (payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
            .replace('"', "&quot;"))
-    for mode, expect in (("browse", payload), ("pick", f"用「{payload}」生成")):
-        assert "<img" not in out[mode]["html"], f"{mode} 分支把标题当标签解析了"
-        assert out[mode]["label"] == expect, out[mode]["label"]
-    assert 'aria-label="' + esc + '"' in out["browse"]["html"], "普通模式：label 转义后写进属性"
-    assert 'aria-label="用「' + esc + '」生成"' in out["pick"]["html"], "挑选模式：同一份转义"
-
-
-def test_lib_pixel_size_is_kept_not_forced_to_default() -> None:
-    """评审 R2-2：回填记录的 params.size 是像素串——挑进素材库不能被静默改成 1:1。"""
-    out = _run(r"""
-if(!global.state.gen)global.state.gen={size:'1024x1024',profile:''};
-let hash='';
-global.location={set hash(v){hash=v;},get hash(){return hash;}};
-global.getJSON=async(p)=>({record:mkRec('px','PX','像素画幅',{params:{size:'1536x1024',profile:'qwen-box'}})});
-api.PM.pick='1';
-(async()=>{ await api.applyFromLib('px');
-  const px=JSON.parse(JSON.stringify(state.gen.fromLib));
-  global.getJSON=async(p)=>({record:mkRec('ratio','R','比例画幅',{params:{size:'16:9'}})});
-  await api.applyFromLib('ratio');
-  const ratio=JSON.parse(JSON.stringify(state.gen.fromLib));
-  global.getJSON=async(p)=>({record:mkRec('junk','J','表外',{params:{size:'4:3'}})});
-  await api.applyFromLib('junk');
-  const junk=JSON.parse(JSON.stringify(state.gen.fromLib));
-  console.log(JSON.stringify({px:px,ratio:ratio,junk:junk}));
-})();
-""")
-    assert out["px"]["size"] == "1536x1024", "像素画幅原样带过（否则请求 size 覆盖记录默认）"
-    assert out["ratio"]["size"] == "1536x864", "比例仍查表"
-    assert out["junk"]["size"] == "", "表外取值置空（由素材库入口落到缺省档），不原样发"
-
-
-def test_generate_busy_clears_when_list_reload_advances_nav_generation() -> None:
-    """评审 R2-3：生成在途时列表重载/星标推进 PM.gen，响应到达仍要收尾（busy 不能卡死）。
-
-    缺陷现场：守卫用 PM.gen（记录导航代际），点一次星标就会让本记录的有效响应早退、
-    PV.busy 停在 1，面板永远「正在生成」且后续点击零请求。
-    """
-    out = _run(r"""
-const rec=mkRec('a','A','没有变量的正文');
-const items=[{id:'a',kind:'image',title:'A',starred:false,tags:[],version:1,
-  stats:{},updated_at:'',excerpt:'x',slots:[]}];
-global.getJSON=async function(p){
-  if(p.indexOf('/api/prompts?')===0)return {items:items,total:1};
-  return {record:rec,negative_policy:{send:false,hint:''}};
-};
-let release=null, posts=0;
-global.postJSON=function(p,b){
-  if(p==='/api/action/generate_image'){posts++;
-    return new Promise(function(r){release=function(){
-      r({url:'/api/media/preview?id=0123456789abcdef',model:'M',size:'1024x1024'});};});}
-  return Promise.resolve({ok:true});
-};
-const guard=setTimeout(function(){      // 兜底：不让用例无声挂死（没跑到末尾就显式报错）
-  console.log(JSON.stringify({stalled:true,busy:api.PV.busy,
-    stars:QA('#pm-list [data-pstar]').length}));
-},3000);
-(async function(){
-  await VAPI.prompts.enter({params:new URLSearchParams('')});
-  const p=api.pg();
-  fire(QA('#pm-list [data-pstar]')[0],'click');            // 星标 → ld → op → ++PM.gen
-  await tick(); await tick(); await tick();
-  const mid={busy:api.PV.busy,html:el('pm-use-body').innerHTML.indexOf('正在生成')>=0};
-  release(); await p; await tick(); await tick();
-  const done={busy:api.PV.busy,img:el('pm-use-body').innerHTML.indexOf('<img')>=0,
-    gen:el('pm-use-body').innerHTML.indexOf('pm-gen')>=0};
-  const before=posts; api.pg();   // 不 await：请求体同步发出，响应由替身挂着
-  clearTimeout(guard);            // 最后那次请求故意挂着（只验「又能发出去」）
-  console.log(JSON.stringify({mid:mid,done:done,regen:posts-before}));
-})().catch(function(e){clearTimeout(guard);console.log(JSON.stringify({threw:String(e)}));});
-""")
-    assert "stalled" not in out and "threw" not in out, out
-    assert out["mid"]["busy"] == 1 and out["mid"]["html"] is True, "在途时确实是进行中态"
-    assert out["done"] == {"busy": 0, "img": True, "gen": False}, (
-        "响应到达就收尾：busy 复位、出图、回到存为素材/重新生成"
-    )
-    assert out["regen"] == 1, "之后还能再生成（不被 busy 挡住）"
-
-
-def test_gen_go_uses_record_path_for_body_with_trailing_whitespace() -> None:
-    """评审 R2-4：保存路径不 strip 正文，带尾空白的记录挑进素材库后必须仍走记录路径。
-
-    缺陷现场：textarea 读回的值是 trim 过的，与记录正文原文直接比较永不相等 → 静默
-    落回手写路径（不计统计、无溯源、绕过记录级负向）。
-    """
-    out = _run_material(r"""
-let sent=[];
-global.fetch=(url,opt)=>{sent.push(JSON.parse(opt.body));return new Promise(()=>{});};
-global.state={settings:{ai:{media:{profiles:{q:{model:'Q'}},default:'q'}}},
-  gen:{size:'1024x1024',profile:'',st:''}};
-global.state.gen.fromLib={id:'nl',body:'霓虹城市夜景\n',size:'1536x1024',profile:'q'};
-(async()=>{
-  await api.enter({params:new Map()});
-  const shown=el('gen-prompt').value;
-  api.gGo();
-  console.log(JSON.stringify({shown:shown,sent:sent[0]}));
-})();
-""")
-    assert out["sent"]["prompt_id"] == "nl", "尾空白不影响「没改过」的判定"
-    assert out["sent"] == {"prompt_id": "nl", "values": {}, "size": "1536x1024",
-                           "confirm": True, "profile": "q"}
+    assert "<img" not in out["html"], "把标题当标签解析了"
+    assert out["label"] == payload, out["label"]
+    assert 'aria-label="' + esc + '"' in out["html"], "label 转义后写进属性"
 
 
 def test_deselect_clears_use_panel_and_model_name() -> None:
@@ -2423,7 +2089,7 @@ let posted=0; global.postJSON=async()=>{posted++;
 (async()=>{
   const miss=api.pvRender().miss;
   const rendered=api.pvRender().h;
-  await api.pg();
+  await api.pmGen();
   console.log(JSON.stringify({miss:miss,rendered:rendered,posted:posted,
     err:(el('pm-use-body').querySelector('.pm-err')||{}).textContent||''}));
 })();

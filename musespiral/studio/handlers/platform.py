@@ -43,6 +43,7 @@ from ...infra.sources import url_fetch
 from ...jobs.runner import JobFailure, JobRunner
 from ..media_actions import (  # G1 文生图（2026-11-17 调研 §四/§七）：三动作
     _action_adopt_generated,
+    _action_edit_image,  # 闭环收口 C2（2026-12-01 §10.1）：指令修图（同步，不建 job）
     _action_generate_image,
     _action_media_verify,
     _action_prompt_from_preview,  # W2（2026-11-30 契约 §6.1）：预览 → 提示词记录
@@ -463,6 +464,7 @@ ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = 
     "/api/action/status": _action_status,
     "/api/action/fetch": _action_fetch,  # §十七 F21：微信文章 URL 抓取草稿
     "/api/action/generate_image": _action_generate_image,  # G1：文生图预览（同步零落盘，A-2 临时文件）
+    "/api/action/edit_image": _action_edit_image,  # 闭环收口 C2：指令修图预览（同步不建 job；版本树读面在 routing.py）
     "/api/action/adopt_generated": _action_adopt_generated,  # G1：人工采纳（搬正+tEXt+落库，唯一写面）
     "/api/action/media_verify": _action_media_verify,  # G1 A-4：连接验证（health 三态回写）
     "/api/action/pipeline": _action_pipeline,  # E1：一键金路径 → job（kind=pipeline；服务落地前可读降级）

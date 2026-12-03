@@ -450,6 +450,12 @@ CONTRACT_GET_EXACT = {
     # 路由（ids 走 query）。本批后端先行：前端入口随 W4 前端批接线时再登记进
     # test_studio_ui.CONTRACT_PATHS。GET 58→59。
     "/api/prompts/export",
+    # 闭环收口 C2（2026-12-01，正典=《musespiral-闭环收口-功能与后端设计-2026-12-01》
+    # §7.3/§10.1）：预览版本树读面——?id=<preview_id|material_id> 按根汇总未过期
+    # 节点（纯读；已采纳节点以 adopted+material_id 呈现）。精确路由（id 走 query）。
+    # 本批后端先行：前端入口随 C4/C5 前端批接线时再登记进 test_studio_ui.CONTRACT_PATHS
+    # （该集=前端字面量集合，等值断言）。GET 59→60。
+    "/api/media/preview/tree",
 }
 CONTRACT_POST_EXACT = {
     # §3.1 既有 27 条
@@ -638,6 +644,17 @@ CONTRACT_POST_EXACT = {
     # 形参错 400。POST 97→99、GET +1（/api/prompts/export）。
     "/api/action/prompt_import",
     "/api/action/prompt_seed",
+    # 闭环收口 C2（2026-12-01，正典=《musespiral-闭环收口-功能与后端设计-2026-12-01》
+    # §7.2/§10.1）：指令修图预览——{prompt, base, prompt_id?, values?, size?,
+    # aspect_ratio?, seed?, profile?}；同步、不建 job（与「预览不建 job」同一裁决，
+    # jobs/store.KINDS 零新增）；形参错 400，MediaGenError → 200+ok:false。
+    # POST 99→100。
+    "/api/action/edit_image",
+    # 闭环收口 C3（2026-12-01，正典=《musespiral-闭环收口-功能与后端设计-2026-12-01》
+    # §6.1/§10.1）：应用 AI 改写稿 / 修复稿到原文正文——{confirm, article, source,
+    # scope?, selected?}；同步文件操作、不建 job（jobs/store.KINDS 零新增）；形参错 /
+    # 选段找不到或不唯一 400，文章或产物不存在 404。POST 100→101。
+    "/api/article/apply",
 }
 
 

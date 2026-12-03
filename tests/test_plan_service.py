@@ -159,6 +159,23 @@ def test_wip_counts_and_scan_filters(env: dict[str, Path]) -> None:
     assert "变体篇" not in text and "配对笔记" not in text and "隐藏篇" not in text
 
 
+def test_scan_excludes_quality_fix_preview_same_as_studio_queue(env: dict[str, Path]) -> None:
+    """质量环修复稿 <stem>.quality_fix.md 与 Studio 队列同口径剔除（闭环收口 C1 §6.3）。
+
+    缺陷现场：plan_service 自带一份 _DERIVED_SUFFIXES 副本（注释自称「与 studio
+    队列剔除口径同源」）却漏了 .quality_fix.md——修复稿带完整 frontmatter（含
+    title），会作为重复条目进 plan CLI 与 Studio 排期周历。
+    """
+    from musespiral.studio import scan
+
+    _article(env["root"], "looped.md", title="待修稿")
+    _article(env["root"], "looped.quality_fix.md", title="待修稿")  # 修复稿沿袭原文 frontmatter
+    names = [p.name for p in plan_service._iter_articles(env["root"])]
+    assert names == ["looped.md"]
+    assert names == [p.name for p in scan._iter_article_files(env["root"])]  # 两处剔除集同源
+    assert "在制品（draft+reviewed）1" in plan_service.render_week(today=TODAY)  # 不多计一篇
+
+
 def test_bad_frontmatter_and_missing_root_tolerated(env: dict[str, Path]) -> None:
     """坏 frontmatter 文章跳过；root 整体缺失也能渲染空周历不报错。"""
     (env["root"] / "broken.md").write_text(

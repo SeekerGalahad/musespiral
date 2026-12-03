@@ -41,6 +41,13 @@
     W4 导入导出与起步模板（2026-11-30，契约 §6.1）：本表 +2（prompt_import /
     prompt_seed，执行体同在 media_prompt_actions.py）；POST 97→99、GET +1
     （/api/prompts/export，58→59）。
+    闭环收口 C2（2026-12-01，正典=《musespiral-闭环收口-功能与后端设计-2026-12-01》
+    §10.1）：本表 +1（edit_image，执行体在 media_actions.py，同经 platform.ROUTES
+    合并；修图与采纳都是同步动作，**不新增 job kind**）；POST 99→100、GET +1
+    （/api/media/preview/tree，59→60）。
+    闭环收口 C3（2026-12-01，正典同上 §6.1/§10.1）：本表 +1（article/apply，执行体在
+    edit_actions.py，经 article.ROUTES 合并；应用改写稿是同步文件操作，**不新增 job kind**）；
+    POST 100→101。
 """
 from __future__ import annotations
 

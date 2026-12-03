@@ -537,6 +537,44 @@ def load_view_css() -> dict[str, bytes]:
     return css_views
 
 
+# ── 闭环收口 C4（2026-12-01）共享产物（前端设计 §2.2/§7.3）──────────────
+# 共享块**不属于任何视图**：不进 EXPECTED_SUBVIEWS、不进 ui.js 的 // @view 标记、
+# 也不进壳的引用清单（壳引用被 test_studio_ui 锁为 core.css/core.js/src/main.js 三条——
+# 首屏不背共享块字节）。装载由 core.js 的 mgLoad() 按需拉（幂等 Promise，css 先于 js）。
+# 注入顺序（设计 §7.3-1「共享块在视图块之前、在 core.js 之后」）是**运行时**顺序，
+# 由两段接线共同保证：① core.js 首屏先就绪（共享块依赖 core 的 esc/toast/getJSON/I/state）；
+# ② 共享块 css→js 就绪后，视图块的接线代码（await mgLoad() 之后）才碰 MG.mount。
+# build 期只登记产物清单、档位与存在性（共享产物是手写 checked-in 文件，同 lineage.js/novel.js
+# 先例——不经 build 压缩，构建器只守「在册、在档、不越线」）。
+SHARED_PRODUCTS: tuple[str, ...] = ("imagegen.js", "imagegen.css", "views/article-apply.js")
+# 共享产物的注入顺序（文件名 → assets/ 相对路径）。views/article-apply.js **C5 批交付**、
+# **C6 批改为只放「应用改写模态」本体**（封面两钮/缩略图已于 C6 迁回 assets/views/article.js
+# ——设计 §7.1 的 5,000B 档只覆盖模态，见 CHANGELOG C6 条目）。缺席即装载 404——「跳过缺席」
+# 只为尚未交付的批次产物保留（当前无此类）。
+SHARED_ORDER: tuple[str, ...] = ("imagegen.css", "imagegen.js", "views/article-apply.js")
+# 共享产物的体积档（设计 §7.1；裁决⑥：imagegen.js 24,000B / imagegen.css 6,000B /
+# article-apply.js 5,000B——C6 起 article-apply.js = 应用改写模态本体，验收修复批后实测 4,707B 在档内）
+SHARED_MAX_BYTES: dict[str, int] = {
+    "imagegen.js": 24_000,
+    "imagegen.css": 6_000,
+    "views/article-apply.js": 5_000,
+}
+
+
+def shared_products() -> dict[str, bytes]:
+    """在册共享产物 → {相对路径: 字节}（按 SHARED_ORDER；缺席的跳过）。
+
+    缺席只允许「尚未交付的批次产物」（**当前无此类**：views/article-apply.js 已由 C5 批交付）——
+    已交付的共享产物缺席 = 构建期拒（防止在册却缺文件，装载时 404）。
+    """
+    out: dict[str, bytes] = {}
+    for rel in SHARED_ORDER:
+        path = ASSETS_DIR / rel
+        if path.is_file():
+            out[rel] = path.read_bytes()
+    return out
+
+
 def _inject_version(shell: bytes) -> bytes:
     """把壳内 `musespiral v<semver>` 换成本包实际 __version__（根治硬编码漂移）。
 
@@ -663,6 +701,19 @@ def build() -> Path:
     for name in sorted(css_views):
         _write_if_changed(views_js_dir / f"{name}.css",
                           render_view_css(css_views[name], name))
+    # 闭环收口 C4/C5：共享产物（生成面板 imagegen.*、文章动作 article-apply.js）——手写 checked-in
+    # 文件，build 只做「在册 + 在档」校验（越档即拒构建：体积纪律一「超了就精简，不是抬档」）。
+    # 缺席只允许尚未交付的批次产物（SHARED_ORDER 里未落地的项）；已交付却缺 = 构建期拒。
+    shared = shared_products()
+    for rel in SHARED_ORDER:
+        path = ASSETS_DIR / rel
+        if not path.is_file():
+            continue
+        size = path.stat().st_size
+        cap = SHARED_MAX_BYTES.get(rel)
+        if cap is not None and size > cap:
+            raise ValueError(
+                f"共享产物 {rel} 超出档位: {size}B > {cap}B（超档须精简，不得抬档）")
     return OUT
 
 
@@ -677,10 +728,14 @@ if __name__ == "__main__":
     html_js = sorted((ASSETS_DIR / "views").glob("*.html.js"))
     views_n = sum(p.stat().st_size for p in views_js if p not in html_js)
     html_n = sum(p.stat().st_size for p in html_js)
+    shared = shared_products()
+    shared_n = sum(len(b) for b in shared.values())
     print(f"built {path} (shell {shell_n} bytes) "
           f"+ {CORE_JS.relative_to(STUDIO_DIR)} ({js_n} bytes) "
           f"+ {CORE_CSS.relative_to(STUDIO_DIR)} ({css_n} bytes) "
           f"+ assets/views/*.js ({views_n} bytes / {len(views_js) - len(html_js)} files) "
           f"+ assets/views/*.html.js ({html_n} bytes / {len(html_js)} files) "
           f"+ assets/views/*.css ({css_n_views} bytes / {len(views_css)} files) "
-          f"= total {shell_n + js_n + css_n + views_n + html_n + css_n_views} bytes")
+          f"+ 共享产物 ({shared_n} bytes / {len(shared)} files: "
+          f"{', '.join(sorted(shared))})"
+          f" = total {shell_n + js_n + css_n + views_n + html_n + css_n_views + shared_n} bytes")

@@ -66,6 +66,38 @@ def test_pool_rolling_7_keep_5(tmp_path: Path, monkeypatch) -> None:
     assert pool == sorted(pool, key=lambda p: p.name)
 
 
+def test_pool_same_second_appends_sequence_instead_of_overwriting(tmp_path: Path, monkeypatch) -> None:
+    """验收加固（2026-12-02）：同一秒多次写回——备份名追加序号（-1、-2…），不覆盖上一份
+    （/api/article/apply 防双击失败即解禁：首个请求其实已成功而响应丢失时，同秒重试会覆盖
+    唯一一份应用前备份）。带序号的仍是池成员、字典序落在该秒内、list_backups 新→旧；同秒内
+    恢复也不覆盖被恢复的那一份。"""
+    same_second = datetime(2026, 11, 14, 9, 0, 0)
+    monkeypatch.setattr(fs, "_now", lambda: same_second)  # 时钟停在同一秒
+    art = _write_article(tmp_path)
+    names = []
+    for i in range(3):
+        art.write_text(f"v{i}", encoding="utf-8")
+        names.append(fs.backup_article(art).name)
+    assert names == [
+        "article.md.bak.20261114-090000",
+        "article.md.bak.20261114-090000-1",
+        "article.md.bak.20261114-090000-2",
+    ], names
+    pool = fs._pool_paths(art)
+    assert [p.read_text(encoding="utf-8") for p in pool] == ["v0", "v1", "v2"]  # 三份都在、按写入序
+    assert pool == sorted(pool, key=lambda p: p.name)
+    entries = fs.list_backups(art)
+    assert [e.ts for e in entries] == ["20261114-090000-2", "20261114-090000-1", "20261114-090000"]
+    # 同秒内恢复最早那份：当前版（v2）入池为新序号（-3），被恢复的那份（v0）原样保留——此前同秒撞名
+    # 会把被恢复的那份覆盖成当前版内容
+    fs.restore_backup(art, entries[-1])
+    assert art.read_text(encoding="utf-8") == "v0"
+    assert entries[-1].path.read_text(encoding="utf-8") == "v0"
+    pool = fs._pool_paths(art)
+    assert [p.name for p in pool][-1] == "article.md.bak.20261114-090000-3"
+    assert sorted(p.read_text(encoding="utf-8") for p in pool) == ["v0", "v1", "v2", "v2"]
+
+
 def test_pool_keep_env_override(tmp_path: Path, monkeypatch) -> None:
     """MUSESPIRAL_BAK_KEEP=2 → 只留 2 份；非法值回退默认 5。"""
     art = _write_article(tmp_path)

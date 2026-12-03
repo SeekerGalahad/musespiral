@@ -49,7 +49,10 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
 
 # 版本池文件名：原文档名 + ".bak." + 秒级时间戳（YYYYMMDD-HHMMSS）。
 # 时间戳定长定序——文件名字典序即时间序，排序不依赖 mtime。
-_BAK_TS_RE = re.compile(r"^\d{8}-\d{6}$")
+# 同一秒内再次写回：追加 "-N" 序号（YYYYMMDD-HHMMSS-N，N 从 1 起）而不是覆盖上一份——
+# 字典序仍落在该秒内、下一秒之前（"-N" 排在无后缀之后）；N ≥ 10 时同一秒内按字典序
+# 不再等于写入序（单人工具同一秒十次以上写回不现实，如实记录）。
+_BAK_TS_RE = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
 # 旧单版本备份名（无时间戳，F43 之前三处写回的单版本覆盖形态）
 _LEGACY_BAK_SUFFIX = ".bak"
 _DEFAULT_BAK_KEEP = 5
@@ -102,12 +105,18 @@ def _pool_paths(path: Path) -> list[Path]:
 def backup_article(path: Path) -> Path:
     """当前版整文件字节入版本池 + 滚动保留 N；返回落盘的备份路径。
 
-    命名 <name>.md.bak.<YYYYMMDD-HHMMSS>（秒级；同秒重复写回同名覆盖——
-    单人工具可接受，与旧单版本语义一致）。超出保留份数的最旧份删除；
+    命名 <name>.md.bak.<YYYYMMDD-HHMMSS>（秒级）。同秒重复写回**不再覆盖**：
+    目标名已存在时追加序号 `-1`、`-2`…（验收加固 2026-12-02——/api/article/apply 的
+    防双击失败即解禁，首个请求其实已成功而响应丢失时，同秒重试会覆盖唯一一份应用前
+    备份）。超出保留份数的最旧份删除；
     旧无时间戳 .md.bak 不在池内（不计数、不删除，读侧兼容归 restore）。
     """
     ts = _now().strftime("%Y%m%d-%H%M%S")
     dst = path.with_name(f"{path.name}.bak.{ts}")
+    seq = 0
+    while dst.exists():  # 同秒再写回：追加序号，不覆盖上一份
+        seq += 1
+        dst = path.with_name(f"{path.name}.bak.{ts}-{seq}")
     dst.write_bytes(path.read_bytes())
     pool = _pool_paths(path)
     keep = backup_keep_count()

@@ -609,6 +609,41 @@ def test_dialect_for_z_image_family(name: str) -> None:
     assert dialect.negative == dialects.SUPPORTED
 
 
+@pytest.mark.parametrize("name", [
+    # 闭环收口 P1-1（2026-12-01，闭环收口功能与后端设计 §7.1）：Kontext 两条**必须排在
+    # flux 之前**——dialect_for 按表序做前缀匹配，flux 的前缀会吃掉 flux.1-kontext*，
+    # Kontext 会被判成 FLUX 文生图方言（负向结论碰巧相同，方言键错）。
+    "black-forest-labs/FLUX.1-Kontext-pro", "FLUX.1-Kontext-pro", "flux.1-kontext-pro",
+    "black-forest-labs/FLUX.1-Kontext-max", "flux.1-kontext-max",
+])
+def test_dialect_for_kontext_family_never_falls_to_flux(name: str) -> None:
+    dialect = dialects.dialect_for(name)
+    assert dialect.key == "kontext"
+    assert dialect.negative == dialects.UNSUPPORTED  # 官方 schema 无 negative_prompt
+    assert "Kontext 不支持负向" in dialect.hint  # 「Kontext 不支持负向，改写进指令」
+
+
+@pytest.mark.parametrize("name", [
+    "black-forest-labs/FLUX.1-Kontext-dev", "FLUX.1-Kontext-dev", "flux.1-kontext-dev",
+])
+def test_dialect_for_kontext_dev(name: str) -> None:
+    """dev 是独立一条（前缀更长、表序在 kontext 之前）：图片字段名 image 的那个方言。"""
+    dialect = dialects.dialect_for(name)
+    assert dialect.key == "kontext-dev"
+    assert dialect.negative == dialects.UNSUPPORTED
+
+
+def test_dialect_table_orders_kontext_before_flux() -> None:
+    """表序锁：kontext-dev < kontext < flux（前缀越长越靠前；flux 仍接住其余 FLUX.*）。"""
+    keys = [d.key for d in dialects.DIALECTS]
+    assert keys.index("kontext-dev") < keys.index("kontext") < keys.index("flux")
+    assert dialects.dialect_for("black-forest-labs/FLUX.1-dev").key == "flux"
+    assert dialects.dialect_for("black-forest-labs/FLUX.1-schnell").key == "flux"
+    # 请求侧纪律不变：Kontext 不发负向，界面拿 hint 解释
+    policy = dialects.negative_policy("black-forest-labs/FLUX.1-Kontext-pro")
+    assert policy["send"] is False and policy["dialect"] == "kontext" and policy["hint"]
+
+
 def test_bare_qwen_is_not_the_image_family() -> None:
     """前缀是 `qwen-image` 而不是 `qwen`：对话模型的档案名碎片不该被判成图像方言。"""
     assert dialects.dialect_for("qwen").key == dialects.GENERIC_KEY

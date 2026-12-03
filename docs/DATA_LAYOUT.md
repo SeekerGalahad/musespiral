@@ -21,7 +21,7 @@
 | `agent_runs/` | Phase D 智能体运行存证（run.json/采纳记录） | ⚠ 存证建议留 | 删了丢失血统链历史 |
 | `jobs.jsonl` | 后台任务队列台账（Studio 动作记录） | ✅ 归档可删 | 历史用途，删不影响功能 |
 | `cache/` | 提炼/语义搜索缓存（可再生的加速层） | ✅ | 删后自动重建（首次变慢） |
-| `media_preview/` | 文生图预览临时文件（`<preview_id>.<ext>` + `<id>.json` sidecar；采纳时搬正进素材库并从本目录消失） | ✅ 可删 | 无需重建；未采纳的预览本就该 24 小时内消失，陈旧件由下一次生成顺带 GC |
+| `media_preview/` | 文生图预览临时文件（`<preview_id>.<ext>` + `<id>.json` sidecar；采纳时搬正进素材库并从本目录消失）。指令修图的预览旁车另带版本树键（`op` / `parent_preview_id` / `parent_material_id` / `source_kind` / `root_preview_id` / `edit_instruction` / `aspect_ratio`），`GET /api/media/preview/tree` 按根汇总 | ✅ 可删 | 无需重建；未采纳的预览本就该 24 小时内消失，陈旧件由下一次生成顺带 GC。**版本树随预览一起消失**（会话便利不是资产，不单独延长）——要长期保存某一版请采纳 |
 | `discovered.json` | 选题引擎候选台账 | ✅ | 重新 discover scan 生成 |
 | `topic_radar/` | 选题雷达快照史（≤20 份） | ✅ | topic-radar --refresh 重算 |
 | `kb_root.txt` | 知识库目录指针（选题引擎数据源） | ❌ | 指向 docs/ai-knowledge-base |

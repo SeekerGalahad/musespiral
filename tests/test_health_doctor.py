@@ -154,7 +154,7 @@ def test_healthz_in_contract_get_exact() -> None:
     assert lock is not None
     assert "/api/healthz" in lock
     assert "/api/health" in lock  # 两个面并存不混
-    assert len(lock) == 59  # GET 51→55（B1 +localbook 四读面）→56（+render）→58（W1 +prompts/prompt）→59（W4 +prompts/export）
+    assert len(lock) == 60  # GET 51→55（B1 +localbook 四读面）→56（+render）→58（W1 +prompts/prompt）→59（W4 +prompts/export）→60（闭环收口 C2 +preview/tree）
 
 
 # ── ② doctor 五项预检 ─────────────────────────────────────────

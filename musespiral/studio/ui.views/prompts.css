@@ -47,9 +47,9 @@
 .pm-tabp{padding-top:10px}
 #pm-kinds .chip[aria-pressed="true"],#pm-ai-mode .chip[aria-pressed="true"]{background:var(--vermilion);border-color:var(--vermilion);color:#ffffff;font-weight:600}
 #pm-kinds .chip:disabled{opacity:.5;cursor:not-allowed}
-/* §4.7 挑选模式横幅（素材库「从提示词库选」跳进来时显式） */
-.pm-pick{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:7px 9px;border-radius:var(--radius-btn);background:color-mix(in srgb,var(--vermilion) 9%,transparent);border:1px solid var(--vermilion);color:var(--ink-1);font-size:12px;line-height:1.5}
-.pm-pick span{flex:1;min-width:0}.pm-pick .btn{flex:none;padding:4px 9px}
+/* 闭环收口 C5：使用面板的生成/结果/采纳交给共享面板（imagegen.js 挂在 #pm-mg）——变量在本面板填，
+   共享面板只留生成键、结果区与采纳条（参数区：画面描述/选库/填值/参数折叠都收起） */
+#pm-mg .mg-sect>.action-row:first-child,#pm-mg .mg-prompt,#pm-mg .mg-slots,#pm-mg .mg-fold{display:none}
 /* 右栏（W3 §三/§4.6）：上=使用面板，下=AI 起草面板；两块共用的一组状态样式挂在 .pm-aside 上 */
 .pm-aside{display:flex;flex-direction:column;gap:16px;min-width:0}
 /* 导入弹层必须低于壳的确认框（#modal 用 --z-modal:60）：两者同为 fixed 且弹层在 DOM 里更靠后，
@@ -64,9 +64,6 @@
 .pm-render .pm-slot{background:color-mix(in srgb,var(--amber) 18%,transparent)}
 .pm-aside .pm-err{margin:0 0 10px;padding:6px 9px;border-radius:var(--radius-btn);border:1px solid var(--crimson);color:var(--crimson);font-size:12px;line-height:1.6}
 .pm-aside .pm-busy{margin:0 0 10px;color:var(--ink-2);font-size:12px}
-.pm-use .pm-shot{margin:0 0 10px}
-.pm-use .pm-shot img{display:block;width:100%;height:auto;border-radius:var(--radius-card);border:1px solid var(--line-1)}
-.pm-use .pm-shot figcaption{color:var(--ink-2);font-size:11px;margin-top:5px}
 .pm-aside .pm-todo{color:var(--ink-2);font-size:12px;line-height:1.6;margin:0}
 .pm-aside .pm-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
 /* AI 起草面板（W3 §4.6/§8）：方式芯片 / 输入 / 输出语言 / 候选卡（单选）/ 三件套 */

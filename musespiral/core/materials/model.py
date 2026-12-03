@@ -61,9 +61,13 @@ ORIGINAL_TYPES: tuple[str, ...] = tuple(t for t in MATERIAL_TYPES if t != "deriv
 #   书籍-视觉编辑2-多媒体-2026-11-26》§1.4）——本地 TXT 章节 → 素材的血统动作
 #   （from_id=`localbook:<bookId>:<n>` 虚拟标记：指向用户磁盘文件里的字符偏移，
 #   不是素材 id；正文不进素材库=引用型红线的落点）
+# edit：P1-1 指令式修图采纳（2026-12-01，正典=《musespiral-闭环收口-功能与后端
+#   设计-2026-12-01》§7.4）——修图产物 → 素材的血统动作。链仍只一段
+#   {from_id: 父素材 id | "ai", op: "edit"}（校验器不放宽：image 单链、
+#   derived_from 必空）；多步修图史记在 payload.meta.edit_chain，不进 provenance
 PROVENANCE_OPS: tuple[str, ...] = (
     "summarize", "synthesize", "generate", "book_fetch", "plugin_pipeline",
-    "published_from", "distill", "adopt",
+    "published_from", "distill", "adopt", "edit",
 )
 
 # payload.meta.book schema 键（R0 定五键；R3.5 提炼批 2026-11-18 扩两键：
@@ -101,6 +105,37 @@ META_SUB_TYPES: tuple[str, ...] = ("character", "video_article", "spark")
 # （零回归）；写入只经 refine_service.adopt（as_iteration=True，血统/迭代
 # 元信息同由采纳动作落库的既有红线）。
 META_ITERATION_KEYS: tuple[str, ...] = ("iteration", "iteration_root", "iteration_of")
+
+# payload.meta.edit_chain（闭环收口 C2 §7.4，2026-12-01，正典=《musespiral-闭环收口-功能
+# 与后端设计-2026-12-01》）：指令修图采纳的多步修图史——结构化数组
+# [{op:"generate", prompt} | {op:"edit", instruction}]，根在前叶在后。provenance.chain
+# 仍只一段（image 单链、derived_from 必空，校验器零放宽），多步史记在这里。
+# 上限 8 段，超出保头 3 + 尾 3 并插一条省略项 {"op":"…","note":"中间 N 步略"}
+# （N=被略去的段数）。写入只经 media_gen_service.adopt。
+EDIT_CHAIN_MAX = 8
+EDIT_CHAIN_ELIDED_OP = "…"
+
+
+def truncate_edit_chain(chain: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """edit_chain 截到 EDIT_CHAIN_MAX 段内：保头 3 + 尾 3，中间插一条省略项（§7.4）。
+
+    不就地修改入参（采纳路径把它当只读输入）。已含省略项的链再追加再截时，
+    落入被略去区间的旧省略项按它记下的 N 累计，省略段数不在多次截断中算丢。
+    """
+    if len(chain) <= EDIT_CHAIN_MAX:
+        return list(chain)
+    head, dropped, tail = chain[:3], chain[3:-3], chain[-3:]
+    elided = sum(_elided_count(step) for step in dropped)
+    return [*head, {"op": EDIT_CHAIN_ELIDED_OP, "note": f"中间 {elided} 步略"}, *tail]
+
+
+def _elided_count(step: dict[str, Any]) -> int:
+    """一步在截断时折算的段数：省略项=它记下的 N（note 形如「中间 5 步略」），其余=1。"""
+    if step.get("op") == EDIT_CHAIN_ELIDED_OP and isinstance(step.get("note"), str):
+        digits = step["note"].removeprefix("中间 ").removesuffix(" 步略")
+        if digits.isdigit():
+            return int(digits)
+    return 1
 
 
 def make_material_id(source_id: str, mtype: str, uri: str) -> str:
@@ -305,6 +340,10 @@ def validate_material(row: dict[str, Any]) -> list[str]:
         # adopt 链**（from_id=`localbook:<id>:<n>` 虚拟标记，指向用户磁盘文件
         # 的章偏移而非素材 id；血统只由 localbook_service 写入）。同族单链形态，
         # 直接加入 single_op 白名单，immutable 红线不变：其余组合照旧拒绝。
+        # 豁免条七（P1-1 指令修图 2026-12-01，正典=闭环收口功能与后端设计 §7.4）：
+        # 修图采纳素材——**单条 edit 链**（from_id=父素材 id，无父时为虚拟标记 "ai"）。
+        # 多步修图史不进 provenance（记 payload.meta.edit_chain，写入归 C2）：image
+        # 的链仍只许一段、derived_from 仍必空，两条结构性约束本批零放宽。
         sub_type = ""
         payload = row.get("payload")
         if isinstance(payload, dict):
@@ -323,6 +362,7 @@ def validate_material(row: dict[str, Any]) -> list[str]:
                 "published_from",
                 "distill",
                 "adopt",
+                "edit",
             )
         )
         # 人物卡人工手写（无血统）合法——写入不是 derive，不写 chain

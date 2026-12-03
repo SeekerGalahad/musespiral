@@ -4,7 +4,7 @@ document.getElementById('view-compose').innerHTML=`
 <div><h1 class="view-title">创作工坊</h1><p class="view-sub" id="compose-sub">加载中…</p></div>
 <div class="action-row"><input id="cm-new-slug" class="input" placeholder="slug（英文短名）"><input id="cm-new-title" class="input" placeholder="标题（可空）"><button class="btn" id="cm-smart-btn">✨ 智能组稿</button><button class="btn btn-primary" id="cm-new-btn"><span data-icon="plus"></span>建会话</button></div>
 </div>
-<div class="chips" id="cm-sessions" style="margin-bottom:var(--space-md)"></div>
+<div class="chips" id="cm-sessions"></div>
 <div class="empty" id="cm-empty" hidden>
 <div class="empty-icon" data-icon="edit"></div>
 <div class="empty-title">暂无创作会话</div>
@@ -16,7 +16,7 @@ document.getElementById('view-compose').innerHTML=`
 <a class="btn" href="#material" id="cm-browse-link">浏览素材库 ⟶</a>
 <p class="action-hint">发现页高分候选（分数 ≥80）</p>
 <div id="cm-pool"></div>
-<div class="action-row"><input id="cm-add-path" class="input" style="flex:1;min-width:140px" placeholder="手动添加：素材路径（KB 内相对或绝对）"><button class="btn" id="cm-add-btn">加入</button></div>
+<div class="action-row"><input id="cm-add-path" class="input" placeholder="手动添加：素材路径（KB 内相对或绝对）"><button class="btn" id="cm-add-btn">加入</button></div>
 <div id="cm-sources"></div>
 <div id="cm-budget"></div>
 </div>
@@ -40,9 +40,9 @@ document.getElementById('view-compose').innerHTML=`
 <div id="cm-fore-view"></div>
 </details>
 <h3 class="action-title">轮次</h3>
-<div class="chips" id="cm-rounds" style="margin-bottom:10px"></div>
+<div class="chips" id="cm-rounds"></div>
 <div id="cm-diff"></div>
-<div class="action-row" style="margin-top:12px">
+<div class="action-row cm-mt">
 <button class="btn" id="cm-generate-btn"><span data-icon="refresh"></span>按反馈再生成</button>
 <button class="btn btn-primary" id="cm-adopt-btn"><span data-icon="check"></span>采纳入稿</button>
 </div>
@@ -70,10 +70,14 @@ document.getElementById('view-compose').innerHTML=`
 <div class="action-row"><button class="btn" id="cm-rolling-refresh">🔄 刷新</button><button class="btn" id="cm-rolling-edit">✏️ 编辑</button></div>
 <p class="action-hint" id="cm-rolling-note"></p>
 </details>
+<details class="action-group" id="cm-illus">
+<summary class="health-sum">插图</summary>
+<p class="action-hint">生成的图追加到当前选中区块末尾（没点过=最后一块）；属草稿，仍可保留/改写/丢弃。</p>
+<button class="btn" id="cm-gen-btn">生成图片</button></details>
 <details class="action-group" id="cm-visual">
 <summary class="health-sum">视觉设计 · 封面工坊</summary>
 <div class="chips" id="cv-tpl"></div>
-<div class="action-row"><input class="input" id="cv-title" style="flex:1;min-width:160px" placeholder="主标题（缺省取文章）"><input class="input" id="cv-hook" style="flex:1;min-width:160px" placeholder="副题 hook（选填）"></div>
+<div class="action-row"><input class="input" id="cv-title" placeholder="主标题（缺省取文章）"><input class="input" id="cv-hook" placeholder="副题 hook（选填）"></div>
 <div class="action-row">
 <label class="field">字号 <select id="cv-fs"><option>S</option><option selected>M</option><option>L</option></select></label>
 <label class="field">对齐 <select id="cv-al"><option value="left" selected>左</option><option value="center">中</option><option value="right">右</option></select></label>
@@ -89,12 +93,12 @@ document.getElementById('view-compose').innerHTML=`
 <h3 class="modal-title">✨ 智能组稿</h3>
 <div class="sc-steps" id="sc-steps"><span class="sc-step">1 · 主题</span><span class="sc-step">2 · 素材</span><span class="sc-step">3 · 大纲与会话</span></div>
 <div class="sc-pane" id="sc-pane1">
-<textarea class="input set-area" id="sc-topic" rows="3" style="min-height:72px;font-family:var(--font-body)" placeholder="一句话描述想写什么，如「写一篇关于 Transformer 架构演进的科普」"></textarea>
+<textarea class="input set-area" id="sc-topic" rows="3" placeholder="一句话描述想写什么，如「写一篇关于 Transformer 架构演进的科普」"></textarea>
 <p class="action-hint">描述越具体，搜到的素材越相关。确认后自动建会话并把选中素材全部入池。</p>
 </div>
 <div class="sc-pane" id="sc-pane2" hidden>
-<div class="action-row"><input class="input" id="sc-q" style="flex:1;min-width:120px" placeholder="手动追加搜索素材…"><button class="btn" id="sc-search-btn">搜索</button></div>
-<div class="action-row"><button class="btn" id="sc-all">全选</button><button class="btn" id="sc-none">取消全选</button><button class="btn" id="sc-sort">相似度排序</button><span class="muted" id="sc-count" style="align-self:center;font-size:12px"></span></div>
+<div class="action-row"><input class="input" id="sc-q" placeholder="手动追加搜索素材…"><button class="btn" id="sc-search-btn">搜索</button></div>
+<div class="action-row"><button class="btn" id="sc-all">全选</button><button class="btn" id="sc-none">取消全选</button><button class="btn" id="sc-sort">相似度排序</button><span class="muted" id="sc-count"></span></div>
 <div class="sc-list" id="sc-list"></div>
 </div>
 <div class="sc-pane" id="sc-pane3" hidden>

@@ -78,7 +78,7 @@ if(sn&&Array.isArray(sn.candidates))sn.candidates.forEach(function(c){map[c.titl
 QS.cands=map;});
 }
 function qMaterials(){
-return qFetch('/api/materials?limit=12').then(function(d){
+return qFetch('/api/materials?limit=12&sort=score').then(function(d){   // sort=score：取分最高的 12 条
 return (d&&Array.isArray(d.items)?d.items:[]).map(function(m){
 return {uri:(m.origin||{}).uri||m.path||m.id,title:m.title||m.id,id:m.id};});}).catch(function(){return [];});
 }

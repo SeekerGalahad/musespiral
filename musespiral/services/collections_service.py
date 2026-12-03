@@ -16,12 +16,18 @@
     （「n（含 m 已删）」三层可见性，非静默失效）；
   - 删除集合=仅解除组织关系，不删成员素材；
   - AI 不自动入集合（§〇 纪律 3）——本模块无任何 AI 写入路径。
+
+写锁（闭环收口 C1 §9.3，2026-12-01）：整文件原子写只保证读者看到的是完整
+文件，挡不住两个写者互相覆盖（采纳副作用 `append_members` 与前端「+集合」
+`add_members` 同时写会丢更新）。`_LOCK` 包住全部写函数的读-改-写段（与
+media_gen_service._ADOPT_LOCK 同款，进程内 threading.Lock）。
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +38,9 @@ COLLECTIONS_FILE = "collections.json"
 # 徽色枚举（正典 §1.3：前端深构文 §1.2 语义槽五色）
 COLLECTION_COLORS: tuple[str, ...] = ("vermilion", "indigo", "jade", "amber", "slate")
 MAX_NAME_CHARS = 24
+# 写锁：所有写函数的 _load→_save 段都在其内（读函数不加锁——原子写下读者
+# 只会看到完整的旧文件或新文件）
+_LOCK = threading.Lock()
 
 
 def collections_path() -> Path:
@@ -144,21 +153,43 @@ def create_collection(name: Any, color: Any) -> dict[str, Any]:
         "created_at": created_at,
         "member_ids": [],
     }
-    rows = _load()
-    rows.append(row)
-    _save(rows)
+    with _LOCK:
+        rows = _load()
+        rows.append(row)
+        _save(rows)
     return _with_counts(row, _active_material_ids())
 
 
 def add_members(collection_id: str, member_ids: Any) -> dict[str, Any]:
     """成员全量替换（提交后该集成员恰为 member_ids——与 triage 全量替换同口径）。"""
     members = _validate_member_ids(member_ids)
-    rows = _load()
-    for row in rows:
-        if row.get("id") == collection_id:
-            row["member_ids"] = members
-            _save(rows)
-            return _with_counts(row, _active_material_ids())
+    with _LOCK:
+        rows = _load()
+        for row in rows:
+            if row.get("id") == collection_id:
+                row["member_ids"] = members
+                _save(rows)
+                return _with_counts(row, _active_material_ids())
+    raise ValueError(f"集合不存在: {collection_id!r}")
+
+
+def append_members(collection_id: str, member_ids: Any) -> dict[str, Any]:
+    """成员并集追加（现有成员 ∪ member_ids → 写回；闭环收口 C1 §9.3）。
+
+    采纳副作用的专用入口：与 `add_members` 的全量替换不同——只追加不移除，
+    重复追加零变化（幂等）。读-并-写整段在 `_LOCK` 内，与前端「+集合」
+    并发写不丢更新。只校验**新追加**的 id（既有成员入库时已校验过）。
+    """
+    incoming = _validate_member_ids(member_ids)
+    with _LOCK:
+        rows = _load()
+        for row in rows:
+            if row.get("id") == collection_id:
+                merged = list(row.get("member_ids") or [])
+                merged += [mid for mid in incoming if mid not in merged]
+                row["member_ids"] = merged
+                _save(rows)
+                return _with_counts(row, _active_material_ids())
     raise ValueError(f"集合不存在: {collection_id!r}")
 
 
@@ -167,36 +198,41 @@ def remove_members(collection_id: str, member_ids: Any) -> dict[str, Any]:
     if not isinstance(member_ids, list) or any(not isinstance(x, str) for x in member_ids):
         raise ValueError("member_ids 必须是素材 id 字符串列表")
     drop = set(member_ids)
-    rows = _load()
-    for row in rows:
-        if row.get("id") == collection_id:
-            row["member_ids"] = [mid for mid in (row.get("member_ids") or []) if mid not in drop]
-            _save(rows)
-            return _with_counts(row, _active_material_ids())
+    with _LOCK:
+        rows = _load()
+        for row in rows:
+            if row.get("id") == collection_id:
+                row["member_ids"] = [
+                    mid for mid in (row.get("member_ids") or []) if mid not in drop
+                ]
+                _save(rows)
+                return _with_counts(row, _active_material_ids())
     raise ValueError(f"集合不存在: {collection_id!r}")
 
 
 def rename_collection(collection_id: str, name: Any, color: Any = None) -> dict[str, Any]:
     """重命名（名必改；色可选改——色缺省保持现值）。"""
     name = _validate_name(name)
-    rows = _load()
-    for row in rows:
-        if row.get("id") == collection_id:
-            row["name"] = name
-            if color is not None:
-                row["color"] = _validate_color(color)
-            _save(rows)
-            return _with_counts(row, _active_material_ids())
+    with _LOCK:
+        rows = _load()
+        for row in rows:
+            if row.get("id") == collection_id:
+                row["name"] = name
+                if color is not None:
+                    row["color"] = _validate_color(color)
+                _save(rows)
+                return _with_counts(row, _active_material_ids())
     raise ValueError(f"集合不存在: {collection_id!r}")
 
 
 def delete_collection(collection_id: str) -> dict[str, Any]:
     """删除集合=仅解除组织关系（成员素材不动）；返回被解除的成员数。"""
-    rows = _load()
-    kept = [row for row in rows if row.get("id") != collection_id]
-    if len(kept) == len(rows):
-        raise ValueError(f"集合不存在: {collection_id!r}")
-    _save(kept)
+    with _LOCK:
+        rows = _load()
+        kept = [row for row in rows if row.get("id") != collection_id]
+        if len(kept) == len(rows):
+            raise ValueError(f"集合不存在: {collection_id!r}")
+        _save(kept)
     removed = next(row for row in rows if row.get("id") == collection_id)
     return {"deleted": collection_id, "member_count": len(removed.get("member_ids") or [])}
 

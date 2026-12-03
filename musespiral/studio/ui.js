@@ -34,7 +34,7 @@ mconf:'', // N-4 低置信筛选（'low'=confidence<0.5；服务端 confidence �
 mquery:'',
 searchMode:'auto', // FEAT-1：auto|keyword|语义搜索模式（auto 按输入形态自动选 hybrid/keyword）
 searchReady:null, // FEAT-1：语义路是否就绪（null=未探测；false=降级关键词）
-msort:'score',
+msort:'recent',
 mdrawer:'',
 mcoll:'',
 mtag:'',
@@ -63,7 +63,7 @@ cmWork:null,
 offline:false,
 diskLow:false,
 rfail:'',
-credsOK:null,gen:{size:'1024x1024',profile:''}
+credsOK:null
 };
 var toastTimer=null,toastLeft=0,toastHover=false,toastBound=false,toastAct=null;
 function $(id){ return document.getElementById(id);}
@@ -325,7 +325,7 @@ function toastHide(){var el=$('toast');el.hidden=true;toastTimer=null;}
 // closeDlg：关弹 → 焦点还给触发元素（触发元素已随视图隐藏/不可聚焦时 focus() 静默
 // 无操作，无害）。壳/视图弹窗共用；已开着再 openDlg 为幂等 no-op（不覆盖 from）。
 function openDlg(id,focusSel){var el=$(id);if(!el||!el.hidden)return;var p=document.activeElement;if(p&&p.id&&p!==document.body)el.setAttribute('data-dlg-from','#'+p.id);el.hidden=false;var f=focusSel?el.querySelector(focusSel):el.querySelector('input:not([hidden]),select,textarea,button:not([disabled])');if(f)f.focus({preventScroll:true});}
-function closeDlg(id){var el=$(id);if(!el||el.hidden)return;el.hidden=true;var s=el.getAttribute('data-dlg-from'),b=s&&document.querySelector(s);if(b)b.focus({preventScroll:true});}
+function closeDlg(id){var el=$(id);if(!el||el.hidden)return;el.hidden=true;if(el._mgHide)el._mgHide();var s=el.getAttribute('data-dlg-from'),b=s&&document.querySelector(s);if(b)b.focus({preventScroll:true});}
 // Esc 兜底登记表：只收「纯 hidden 关闭」的弹窗（壳 clip-form + 视图 src-form/
 // src-aicfg/coll-form/cv-pm/sc-modal/cm-ch-modal）；有专属收尾态的（#im 状态机、
 // design 双层、askConfirm、cp/kbd）由各自处理器收口，不进登记——防 Esc 双关或漏状态复位。
@@ -509,6 +509,42 @@ function __loadCss(src){return new Promise(function(res,rej){
 var l=document.createElement("link");l.rel="stylesheet";l.href=src;
 l.onload=res;l.onerror=function(){rej(new Error("样式加载失败: "+src));};
 document.head.appendChild(l);});}
+// 闭环收口 C4（2026-12-01）共享块装载器：assets/imagegen.{css,js}（生成面板，不属于任何视图——不进
+// EXPECTED_SUBVIEWS、不进壳：壳引用清单被锁为 core.css/core.js/src/main.js 三条，首屏不背共享块字节）。
+// 幂等 Promise、失败清缓存可重试（pmPart/matPart 同款）；样式先于脚本（与 ensureView 同序，面板首绘
+// 不裸闪）。装载顺序契约=core.js（壳首屏）→ 本函数 → 调用点视图块里的接线代码（.then 之后才碰 MG）。
+var __mgP=null;
+function mgLoad(){
+if(!__mgP)__mgP=__loadCss("assets/imagegen.css").then(function(){return __loadScript("assets/imagegen.js");}).catch(function(err){__mgP=null;throw new Error("生成面板装载失败（"+err.message+"）");});
+return __mgP;}
+var RATIO_PX=[['1:1','1024x1024'],['3:4','768x1024'],['3:2','1536x1024'],['16:9','1536x864'],['9:16','864x1536']];
+var SLOT_RE=/\{\{([^{}]+)\}\}/g;
+function toPx(z){z=String(z||'');return RATIO_PX.filter(function(a){return a[0]===z||a[1]===z;}).map(function(a){return a[1];})[0]||'';}
+function slotsOf(b){var out=[],m;SLOT_RE.lastIndex=0;while((m=SLOT_RE.exec(String(b||'')))){var k=m[1].trim();if(k&&out.indexOf(k)<0)out.push(k);}return out;}
+function renderSlots(b,v){return String(b||'').replace(SLOT_RE,function(w,k){k=k.trim();return v[k]?v[k]:w;});}
+var MG_COVER={mp:[900,383,'公众号','2.35:1'],xhs:[1242,1656,'小红书','3:4'],channels:[1080,1080,'视频号','1:1'],douyin:[1080,1440,'抖音','3:4']};
+function coverSpec(p){var c=MG_COVER[p];return c?{r:c[0]/c[1],t:c[2]+'封面 '+c[0]+'×'+c[1]+'（'+c[3]+'）'}:{r:16/9,t:'封面按 16:9（平台未知或无固定规格）'};}
+function cropStyle(n,p){var c=coverSpec(p),r=n.w&&n.h?n.w/n.h:c.r,w=r>c.r,x=(w?1-c.r/r:1-r/c.r)/2*100,a=(w?0:x).toFixed(1),b=(w?x:0).toFixed(1);return '--t:'+a+'%;--b:'+a+'%;--l:'+b+'%;--r:'+b+'%';}
+function parentIdx(L,n){var k=n.parent_preview_id?'preview_id':(n.parent_material_id?'material_id':'');return k?L.findIndex(function(m){return m[k]===n['parent_'+k];}):-1;}
+function node(s){return s.nodes.filter(function(n){return n.preview_id===s.cur;})[0]||null;}
+function idle(s){s.st=s.nodes.length?'ok':'idle';}
+function src(n,s){return n.adopted&&n.material_id?'/api/materials/file?id='+n.material_id+'&variant=full':((s.meta[n.preview_id]||{}).url||'');}
+// 共享生成面板的三个无闭包渲染函数（闭环收口验收 2026-12-02 自 imagegen.js 迁入以守其 24,000 档：只用 esc 与实例状态 s，
+// 不碰闭包；与上方 node/idle/src 同类）。填值表单 / 集合下拉 / 标签 chip 的 innerHTML 全在这里算，行为零变化。
+var MG_COLORS=['vermilion','indigo','jade','amber','slate'];
+function mgSlots(s){
+var q=s.q('slots');q.hidden=!s.slots.length;
+q.innerHTML=s.slots.map(function(k){var o=s.slotDef[k]||{},v=s.vals[k]||'',at=` data-slot="${esc(k)}"${s.miss.indexOf(k)>=0?' aria-invalid="true"':''}`,c=o.choices&&o.choices.length?`<select class="input"${at}><option value="">请选择</option>${o.choices.map(function(x){return `<option${x===v?' selected':''}>${esc(x)}</option>`;}).join('')}</select>`:`<input class="input"${at} value="${esc(v)}">`;
+return `<label class="field"><span>${esc(o.label||k)}</span>${c}${o.hint?`<small>${esc(o.hint)}</small>`:''}</label>`;}).join('');
+}
+function mgColl(s){
+var c=s.coll==='__new'?s.nc.color:((s.colls.filter(function(x){return x.id===s.coll;})[0]||{}).color||''),d=s.q('dot');
+s.q('coll').innerHTML='<option value="">不加入集合</option>'+s.colls.map(function(x){return `<option value="${esc(x.id)}"${x.id===s.coll?' selected':''}>${esc(x.name)}（${x.active_member_count||0}）</option>`;}).join('')+'<option value="__new"'+(s.coll==='__new'?' selected':'')+'>新建集合…</option>';
+d.hidden=!c;d.style.background=`var(--${c},var(--ink-2))`;
+s.q('newc').hidden=s.coll!=='__new';
+s.q('ncd').innerHTML=MG_COLORS.map(function(k){return `<button class="cf-dot${k===s.nc.color?' on':''}" data-mg="nc" data-v="${k}" style="background:var(--${k},var(--ink-2))" aria-label="集合颜色 ${k}" aria-pressed="${k===s.nc.color}"></button>`;}).join('');
+}
+function mgTags(s){s.q('tags').innerHTML=s.tags.map(function(t){return `<span class="badge mg-tag">${esc(t)}<button data-mg="rmtag" data-v="${esc(t)}" aria-label="移除标签 ${esc(t)}">×</button></span>`;}).join('');}
 // HTML 注入后的补装钩子：①mountChrome 重跑（[data-icon] 图标装配在 core 装载时
 // 只覆盖壳，懒视图的图标在此补）；②article 编辑器全局重抓取；③绑定型独立产物
 // （outline/rolling/dual/tts/versions/quickstart）boot 时目标 DOM 未到即早退，
@@ -554,7 +590,7 @@ var VAPI={};
 // 悬挂的确认一旦被后续无关确认的「确认」点触发，就会执行已离开上下文的动作
 // （判例见 _confirmAbort 注释）；结算后 onOk/onCancel 已摘除，之后点不到。
 // im 有状态机但 imOpen 首态自清（§3.3），纯 hidden 复位安全。
-var OVERLAY_DLGS=['modal','clip-form','viewer','kbd-modal','src-form','src-aicfg','coll-form','mat-cm-pick','cv-pm','sc-modal','cm-ch-modal','im','dv-sw','dv-ex','src-drawer','mat-drawer','syn-panel','gen-panel'];
+var OVERLAY_DLGS=['modal','clip-form','viewer','kbd-modal','src-form','src-aicfg','coll-form','mat-cm-pick','cv-pm','sc-modal','cm-ch-modal','im','dv-sw','dv-ex','src-drawer','mat-drawer','syn-panel','gen-panel','mg-drawer']; // mg-drawer=闭环收口 C4 生成面板抽屉（imagegen.js 自建，切视图只 hidden；mountDrawer 复用同元素）
 var CURVIEW='';
 function closeOverlays(){
 cpClose();
@@ -1049,6 +1085,7 @@ function dkey(dt){return dt.getFullYear()+'-'+('0'+(dt.getMonth()+1)).slice(-2)+
 // 全库检索不在 state.mats 截断集上做（正典 F64 交互流 1）
 function matQS(limit){
 var p=['limit='+limit];
+if(state.msort==='score'||state.msort==='recent')p.push('sort='+state.msort);
 if(state.msrc)p.push('source='+encodeURIComponent(state.msrc));
 if(state.mtype)p.push('type='+encodeURIComponent(state.mtype));
 if(state.mspark)p.push('sub_type='+encodeURIComponent(state.mspark)); // N-2：灵感 chip 读 sub_type 非 type（枚举不动裁决）
@@ -1188,6 +1225,15 @@ lc.type='button';lc.id='mat-lowconf';lc.className='chip';
 lc.title='只看低置信素材（AI 自评 confidence<0.5，引用前先核对原文）';
 lc.textContent='⚠ 低置信';
 sk.insertAdjacentElement('afterend',lc);
+var ag=$('mat-aigen');
+if(!ag){
+ag=document.createElement('button');
+ag.type='button';ag.id='mat-aigen';ag.className='chip';
+ag.setAttribute('data-msrc','ai_gen');ag.setAttribute('data-mtab','all');
+ag.title='只看 AI 生成并采纳的图片（来源=ai_gen）';
+ag.textContent='AI 生成';
+lc.insertAdjacentElement('afterend',ag);
+}
 lc.onclick=function(){
 state.mconf=state.mconf?'':'low';
 this.classList.toggle('is-active',!!state.mconf);
@@ -1206,6 +1252,13 @@ if(!slug){state.csd=null;state.cslug='';state.cround=0;return;}
 if(!force&&state.csd&&state.cslug===slug)return;
 try{state.csd=await getJSON('/api/compose/session?slug='+encodeURIComponent(slug));state.cslug=slug;}
 catch(err){state.csd=null;state.cslug='';toast('加载会话失败：'+err.message,ER);}
+}
+// C5：自 @view:compose 迁入的装载工具（load* 归 core；compose.js 贴 40KiB 锚）。两处显式 sort=score=C1 之前的「取分最高的 N 条」
+function loadCmMine(){
+var dirs=getJSON('/api/sources').then(function(ss){
+return Promise.all((ss.list||ss.sources||ss.items||[]).filter(function(s){return s.enabled!==false&&(s.type==='dir'||s.type==='localbook');}).map(function(s){return getJSON('/api/materials?source='+encodeURIComponent(s.id)+'&limit=100&sort=score').catch(function(){return {items:[]};});})).then(function(ds){return ds.reduce(function(a,d){return a.concat((d&&d.items)||[]);},[]);});
+}).catch(function(){return [];});
+return Promise.all([getJSON('/api/materials?limit=200&sort=score'),dirs]).then(function(r){var seen={},rows=[];(r[0].items||[]).concat(r[1]).forEach(function(m){if(m&&m.id&&!seen[m.id]){seen[m.id]=1;rows.push(m);}});return rows;});
 }
 function renderSkeleton(){
 var html='';
@@ -2488,6 +2541,7 @@ updateNavBadge('nav-badge-material',ur); // §2.1 素材位徽标=未读数（�
 QA('[data-mtab]').forEach(function(el){el.classList.toggle('is-active',el.getAttribute('data-mtab')===tab);});
 QA('[data-mdens]').forEach(function(el){el.classList.toggle('is-active',el.getAttribute('data-mdens')===state.mdens);});
 var sk=$('mat-spark');if(sk)sk.classList.toggle('is-active',!!state.mspark); // N-2 灵感 chip 激活态（深链/清筛选后同步）
+var ag=$('mat-aigen');if(ag)ag.classList.toggle('is-active',state.msrc==='ai_gen'); // C5「AI 生成」芯片同款
 $('mat-coll-exit').hidden=!state.mcoll;
 var cn='';(state.colls||[]).forEach(function(c){if(c.id===state.mcoll)cn=c.name;});
 $('mat-sub').textContent=(state.mquery?'命中 '+(state.mqTotal>state.mats.length&&state.mats.length>=500?'前 '+state.mats.length+' / 共 '+state.mqTotal:state.mqTotal)+' 条':(state.mcoll?'集合「'+(cn||state.mcoll)+'」'+L.length+' 条':'共 '+L.length+' 条素材'))+' · 收藏 '+sn+' · 未读 '+ur+' · 已生成骨架 '+df;
@@ -2560,9 +2614,8 @@ fillMatType();
 renderCollRail();
 renderMaterials();
 if(mid){await matPart('drawer');await openMatDrawer(mid);}
-// §4.7 入口一的落点：提示词视图挑好一条后把正文留在 state.gen.fromLib 再跳 #material，
-// 开面板/填框由本视图做（gFromLib 在媒体子文件——先经 matPart 载入）
-if(state.gen.fromLib){await matPart('media');gFromLib();}
+// 闭环收口 C5：?focus=<id>（采纳成功的「查看」直达）→ 定位并高亮那一行（matFocus 在媒体子文件）
+if(route.params.get('focus')){await matPart('media');await matFocus(route.params.get('focus'));}
 },repaint:renderMaterials};
 
 function bindMaterial(){
@@ -2581,9 +2634,12 @@ state.mtag=tv!==state.mtag?tv:'';
 state.mtab='all';
 return matRefetch();
 }
-if(c.hasAttribute('data-msrc'))state.msrc=c.getAttribute('data-msrc');
-if(c.hasAttribute('data-mtab'))state.mtab=c.getAttribute('data-mtab');
-else if(c.hasAttribute('data-msrc'))state.mtab='all';
+if(c.hasAttribute('data-msrc')){   // 「AI 生成」=全库 source=ai_gen 服务端筛（F64 交互流 1：不在截断集上筛）
+var sv=c.getAttribute('data-msrc'),was=state.msrc;
+state.msrc=sv;state.mtab='all';
+if(sv==='ai_gen'||was==='ai_gen')return matRefetch();
+}
+else if(c.hasAttribute('data-mtab'))state.mtab=c.getAttribute('data-mtab');
 else state.mdens=c.getAttribute('data-mdens');
 syncMatHash();renderCollRail();renderMaterials();
 });
@@ -2630,7 +2686,7 @@ $('ctx').addEventListener('click',matActsClick);
 $('mat-drawer-close').addEventListener('click',function(){matPart('drawer').then(closeMatDrawer);});
 // 三入口合并修（2026-11-17）：下行绑定曾被 E3 批整行覆盖——mat-drawer-close 的 ×
 // 按钮失效（真浏览器复验），此处恢复原绑定行
-$('mat-gen-btn').onclick=function(){$('mat-drawer').hidden=$('syn-panel').hidden=true;$('gen-panel').hidden=false;matPart('media').then(gPaint)};
+$('mat-gen-btn').onclick=function(){matPart('media').then(function(){matGenOpen();});};   // 媒体子段装载完才有 matGenOpen
 function matMenu(id){
 return '<button class="cp-item" data-mstar="'+id+'">星标切换</button><button class="cp-item" data-mai="'+id+'">AI 摘要</button><button class="cp-item dg" data-mdel="'+id+'">删除</button>';
 }
@@ -2664,7 +2720,8 @@ state.searchMode=b.getAttribute('data-searchmode');syncMatModes();hideMatHint();
 if(state.mquery)matSearch(state.mquery);
 });
 $('mat-type').addEventListener('change',function(){state.mtype=this.value;syncMatHash();renderMaterials();});
-$('mat-sort').addEventListener('change',function(){state.msort=this.value;renderMaterials();});
+// 闭环收口 C5：最新/评分是服务端排序（重拉）；相关度/时间/标题仍是客户端重排
+$('mat-sort').addEventListener('change',function(){state.msort=this.value;if(this.value==='recent'||this.value==='score')matRefetch();else renderMaterials();});
 on2('mat-ingest-btn',function(){matIngest('');});
 // ══ M3 多模态（F59-F64）+ B4a 采集入口（前端接线批；体积门 208KiB 纪律下的极简面）══
 on2('mat-upload-btn',function(){$('mat-file').click();});
@@ -3043,68 +3100,36 @@ b.textContent='已加载全部';
 
 // @material-media
 // 素材媒体·AI 面板子文件（UIX-3 三拆；经 matPart 媒体段按需拉取——首触才载）：
-// AI 综合 syn 族（多选→步级面板→采纳）/ 文生图 gen 族 / 上传 tray 族 / 灯箱 LB 族；
-// 面板与灯箱绑定收口 bindMatMedia（文件装载即挂；core 只留首触入口门与预检）。
-// G1 文生图：idle→生成中→预览|失败（预览=服务端临时文件 URL，零 b64）
-// D3（2026-11-29）：模型由媒体档案决定——「档案」下拉的数据面=设置面 ai.media
-// （/api/settings 的 media_profiles/media_default，掩码同 chat 档案）；只有一项也显示
-var gAb=null,gN=0;
-function gPDrop(){
-var m=((state.settings||{}).ai||{}).media||{},pr=m.profiles||{},ns=Object.keys(pr),g=state.gen,s=$('gen-profile');
-if(!ns.length){g.profile='';if(s){s.innerHTML='<option value="">（未配置媒体档案）</option>';s.disabled=true}return;}
-if(!g.profile||!pr[g.profile])g.profile=m.default&&pr[m.default]?m.default:ns[0];
-if(!s)return;
-s.disabled=false;s.innerHTML=ns.map(function(n){var p=pr[n];
-return '<option value="'+esc(n)+'"'+(n===g.profile?' selected':'')+'>'+esc(n)+' · '+esc(p.model||'（无模型）')+(p.configured?'':'（未配置）')+'</option>'}).join('');
+// AI 综合 syn 族（多选→步级面板→采纳）/ 上传 tray 族 / 灯箱 LB 族；面板与灯箱绑定收口 bindMatMedia。
+// C5（前端设计 §5.1）：生成面板交给共享块 assets/imagegen.js，本段只留接线——开面板 / 采纳后的列表反馈 / ?focus 定位
+var MGI=null;
+function matGenOpen(){
+var p=$('gen-panel');
+$('mat-drawer').hidden=$('syn-panel').hidden=true;
+var a=$('mat-adopted');if(a)a.remove();
+mgLoad().then(function(){MGI=MG.mount(p,{context:'material',onAdopt:matGenAdopted});$('gen-panel').hidden=false;}).catch(function(err){toast(err.message,ER);});
 }
-function gPaint(){
-var g=state.gen,st=g.st||'',b=$('gen-result');
-gPDrop();
-QA('.gen-cfg .chip').forEach(function(c){c.classList.toggle('is-active',c.getAttribute('data-size')===g.size)});
-$('gen-cancel').hidden=st!=='gen';$('gen-run').disabled=st==='gen';
-b.innerHTML=st==='bad'?'<p class="gen-fail">'+esc(g.err)+'</p><button class="btn" id="gen-re">重试</button>':g.pv?'<img alt="" src="'+esc(g.pv.url)+'"><p class="action-hint">'+esc(g.pv.model)+' · '+esc(g.pv.provider)+'</p><button class="btn btn-primary" id="gen-ok"'+(g.ad?' disabled':'')+'>存为素材</button><button class="btn" id="gen-re">重新生成</button><button class="btn btn-ghost" id="gen-tolib" title="把这次预览存成一条提示词（来源=历史）">存为提示词</button>':st==='gen'?'<div class="skel"><div class="skel-line w90"></div></div>':'';
-if($('gen-re'))$('gen-re').onclick=gGo;if($('gen-ok'))$('gen-ok').onclick=gAdopt;if($('gen-tolib'))$('gen-tolib').onclick=gToLib;
+function matHi(id){return $('mat-list').querySelector('[data-mid="'+id+'"]');}
+// 定位并高亮 2 秒（采纳后插行 / ?focus 直达共用）
+function matHi2(el){el.classList.add('is-new');el.scrollIntoView({block:'nearest'});setTimeout(function(){el.classList.remove('is-new');},2000);}
+// 采纳后：抽屉不关；重拉列表，该行被筛选/排序挡住就插到顶部；副标题下出现「已存入《标题》· 查看」
+function matGenAdopted(d){
+var a=$('mat-adopted');
+if(!a){a=document.createElement('p');a.id='mat-adopted';a.className='action-hint';$('mat-sub').insertAdjacentElement('afterend',a);}
+var m=d.material||{};   // 素材行标题在 origin.title（model.make_material），顶层 title 可空
+a.innerHTML='已存入《'+esc(m.title||(m.origin||{}).title||'')+'》 · <a href="#material?focus='+esc(d.id)+'">查看</a>';
+return loadMaterials().then(renderCollRail).then(renderMaterials).then(function(){
+var el=matHi(d.id);
+if(!el&&d.material){$('mat-list').insertAdjacentHTML('afterbegin',matRow(d.material));el=matHi(d.id);}
+if(el)matHi2(el);
+});
 }
-function gGo(){
-var g=state.gen,p=$('gen-prompt').value.trim();
-if(!p)return toast('请先填写提示词',WN);
-var n=++gN,b={prompt:p,size:g.size,confirm:true};
-// 挑自提示词库且正文没被改过 → 按记录路径发（prompt_id：服务端渲染，统计/溯源/负向都挂在
-// 这条记录上，与「使用」同一条链）；改过正文就是上面那条手写生成
-if(g.pid&&p===g.pbody)b={prompt_id:g.pid,values:{},size:g.size,confirm:true};
-if(g.profile)b.profile=g.profile;
-g.st='gen';g.err='';gPaint();gAb=new AbortController();
-fetch('/api/action/generate_image',{method:'POST',signal:gAb.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json().then(function(j){
-if(j.ok===false)throw Error(j.error||'生成失败');
-if(n===gN){g.st='';g.pv=j;gPaint()}})}).catch(function(e){if(n!==gN)return;g.st='bad';g.err=e.name==='AbortError'?'已取消':e.message;gPaint()});
-}
-function gAdopt(){
-var g=state.gen;if(!g.pv||g.ad)return;   // 在途防重：连点只发一次（服务端对同一预览也幂等）
-g.ad=1;gPaint();
-postJSON('/api/action/adopt_generated',{preview_id:g.pv.preview_id,title:$('gen-prompt').value.trim().slice(0,40),confirm:true}).then(function(){
-toast('已存为素材（默认不进推荐）',OK);g.st='';g.pv=null;gPaint();return loadMaterials().then(renderMaterials)}).catch(function(e){toast('采纳失败：'+e.message,ER)}).then(function(){g.ad=0;if(g.pv)gPaint();});   // 失败后预览还在：重绘以恢复按钮
-}
-// W2 §4.7 / §7.3（2026-11-30）：素材库生成面板「存为提示词」——只发一次请求；成功后给
-// 可跳转的提示。预览来自库里的记录时服务端回 existing（不建重复记录），文案改为「已在库里」。
-function gToLib(){
-var g=state.gen;if(!g.pv||!g.pv.preview_id)return;
-var btn=$('gen-tolib');if(btn)btn.disabled=true;   // 在途防重：连点不重复建记录
-postJSON('/api/action/prompt_from_preview',{preview_id:g.pv.preview_id,confirm:true}).then(function(r){
-toast(r.existing?'已在提示词库里：'+(r.title||r.id):'已存为提示词：'+r.id,OK,{label:'去提示词库',
-fn:function(){location.hash='#prompts?pick='+encodeURIComponent(r.id);}});
-}).catch(function(e){toast('存为提示词失败：'+e.message,ER)}).then(function(){if(btn)btn.disabled=false});
-}
-// §4.7 入口一的落点：prompts 视图把 {id, 正文, 画幅, 档案} 放进 state.gen.fromLib 后跳 #material，
-// 本视图路由入口（material-core）载完本文件调这里开面板。记下 id 与原文：正文没被改过就按
-// 记录路径发（见 gGo）。旧预览作废：换了提示词，上一张图与在途请求都不再对应当前正文。
-function gFromLib(){
-var g=state.gen,fl=g.fromLib;g.fromLib=null;
-++gN;if(gAb)gAb.abort();g.st='';g.err='';g.pv=null;
-g.pid=fl.id;g.pbody=String(fl.body||'').trim();   // 比较用 trim 口径：textarea 读回的值总是 trim 过的（保存路径不 strip 正文，带尾空白的记录否则永远对不上）
-g.size=fl.size||'1024x1024';   // 记录的画幅作默认；记录没给就是缺省档（与「使用」同口径，不沿用面板上次的）
-g.profile=fl.profile;          // 记录没指定档案 → 置空，由 gPDrop 落到 media_default
-$('gen-prompt').value=fl.body;
-$('mat-drawer').hidden=$('syn-panel').hidden=true;$('gen-panel').hidden=false;gPaint();
+// ?focus=<id>（采纳成功的「查看」直达）：被筛掉就清筛选重拉，再定位
+function matFocus(id){
+function go(){var el=matHi(id);if(!el)return toast('这条素材不在当前列表里（可能已删除）',WN);matHi2(el);}
+if(matHi(id))return go();
+$('mat-empty-action').click();   // 复用空态「清除筛选」按钮的处理器：清全部筛选并重拉
+return loadMaterials().then(renderMaterials).then(go);
 }
 function selSync(){var n=state.msel.length,ok=n>1&&n<9,b=$('syn-btn');$('sel-bar').hidden=!n;
 $('sel-n').textContent=n;b.disabled=!ok;b.title=ok?'':'需选 2-8 篇有正文面的素材'}
@@ -3201,14 +3226,6 @@ if(t.closest('#syn-retry'))synRun();
 else if(t.closest('#syn-shut'))$('syn-panel').hidden=true;
 else if(t.closest('#syn-mat'))synAdopt('material');
 else if(t.closest('#syn-cs'))synAdopt('compose')};
-$('gen-close').onclick=function(){++gN;if(gAb)gAb.abort();$('gen-panel').hidden=true};
-$('gen-run').onclick=gGo;
-// §4.7 入口一：切到提示词视图挑一条（gen=1 让那边显式进入「挑去生成」模式）
-$('gen-from-lib').onclick=function(){$('gen-panel').hidden=true;location.hash='#prompts?gen=1';};
-$('gen-cancel').onclick=function(){++gN;if(gAb)gAb.abort();state.gen.st='';gPaint()};
-$('gen-panel').onclick=function(e){var c=e.target.closest('[data-size]');if(!c)return;
-state.gen.size=c.getAttribute('data-size');gPaint()};
-$('gen-profile').onchange=function(){state.gen.profile=this.value;gPaint()};
 $('mat-tray').addEventListener('click',function(e){
 if(e.target.id==='tray-go')return trayGo();
 if(e.target.id==='tray-x'){TR=[];this.hidden=true;return;}
@@ -3220,13 +3237,14 @@ $('lightbox').addEventListener('click',function(e){if(e.target===this)lbClose();
 // 的调用属跨视图直呼（A 类专项 2026-11-20 下沉本块；capture 先于 core 的 bubble
 // 处理器，stopPropagation 保持「灯箱开启即吞 g 序列/⌘K」原语义）。
 // UIX-3 无障碍批：灯箱关闭态同处理器兼收本段两面板（生成 gen / 综合 syn）的
-// Esc——面板可见 ⇔ 本文件已载，函数域内 gAb 直引安全；不吞传播，其余 Esc 链照走。
+// Esc——面板可见 ⇔ 本文件已载，函数域内 MGI（生成面板实例）直引安全；不吞传播，其余 Esc 链照走。
 document.addEventListener('keydown',function(e){
 if(e.isComposing||e.keyCode===229)return;
 if(e.defaultPrevented)return;
 if($('lightbox').hidden){
 if(e.key==='Escape'){
-if(!$('gen-panel').hidden){if(gAb)gAb.abort();$('gen-panel').hidden=true;}
+// 生成面板（共享块）开着：焦点在面板内时由它自己的 Esc 处理器收（容器级 keydown），这里让渡
+if(!$('gen-panel').hidden){if(e.target.closest&&e.target.closest('#gen-panel'))return;if(MGI)MGI.close();else $('gen-panel').hidden=true;}
 else if(!$('syn-panel').hidden)$('syn-panel').hidden=true;
 }
 return;
@@ -3960,6 +3978,21 @@ CV.pr=(await getJSON('/api/visual/presets')).items||[];cvChips();
 finally{btn.disabled=false;}
 }
 var CM_ACT={keep:'保留',adopt_edited:'改后采纳',discard:'已丢弃'};
+async function cmRe(){await loadComposeDetail(state.cslug,true);renderCompose();}   // 刷新链（8 处共用）
+// 闭环收口 C5（前端设计 §5.3）插图：共享生成抽屉（context=compose，预置 16:9）；采纳并把图复制进当前会话的文章
+// 目录（insert_media：已有正稿用正稿，否则用会话 draft.md），markdown 图片块追加到「当前选中区块」末尾——选中=
+// 最近点过的块（cmSel，#cm-blocks 的 focusin 记），没点过=最后一块。插进去的是草稿内容：仍走保留/改后采纳/
+// 丢弃（保留时工作副本与原块不同就按 adopt_edited 落库，见 cmKeepBody）。insert_media 失败由共享块单独提示
+var cmSel='';
+function cmIllus(a){
+var r=cmRound(state.cround),w=r?cmWorkBlocks(r):null;   // w=工作副本的块数组
+if((state.csd||{}).status!=='composing')return toast('会话已采纳入稿，不能再插图',WN);   // 抽屉开着时会话被采纳：别留孤儿图
+if(!w)return toast('本轮还没有草稿块——先生成一轮再插图',WN);
+var i=cmIdx(cmSel);if(i<0)i=w.length-1;
+return postJSON('/api/action/insert_media',{id:a.id,path:(state.csd||{}).final_article||state.cslug+'.compose/draft.md',confirm:true}).then(function(j){
+w[i].text=String(w[i].text||'').replace(/\s+$/,'')+'\n\n![]('+j.rel+')';cmSel=w[i].id;renderCmBlocks();
+var el=cmBlockEl(cmSel);if(el)el.scrollIntoView({block:'nearest'});});
+}
 function blockHtml(b){return mdToHtml(b.text,'');}
 // loadCompose/loadComposeDetail 真身已迁 core 段共享块（消费点含 core 路由+insight
 // 数据装载；台账 A-5——A 类专项 2026-11-20）
@@ -3982,7 +4015,7 @@ state.cmPaths[nm]=path;
 if(d.known_sections)state.cmKnown[nm]=d.known_sections;
 $('cm-add-path').value='';
 toast('素材已入池：'+nm,OK);
-await loadComposeDetail(state.cslug,true);renderCompose();}
+await cmRe();}
 catch(err){toast('加入素材失败：'+err.message,ER);}
 }
 // ── N-2「我的素材」直引（2026-11-21，设计 §3.3 引用自己）────────────────
@@ -3994,7 +4027,7 @@ if(!state.cslug){toast('先建会话再入素材',ER);return;}
 try{var d=await postJSON('/api/compose/add',{slug:state.cslug,material_id:id,confirm:true});
 state.cmPaths[d.path]=d.path;
 toast('素材已入池：'+d.path,OK);
-await loadComposeDetail(state.cslug,true);renderCompose();}
+await cmRe();}
 catch(err){toast('加入素材失败：'+err.message,ER);}
 }
 // F-C（2026-11-18）：素材撤池——confirm 连坐文案=素材勾选章节/全文+已生成轮次
@@ -4008,7 +4041,7 @@ var msg='移除「'+nm+'」？'+(ns.length?'该素材已选 '+ns.length+' 章，
 if(!await askConfirm({title:'移除',message:msg,confirmText:'移除'}))return;
 try{var d=await postJSON('/api/compose/remove_source',{slug:state.cslug,path:path,confirm:true});
 toast('已移出:'+nm+(d.sections&&d.sections.length?'（已选 '+d.sections.length+' 章）':''),OK);
-await loadComposeDetail(state.cslug,true);renderCompose();}
+await cmRe();}
 catch(err){toast('移除失败：'+err.message,ER);}
 }
 // ── N-2 素材池双 tab（2026-11-21）────────────────────────────────────────
@@ -4031,9 +4064,10 @@ var vp='material://'+m.id;
 return '<div class="cm-pool-row"><span class="badge '+(m.score>=80?'pass':'queued')+'">'+(m.score==null?'—':m.score)+'</span><span class="cm-pool-t" title="'+esc(m.title||(m.origin||{}).title||m.id)+'">'+esc(m.title||(m.origin||{}).title||m.id)+'</span>'+(added[vp]?'<button class="btn mat-del cm-rm" data-cm-mtrm="'+esc(m.id)+'">移除</button>':'<button class="btn" data-cm-mtadd="'+esc(m.id)+'">加入</button>')+'</div>';
 }).join(''):'<p class="action-hint">'+(cmMtQ?'素材库未命中『'+esc(cmMtQ)+'』':'素材库暂无带正文的素材——先在素材库采集，或 ⌘⇧I 记一条灵感。')+'</p>';
 }
+function cmMineHtml(){return (cmMineFail&&!cmMine.length)?loadFailHTML('我的素材',cmMineFail,'cmMineLoad'):cmMineRows(cmAddedMap());}
 function cmMinePaint(){
 var host=$('cm-mine-list');
-if(host)host.innerHTML=(cmMineFail&&!cmMine.length)?loadFailHTML('我的素材',cmMineFail,'cmMineLoad'):cmMineRows(cmAddedMap());
+if(host)host.innerHTML=cmMineHtml();
 }
 function cmAddedMap(){
 var added={};
@@ -4041,22 +4075,9 @@ var added={};
 return added;
 }
 function cmMineLoad(){
-// P0-3：失败≠「暂无带正文的素材」——catch 显形，cmMineFail 由渲染层出卡
-// D5 修复（2026-11-26）：主路（score 前 200）外并拉 localbook 源（无分沉
-// 底必在 200 截断外）——两路去重合并，避免「我的素材」缺本地书素材
-Promise.all([
-getJSON('/api/materials?limit=200'),
-getJSON('/api/sources').then(function(ss){
-var ss2=(ss.list||ss.sources||ss.items||[]).filter(function(s){return s.enabled!==false;});
-var dirs=ss2.filter(function(s){return s.type==='dir'||s.type==='localbook';});
-// 主路 200 条按 score 降序——无分 dir 素材沉底必被截断，故逐源补拉
-return Promise.all(dirs.map(function(s){return getJSON('/api/materials?source='+encodeURIComponent(s.id)+'&limit=100').catch(function(){return {items:[]};});}));
-}).then(function(ds){return {items:ds.reduce(function(a,d){return a.concat((d&&d.items)||[]);},[])};}).catch(function(){return {items:[]};})
-]).then(function(ds){
-var seen={},rows=[];
-(ds[0].items||[]).concat(ds[1].items||[]).forEach(function(m){if(m&&m.id&&!seen[m.id]){seen[m.id]=1;rows.push(m);}});
-cmMine=rows;cmMineFail='';renderCmPool();
-}).catch(function(err){cmMine=[];cmMineFail=err.message||'服务未响应';renderCmPool();});
+// P0-3：失败≠「暂无带正文的素材」——catch 显形，cmMineFail 由渲染层出卡；D5：主路外并拉本地书源
+// （两路取数与去重在 core 的 loadCmMine——闭环收口 C5 迁入）
+loadCmMine().then(function(rows){cmMine=rows;cmMineFail='';renderCmPool();}).catch(function(err){cmMine=[];cmMineFail=err.message||'服务未响应';renderCmPool();});
 }
 function renderCmPool(){
 var added=cmAddedMap(),cand;
@@ -4064,7 +4085,7 @@ cand=(state.discover||[]).filter(function(c){return (c.score||0)>=80;}).slice(0,
 $('cm-pool').innerHTML=
 '<div class="chips" style="margin-bottom:8px"><button class="chip'+(CMTAB==='disc'?' is-active':'')+'" data-cmt="disc">发现候选</button><button class="chip'+(CMTAB==='mine'?' is-active':'')+'" data-cmt="mine">✦ 我的素材</button></div>'+
 (CMTAB==='mine'
-?'<div class="pub-toolbar" style="margin-bottom:8px"><input id="cm-mt-q" class="input" placeholder="搜我的素材（标题/正文）…" value="'+esc(cmMtQ)+'"></div><div id="cm-mine-list">'+((cmMineFail&&!cmMine.length)?loadFailHTML('我的素材',cmMineFail,'cmMineLoad'):cmMineRows(added))+'</div>'
+?'<div class="pub-toolbar" style="margin-bottom:8px"><input id="cm-mt-q" class="input" placeholder="搜我的素材（标题/正文）…" value="'+esc(cmMtQ)+'"></div><div id="cm-mine-list">'+cmMineHtml()+'</div>'
 :(cand.length?cand.map(function(c){
 var nm=String(c.path).split('/').pop();
 return '<div class="cm-pool-row"><span class="badge '+(c.score>=90?'pass':'warn')+'">'+c.score+'</span><span class="cm-pool-t" title="'+esc(c.path)+'">'+esc(c.title||nm)+'</span>'+(added[nm]?'<button class="btn mat-del cm-rm" data-cm-rm="'+esc(c.path)+'">移除</button>':'<button class="btn" data-cm-add="'+esc(c.path)+'">加入</button>')+'</div>';
@@ -4167,9 +4188,10 @@ host.querySelector('textarea').focus({preventScroll:true});
 }
 function cmBlockRow(b,dec,inh){
 var st=dec?dec.action:'',ops;
-if(b.loc)ops='<button class="btn" data-cm-edit="'+esc(b.id)+'">编辑</button><button class="btn" data-cmop="rm '+esc(b.id)+'">移除</button>';
-else ops='<button class="btn" data-cm-keep="'+esc(b.id)+'">保留</button><button class="btn" data-cm-edit="'+esc(b.id)+'">编辑</button><button class="btn" data-cm-drop="'+esc(b.id)+'">丢弃</button><button class="btn" data-cmop="i0 '+esc(b.id)+'">前插</button><button class="btn" data-cmop="i1 '+esc(b.id)+'">后插</button><button class="btn" data-cmop="sp '+esc(b.id)+'">拆分</button><button class="btn" data-cmop="mg '+esc(b.id)+'">合并</button>';
-return '<div class="cm-block '+(inh?'inh':'new')+(st?' st-'+st:'')+'" data-cm-block="'+esc(b.id)+'">'+
+var ed='<button class="btn" data-cm-edit="'+esc(b.id)+'">编辑</button>';
+if(b.loc)ops=ed+'<button class="btn" data-cmop="rm '+esc(b.id)+'">移除</button>';
+else ops='<button class="btn" data-cm-keep="'+esc(b.id)+'">保留</button>'+ed+'<button class="btn" data-cm-drop="'+esc(b.id)+'">丢弃</button><button class="btn" data-cmop="i0 '+esc(b.id)+'">前插</button><button class="btn" data-cmop="i1 '+esc(b.id)+'">后插</button><button class="btn" data-cmop="sp '+esc(b.id)+'">拆分</button><button class="btn" data-cmop="mg '+esc(b.id)+'">合并</button>';
+return '<div class="cm-block '+(inh?'inh':'new')+(st?' st-'+st:'')+'" data-cm-block="'+esc(b.id)+'" tabindex="-1">'+
 '<div class="cm-block-head"><code class="platform-code">'+esc(b.id)+'</code>'+
 (b.loc?'<span class="badge warn">本地块</span>':(inh?'<span class="badge running">锚继承</span>':'<span class="badge queued">AI 新块</span>'))+
 (b.kind!=='para'?'<span class="tag">'+esc(b.kind)+'</span>':'')+
@@ -4191,9 +4213,12 @@ var pending=bl.filter(function(b){return !b.loc&&!dm[b.id];});
 $('cm-blocks').innerHTML='<div class="cm-batch-keep"><button class="btn" data-cm-keepall'+(pending.length?'':' disabled')+'>全部保留（'+pending.length+'）</button><span class="muted"> 批量保留未裁决块</span></div>'+
 (state.cmWork.locN?'<p class="action-hint">本地块 '+state.cmWork.locN+' 个不随入稿——请并入正式块「保存裁决」。</p>':'')+bl.map(function(b){return cmBlockRow(b,dm[b.id],prev[b.id]);}).join('');
 $('cm-blocks-empty').hidden=true;
+var se=cmBlockEl(cmSel);if(se)se.classList.add('is-sel');   // 插图落点（闭环收口 C5）跨重绘保持
 }
 // R3-3：逐块批量裁决——复用单块 /api/compose/decide（action=keep），带按钮内
 // 计数进度；任一块失败如实 toast，已成功块保留（后端逐块原子，非整批事务）。
+// 「保留」的落库形状：工作副本文本与该轮原块不同（插图追加过）= adopt_edited 带文本，否则 keep
+function cmKeepBody(id){var b=cmBlockById(id),o=((cmRound(state.cround)||{}).blocks||[]).filter(function(x){return x.id===id;})[0];return b&&o&&b.text!==o.text?{action:'adopt_edited',text:b.text}:{action:'keep'};}
 async function cmKeepAll(btn){
 if(!state.cslug)return toast('先建会话',ER);
 var r=cmRound(state.cround);if(!r)return;
@@ -4203,10 +4228,10 @@ if(!ids.length)return toast('没有未裁决的块',WN);
 btn.disabled=true;var err=0;
 for(var i=0;i<ids.length;i++){
 btn.textContent='保留中 '+(i+1)+'/'+ids.length;
-try{await postJSON('/api/compose/decide',{slug:state.cslug,round:state.cround,block:ids[i],action:'keep',confirm:true});}
+try{await postJSON('/api/compose/decide',Object.assign({slug:state.cslug,round:state.cround,block:ids[i],confirm:true},cmKeepBody(ids[i])));}
 catch(e){err++;}
 }
-await loadComposeDetail(state.cslug,true);renderCompose();
+await cmRe();
 toast(err?('全部保留完成，'+err+' 块失败'):'已保留 '+ids.length+' 块',err?WN:OK);
 }
 function renderCmRounds(){
@@ -4288,7 +4313,7 @@ if(cmd==='pick'){
 p=$('cm-ch-pool');
 if(p.innerHTML){p.innerHTML='';return;}
 CN.cs.forEach(function(v){h[v.id]=1;});
-cs=((await getJSON('/api/materials?limit=500')).items||[]).filter(function(x){return ((x.payload||{}).meta||{}).sub_type==='character'&&!h[x.id];});
+cs=((await getJSON('/api/materials?limit=500&sort=score')).items||[]).filter(function(x){return ((x.payload||{}).meta||{}).sub_type==='character'&&!h[x.id];});
 p.innerHTML=cs.map(function(x){return '<button class="chip" data-cn="add" data-id="'+esc(x.id)+'">'+esc(x.payload.meta.name||x.id)+'</button>';}).join('');
 return;
 }
@@ -4296,7 +4321,7 @@ if(cmd==='save'){await cnPost({summary:($('cm-ns-area')||{}).value||''});CN.e=0;
 else if(cmd==='refresh')await cnPost({});
 else if(cmd[0]==='k')await cnPost({action:'kind',kind:cmd.slice(2)});
 else await cnPost({action:cmd==='rm'?'character_remove':'character_add',id:id});
-await loadComposeDetail(state.cslug,true);renderCompose();
+await cmRe();
 }catch(err){toast('失败：'+err.message,ER);}
 finally{if(el)el.disabled=false;}
 }
@@ -4320,7 +4345,7 @@ if(!name)return toast('姓名不能为空',ER);
 try{d=await cnPost({action:'character_create',name:name,role:fv('role'),appearance:fv('appearance'),speech_style:fv('speech_style'),key_events:fv('key_events').split('\n').map(function(s){return s.trim();}).filter(Boolean),relations:cnParseRelations(fv('relations'))});
 if((d.material||{}).id)await cnPost({action:'character_add',id:d.material.id});
 closeDlg('cm-ch-modal');toast('已建卡:'+name,OK);
-await loadComposeDetail(state.cslug,true);renderCompose();
+await cmRe();
 }catch(err){toast('建卡失败：'+err.message,ER);}
 }
 function renderCompose(){
@@ -4332,11 +4357,12 @@ return '<button class="chip'+(s.slug===state.cslug?' is-active':'')+'" data-cm-s
 }).join('');
 $('cm-empty').hidden=L.length>0;
 $('cm-grid').hidden=!(d&&state.cslug);
-if(!d){cnPaint(null);$('compose-sub').textContent=L.length?('共 '+L.length+' 个会话 · 点上方 chip 进入三栏工作区'):'尚无会话——填 slug 建一个';return;}
+if(!d){cnPaint(null);$('compose-sub').textContent=L.length?('共 '+L.length+' 个会话 · 点上方 chip 进入三栏工作区'):'尚无会话——填 slug 建一个';$('cm-gen-btn').disabled=true;return;}
 R=d.rounds||[];
 $('compose-sub').textContent=d.title+' · '+(d.status==='composing'?'创作中':'已采纳')+(d.final_article?' · 正稿 '+d.final_article:'')+' · 素材 '+d.sources.length+' · 轮次 '+R.length;
 $('cm-generate-btn').disabled=d.status!=='composing';
 $('cm-adopt-btn').disabled=!(d.status==='composing'&&R.length);
+$('cm-gen-btn').disabled=d.status!=='composing';   // 已采纳的会话插图进不了正稿（adopt 拒绝重跑）：入口一并禁用
 if(d.final_article&&CV.art!==d.final_article)cvInit(d.final_article); // P1-3：右栏视觉折叠区取材=会话正稿
 cnPaint(d);
 renderCmPool();renderCmSources();renderCmBudget();renderCmRounds();renderCmBlocks();renderCmDiff();
@@ -4344,15 +4370,18 @@ renderCmPool();renderCmSources();renderCmBudget();renderCmRounds();renderCmBlock
 async function cmDecide(bid,action,extra){
 if(!state.cslug)return;
 try{await postJSON('/api/compose/decide',Object.assign({slug:state.cslug,round:state.cround,block:bid,action:action,confirm:true},extra||{}));
-await loadComposeDetail(state.cslug,true);renderCompose();}
+await cmRe();}
 catch(err){toast('裁决失败：'+err.message,ER);}
 }
 function cmBlockEl(id){return $('cm-blocks').querySelector('[data-cm-block="'+id+'"]');}
 function cmBlocksClick(e){
-var el=e.target.closest('[data-cm-keepall]'),sb;
+// 插图落点（C5）：点块内任何地方=把这块设为「当前选中区块」（插图画到它末尾；没点过=最后一块）
+var sb=e.target.closest('[data-cm-block]');
+if(sb&&!sb.classList.contains('is-sel')){QA('#cm-blocks .is-sel').forEach(function(x){x.classList.remove('is-sel');});sb.classList.add('is-sel');cmSel=sb.getAttribute('data-cm-block');}
+var el=e.target.closest('[data-cm-keepall]');
 if(el&&!el.disabled){cmKeepAll(el);return;}
 el=e.target.closest('[data-cm-keep]');
-if(el){cmDecide(el.getAttribute('data-cm-keep'),'keep');return;}
+if(el){cmDecide(el.getAttribute('data-cm-keep'),'keep',cmKeepBody(el.getAttribute('data-cm-keep')));return;}
 el=e.target.closest('[data-cm-edit]');
 if(el){cmEdit(el.getAttribute('data-cm-edit'));return;}
 el=e.target.closest('[data-cm-save]');
@@ -4406,7 +4435,7 @@ var ok=await askConfirm({title:'采纳入稿',message:'本轮裁决合并入 dra
 if(!ok)return;
 try{var d=await postJSON('/api/compose/adopt',{slug:state.cslug,confirm:true});
 toast('已入稿：'+(d.article||state.cslug+'.md')+'（habits 学习 '+(d.habits_learned||0)+' 对）',OK);
-await loadCompose(true);await loadComposeDetail(state.cslug,true);renderCompose();await loadArticles(true);viewRepaint('publish');}
+await loadCompose(true);await cmRe();await loadArticles(true);viewRepaint('publish');}
 catch(err){toast('采纳失败：'+err.message,ER);}
 }
 // 路由入口（原 renderRoute compose 分支整体迁入——A 类专项：分支归视图）
@@ -4453,9 +4482,7 @@ return '<div class="sc-outline-row">'+
 function scPaint(){
 var steps=$('sc-steps').children,i;
 for(i=0;i<steps.length;i++)steps[i].className='sc-step'+(i+1===SC.step?' is-active':(i+1<SC.step?' is-done':''));
-$('sc-pane1').hidden=SC.step!==1;
-$('sc-pane2').hidden=SC.step!==2;
-$('sc-pane3').hidden=SC.step!==3;
+[1,2,3].forEach(function(n){$('sc-pane'+n).hidden=SC.step!==n;});
 $('sc-back').hidden=SC.step===1||SC.done;
 $('sc-next').textContent=SC.step===1?'下一步：搜索素材':(SC.done?'进入工坊':'确认并生成');
 if(SC.step===2){
@@ -4528,14 +4555,11 @@ var id=b.getAttribute('data-cm-block'),w=cmBlockById(id);
 ctxShow(e,w&&w.loc?'<button class="cp-item" data-cm-edit="'+id+'">编辑</button><button class="cp-item dg" data-cmop="rm '+id+'">移除</button>':'<button class="cp-item" data-cm-keep="'+id+'">保留</button><button class="cp-item" data-cm-edit="'+id+'">编辑</button><button class="cp-item" data-cm-drop="'+id+'">丢弃</button>');
 });
 $('cm-new-btn').addEventListener('click',cmNew);
-$('cm-new-slug').addEventListener('keydown',function(e){
+function enterKey(id,fn){$(id).addEventListener('keydown',function(e){
 if(e.isComposing||e.keyCode===229)return;
-if(e.key==='Enter'){e.preventDefault();$('cm-new-title').focus();}
-});
-$('cm-new-title').addEventListener('keydown',function(e){
-if(e.isComposing||e.keyCode===229)return;
-if(e.key==='Enter'){e.preventDefault();cmNew().then(function(ok){if(ok)$('cm-blocks').focus();});}
-});
+if(e.key==='Enter'){e.preventDefault();fn();}});}
+enterKey('cm-new-slug',function(){$('cm-new-title').focus();});
+enterKey('cm-new-title',function(){cmNew().then(function(ok){if(ok)$('cm-blocks').focus();});});
 $('cm-add-btn').addEventListener('click',function(){
 var p=$('cm-add-path').value.trim();
 if(!p){toast('请输入素材路径',ER);return;}
@@ -4569,6 +4593,8 @@ var boxes=[].slice.call($('cm-sources').querySelectorAll('input[type=checkbox]')
 addCmSource(path,boxes.map(function(x){return x.value;}));
 });
 $('cm-blocks').addEventListener('click',cmBlocksClick);
+// 草稿未存（有本地块 / 有块正在编辑）时抽屉先收成 72px 竖条、点开才展开（前端设计 §3.1：避免遮挡编辑）
+on2('cm-gen-btn',function(){var w=state.cmWork,slim=!!((w&&w.locN)||document.querySelector('#cm-blocks .cm-edit-area'));mgLoad().then(function(){MG.mountDrawer({context:'compose',slim:slim,onAdopt:cmIllus});}).catch(function(e){toast('生成面板加载失败：'+e.message,ER);});});
 // #ctx 右键菜单同源委托（A 类专项 2026-11-20）：块菜单项=data-cm-*/data-cmop，
 // 与素材域 data-m* 属性两族互斥——由本块自挂（原 core 直呼占位 no-op）
 $('ctx').addEventListener('click',cmBlocksClick);
@@ -4599,15 +4625,9 @@ $('cm-smart-btn').addEventListener('click',scOpen);
 $('sc-cancel').addEventListener('click',scClose);
 $('sc-back').addEventListener('click',scBack);
 $('sc-next').addEventListener('click',function(){scNext(this);});
-$('sc-topic').addEventListener('keydown',function(e){
-if(e.isComposing||e.keyCode===229)return;
-if(e.key==='Enter'){e.preventDefault();$('sc-next').click();}
-});
+enterKey('sc-topic',function(){$('sc-next').click();});
 $('sc-search-btn').addEventListener('click',function(){var q=$('sc-q').value.trim();if(q)scProbe(q);});
-$('sc-q').addEventListener('keydown',function(e){
-if(e.isComposing||e.keyCode===229)return;
-if(e.key==='Enter'){e.preventDefault();$('sc-search-btn').click();}
-});
+enterKey('sc-q',function(){$('sc-search-btn').click();});
 $('sc-all').addEventListener('click',function(){SC.items.forEach(function(m){SC.sel[m.id]=1;});scPaint();});
 $('sc-none').addEventListener('click',function(){SC.sel={};scPaint();});
 $('sc-sort').addEventListener('click',function(){SC.sorted=!SC.sorted;scPaint();});
@@ -6203,14 +6223,7 @@ var j=await waitForJob(d.job_id);
 if(j.status==='failed')toast('任务失败：'+(j.error||'未知错误'),ER);
 else{
 var out=j.result&&j.result.output;
-toast('AI 修改稿已生成'+(out?'：'+out:''),OK,{label:'查看对照',fn:function(){
-if(!out){toast('无修改稿输出',ER);return;}
-getJSON(`/api/article/body?path=${encodeURIComponent(out)}`).then(function(b){
-$('viewer-title').textContent='批注修改对照（- 原文 / + 修改稿）';
-$('viewer-body').innerHTML=diffHtml(EA.value,b.content||'');
-$('viewer').hidden=false;
-}).catch(function(err){toast('对照稿读取失败：'+err.message,ER);});
-}});
+toast('AI 修改稿已生成'+(out?'：'+out:''),OK,{label:'应用',fn:function(){artApply('annotated');}});
 }
 }catch(err){toast('AI 修改提交失败：'+err.message,ER);}
 finally{AA.disabled=false;await loadAnnotations();}
@@ -6508,17 +6521,8 @@ var checks=Array.isArray(r.final_result)?r.final_result:[],fails=checks.filter(f
 var fixes=Array.isArray(r.fixes_applied)?r.fixes_applied:[];
 var h='<div class="check-row"><span class="badge '+(fails.length?'fail':'pass')+'">'+(fails.length?'仍有 '+fails.length+' 项 FAIL':'全部通过')+Z+'<span class="check-msg">'+esc(r.rounds||1)+' 轮 · '+(fixes.length?esc(fixes.join('；')):'无修复')+'</span></div>';
 h+=fails.map(function(x){return '<div class="check-row fail"><span class="badge fail">'+esc(x.level||x[0])+Z+'<span class="check-msg">'+esc(x.message||x[1]||'')+'</span></div>';}).join('');
-if(r.output)h+='<div class="check-row"><span class="badge queued">预览</span><span class="check-msg">修复稿 <code>'+esc(r.output)+'</code>（原文未动） <button class="btn" data-ql-diff="'+esc(r.output)+'" aria-label="查看修复对比">查看修复对比</button></span></div>';
+if(r.output)h+='<div class="check-row"><span class="badge queued">预览</span><span class="check-msg">修复稿 <code>'+esc(r.output)+'</code>（原文未动）——用操作面板「应用质量环修复」查看并应用</span></div>';
 $('ql-result').innerHTML=h;
-}
-async function handleQualityDiff(rel){
-try{
-var a=await getJSON(`/api/article/body?path=${encodeURIComponent(state.detailPath)}`);
-var b=await getJSON(`/api/article/body?path=${encodeURIComponent(rel)}`);
-$('viewer-title').textContent='质量循环修复对比（- 原文 / + 修复稿）';
-$('viewer-body').innerHTML=diffHtml(a.content||'',b.content||'');
-openDlg('viewer');
-}catch(err){toast('修复稿读取失败：'+err.message,ER);}
 }
 async function handleTitleAB(btn){
 var path=state.detailPath;
@@ -6573,6 +6577,86 @@ $('mark-reviewed-btn').hidden=String(detail.status||'draft')!=='draft';
 renderChecks(detail);
 setTab(state.tab||'edit',false);
 renderActions(path);
+// ── 文章页面板 chrome（闭环收口 C6）：封面两钮 + 详情页封面缩略图（C5 从 article-apply.js
+// 迁回——那份 5,000B 档按设计 §7.1 只覆盖应用模态）、「应用 AI 改写」两条目与应用成功横幅；
+// 模态本体留在 assets/views/article-apply.js，首次点「应用」时才按需装载。
+artChrome(path);
+}
+var AS=window.__mdpubArtApply=window.__mdpubArtApply||{};
+function artChrome(path){
+if(AS.path!==path)artClear();   // 切文章复位已应用状态（否则旧横幅挂到新文章上）
+AS.path=path;
+var h=$('panel-actions');
+if(h&&!$('art-cover-btn')){
+h.insertAdjacentHTML('afterbegin','<div class="action-group"><h3 class="action-title">封面与视觉</h3><div class="action-row"><button class="btn" id="art-cover-btn">生成封面</button><a class="btn" id="art-design-btn">在视觉编辑器打开</a></div></div>');
+$('art-cover-btn').onclick=artCover;
+}
+if(h&&!$('art-apply-qf-btn')){
+h.insertAdjacentHTML('beforeend','<div class="action-group"><h3 class="action-title">应用 AI 改写</h3><p class="action-hint">AI 改写 / 质量环只产预览稿，原文不动；这里改的是「应用」这一步。</p><div class="action-row"><button class="btn" id="art-apply-annot-btn">应用批注改写（整篇）</button><button class="btn" id="art-apply-qf-btn">应用质量环修复</button></div></div>');
+$('art-apply-annot-btn').onclick=function(){artApply('annotated');};
+$('art-apply-qf-btn').onclick=function(){artApply('quality_fix');};
+}
+var d=$('art-design-btn');
+if(d)d.setAttribute('href','#design?article='+encodeURIComponent(path));   // 与 publish.js 文章卡「封面」同一手法
+if(!AS.eb){AS.eb=1;EA.addEventListener('input',artClear);}   // 再次编辑正文 → 横幅消失
+var bn=$('art-apply-banner');
+if(AS.applied&&!bn){
+$('detail-tabs').insertAdjacentHTML('beforebegin','<div id="art-apply-banner" role="status" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px;padding:8px 12px;border:1px solid var(--jade);border-radius:var(--radius-card);background:var(--paper-2);font-size:var(--fs-caption)">已应用 AI 改正（'+AS.applied+' 处）· 可回退<span style="flex:1"></span><button class="btn" id="art-apply-ver">打开版本池</button><button class="btn btn-ghost" id="art-apply-know">知道了</button></div>');
+$('art-apply-know').onclick=artClear;
+$('art-apply-ver').onclick=function(){setTab('versions',true);};
+// §十一：240ms 自上滑入（prefers-reduced-motion 下直接出现）
+var b=$('art-apply-banner');
+if(!matchMedia('(prefers-reduced-motion:reduce)').matches){b.style.transition='transform .24s var(--ease-out),opacity .24s var(--ease-out)';b.style.transform='translateY(-8px)';b.style.opacity='0';requestAnimationFrame(function(){b.style.transform='';b.style.opacity='1';});}
+}else if(!AS.applied&&bn)bn.remove();
+var head=document.querySelector('.detail-head'),img=$('detail-cover');
+if(!head)return;
+if(!img){img=document.createElement('img');img.id='detail-cover';img.className='detail-cover';img.alt='封面';head.insertBefore(img,head.firstChild);}
+var c=((state.detail&&state.detail.meta)||{}).cover||'',k=c+'|'+AS.bust;
+img.hidden=!c;
+if(c&&img.getAttribute('data-k')!==k){img.setAttribute('data-k',k);img.src='/asset?path='+encodeURIComponent(dirOf(AS.path)+c)+'&t='+AS.bust;}
+}
+function artApply(source){
+// 共享 #viewer 的两件外壳事（首次打开应用模态时装一次；自 views/article-apply.js 迁入以守其 5,000 档）：
+// ① closeDlg 出口清 aria-describedby（✕/Esc 直关不留悬空 IDREF）；② Tab 焦点环（aria-modal 容器级）
+if(!AS.trap){AS.trap=1;var v=$('viewer');v._mgHide=function(){v.removeAttribute('aria-describedby');};
+v.addEventListener('keydown',function(e){if(e.key!=='Tab')return;var f=v.querySelectorAll('button:not([disabled]),input:not([disabled]),a[href]');if(!f.length)return;
+var a=f[0],b=f[f.length-1],t=document.activeElement;if(e.shiftKey&&t===a){b.focus();e.preventDefault();}else if(!e.shiftKey&&t===b){a.focus();e.preventDefault();}});}
+if(AS.open)return AS.open(source);
+__loadScript('assets/views/article-apply.js').then(function(){AS.open(source);}).catch(function(){toast('应用模态加载失败，请刷新页面重试',ER);});
+}
+function artClear(){AS.applied=null;var b=$('art-apply-banner');if(b)b.remove();}
+// 应用模态选段失败时尽最大努力把编辑器光标移到冲突处（前端设计 §六）：第一处命中 + 滚到可见；
+// 焦点不离开模态（§十 焦点困在模态内）。自 views/article-apply.js 迁入以守其 5,000 档。
+function artLocate(k){try{var i=EA.value.indexOf(k);if(i<0)return;EA.setSelectionRange(i,i+k.length);EA.scrollTop=Math.max(0,(EA.value.slice(0,i).split('\n').length-3)*parseFloat(getComputedStyle(EA).lineHeight));}catch(e){}}
+// 应用模态的范围状态机（自 views/article-apply.js 迁入以守其 5,000 档；依赖编辑器选区 EA 与 state）
+AS.sel=function(){try{return EA.value.slice(EA.selectionStart,EA.selectionEnd).trim();}catch(e){return '';}};
+// 仅本条只对 quality_fix 开放；未选中禁用并点名。§八：超大文章→引导「仅本条」（落地时自动选上一次）；
+// 无改动→禁用应用并写「没有可应用的改动」
+AS.sync=function(){
+var d=$('viewer-body');if(!d||!$('art-apply-sh'))return;
+var o=d.querySelector('input[value=selection]'),al=d.querySelector('input[value=all]'),k=AS.sel(),ok=AS.source==='quality_fix'&&!!k;
+if(AS.big&&ok&&AS.g){o.checked=true;AS.g=0;}
+if(!ok&&o.checked)al.checked=true;
+o.disabled=!ok;
+$('art-apply-sh').textContent='（'+(AS.big?'文章较长，不展示整篇对照；':'')+(AS.same?'没有可应用的改动':AS.source!=='quality_fix'?'整篇改写，不支持仅本条':k?'仅本条只替换选中段落命中的修复块':'先在正文里选中要替换的段落')+'）';
+$('art-apply-go').disabled=!!AS.same;};
+function artCover(){
+if(!AS.path)return;
+mgLoad().then(function(){
+MG.mountDrawer({context:'cover',platform:'mp',onAdopt:function(ad){
+var path=AS.path;   // 采纳那一刻读当前文章
+if(!path)return Promise.reject(new Error('未知文章（先从文章列表打开一篇）'));
+return postJSON('/api/action/insert_media',{id:ad.id,path:path,confirm:true}).then(function(j){
+return postJSON('/api/action/cover',{path:path,route:'from-image',image:j.rel,write_back:true,confirm:true});
+}).then(function(r){
+if(!r||r.ok===false)throw new Error((r&&r.error)||'封面生成失败');
+AS.bust=Date.now();
+return loadDetail(path,true).then(function(){return viewRepaint('article');});
+}).then(function(){
+toast('封面已更新 · '+MG_COVER.mp[0]+'×'+MG_COVER.mp[1],OK,{label:'打开备份',fn:function(){location.hash='#article?path='+encodeURIComponent(path)+'&tab=versions';}});
+});
+}});
+}).catch(function(err){toast('生成面板加载失败：'+err.message,ER);});
 }
 // 路由入口（原 renderRoute else 兜底分支整体迁入——A 类专项：分支归视图）
 VAPI.article={enter:async function(route){
@@ -6618,10 +6702,6 @@ PB.addEventListener('click',function(){ handlePublish(PB);});
 $('batch-btn').addEventListener('click',function(){handleBatch($('batch-btn'));});
 $('pipe-run').onclick=pRun;
 $('ql-btn').addEventListener('click',function(){handleQualityLoop($('ql-btn'));});
-$('ql-result').addEventListener('click',function(event){
-var b=event.target.closest('[data-ql-diff]');
-if(b) handleQualityDiff(b.getAttribute('data-ql-diff'));
-});
 $('ab-btn').addEventListener('click',function(){handleTitleAB($('ab-btn'));});
 $('ab-result').addEventListener('click',function(event){
 var b=event.target.closest('[data-ab-apply]');
@@ -7617,7 +7697,8 @@ bindPluginRun();
 // @view:prompts
 // 提示词库：列表/搜索筛选/编辑器/保存 + 版本页/用法页（设计 §4.1–4.4）+ 使用面板（§4.5）
 // + AI 起草面板（§4.6，W3，落子文件 prompts-copilot.js，见块内 // @prompts-copilot 处）。
-// 体积：预算 23,000——这份预算管的是本段产物 prompts-core.js。沿革：W2 收官 21,868、W3 两拆后 22,251（档 22,700）；
+// 体积：预算 23,000——这份预算管的是本段产物 prompts-core.js（C5 生成两态转给共享块后回落到 21,500 以内，
+// 档位不动）。沿革：W2 收官 21,868、W3 两拆后 22,251（档 22,700）；
 // **W4 评审修复后 22,830，档位 22,700→23,000**——超出的 130B 全是必要复杂度，没有脂肪可挤：
 //   ① pmIoFail（80B）必须定义在本段：调用处是 `.then(fn, pmIoFail)`，实参在点击那一刻同步求值，
 //      放进按需装载的 io 段会让导出/导入/起步模板**首点必崩**（真 Chromium 复现）；
@@ -7627,13 +7708,12 @@ bindPluginRun();
 //   制造跨段引用——正是 ① 要修的病。故这次是**带理由的例外**，不是抬档迁就。
 // 同族 prompts-copilot.js 预算 6,300（实测 5,216）/ css 预算 8,000（W4 前置步瘦身后实测 6,636）/
 // html.js 预算 4,200（W4 加导入弹窗骨架后实测 4,184）/ prompts-io.js 预算 4,200（W4 三拆：导入 / 导出 /
-// 载入起步模板入口，点按钮才装载，两段确认后实测 3,051），五件合计预算 45,700=五档之和、实测 41,917
-// （= 22,830+5,216+3,051+6,636+4,184）。硬门仍是 VIEW_MAX=40,960，不是瓶颈。断言在
+// 载入起步模板入口，点按钮才装载，两段确认后实测 3,051），五件合计预算 45,700=五档之和、**C5（2026-12-02）
+// 实测 39,917**（= 21,435+5,216+3,051+6,172+4,059；生成两态与跳页式挑选退役，css/html.js 同降）。
+// 硬门仍是 VIEW_MAX=40,960，不是瓶颈。断言在
 // test_volume_five_anchors_with_batch_numbers 与 test_prompts_budget_is_asserted_not_just_commented。
 // 画幅芯片（与 core/prompts/generate.RATIO_SIZES 的成像比例一一对应）
 var PM_SIZES=["1:1","16:9","9:16"];
-// 比例 → 素材库生成面板的像素档（同一组比例；与 core/prompts/generate.RATIO_SIZES 同值）
-var PVSZ={"1:1":"1024x1024","3:2":"1536x1024","16:9":"1536x864","9:16":"864x1536"};
 // 视图内转义别名（等价 core 的 esc；视图里 34 处调用，省字节）
 var E=esc;
 var PM_ORIGIN={manual:'手写',ai:'AI 起草',history:'历史存入',import:'导入',seed:'模板'};
@@ -7678,7 +7758,7 @@ function ph(){
 var n=PM.items.length,star=PM.items.filter(function(r){return r.starred;}).length,sub=$('pm-sub');
 if(sub)sub.textContent=n?'共 '+n+' 条'+(star?' · 常用 '+star:''):'把一个好写法存下来，下次改两个词就能用。';
 }
-function ss(body){var out=[],m,re=/\{\{([^{}]+)\}\}/g;while((m=re.exec(String(body||'')))){var k=m[1].trim();if(k&&out.indexOf(k)<0)out.push(k);}return out;}
+var ss=slotsOf;   // C5：变量槽口径归 core（与共享块同一份）
 
 function pl(){
 var box=$('pm-list');if(!box)return;
@@ -7692,7 +7772,7 @@ box.innerHTML=PM.items.map(function(r){
 // 列表项是投影（无 versions/body）：版本号与变量名都取服务端给的投影字段
 // ——对投影调 cu() 会得到一个空版本（v 为 0、body 为空），于是每行都显示 v0。
 var sl=(r.slots||[]).map(function(s){return '<span class="pm-slot">{{'+E(s)+'}}</span>';}).join('');
-return '<div class="pm-item'+(r.id===PM.sel?' is-active':'')+'"><button class="pm-main" data-pid="'+E(r.id)+'" aria-pressed="'+(r.id===PM.sel)+'" aria-label="'+(PM.pick?'用「':'')+E(r.title||'（未命名）')+(PM.pick?'」生成':'')+'"><span class="pm-t">'+E(r.title||'（未命名）')+'</span><span class="pm-x">'+E(r.excerpt||'')+'</span><span class="pm-m"><span>v'+(r.version||0)+'</span>'+sl+'</span></button><button class="pm-star" data-pstar="'+E(r.id)+'" aria-pressed="'+(r.starred?'true':'false')+'" aria-label="'+(r.starred?'取消常用':'设为常用')+'">'+I('star')+'</button></div>';
+return '<div class="pm-item'+(r.id===PM.sel?' is-active':'')+'"><button class="pm-main" data-pid="'+E(r.id)+'" aria-pressed="'+(r.id===PM.sel)+'" aria-label="'+E(r.title||'（未命名）')+'"><span class="pm-t">'+E(r.title||'（未命名）')+'</span><span class="pm-x">'+E(r.excerpt||'')+'</span><span class="pm-m"><span>v'+(r.version||0)+'</span>'+sl+'</span></button><button class="pm-star" data-pstar="'+E(r.id)+'" aria-pressed="'+(r.starred?'true':'false')+'" aria-label="'+(r.starred?'取消常用':'设为常用')+'">'+I('star')+'</button></div>';
 }).join('');
 }
 function pt(){
@@ -7913,8 +7993,6 @@ on2('pm-new',nw);
 // 点按钮时才装载（与 material 的 matPart、本视图 copilot 子段同款），库本身不背这份字节。
 on2('pm-export',function(){pmPart('io').then(function(){pmExport();},pmIoFail);});
 on2('pm-import',function(){pmPart('io').then(function(){pmImportOpen();},pmIoFail);});
-// 退出挑选模式（§4.7）：回到普通浏览，不改变当前选中
-on2('pm-pick-x',function(){PM.pick='';psub();});
 var q=$('pm-q');if(q)q.addEventListener('input',function(){clearTimeout(PM.t);PM.t=setTimeout(function(){PM.q=this.value;ld();}.bind(this),220);});
 on2('pm-star-chip',function(){PM.star=!PM.star;this.setAttribute('aria-pressed',PM.star?'true':'false');ld();});
 var kinds=$('pm-kinds');if(kinds)kinds.addEventListener('click',function(e){
@@ -7924,8 +8002,7 @@ var list=$('pm-list');if(list)list.addEventListener('click',function(e){
 var s=e.target.closest('[data-pstar]');if(s){e.stopPropagation();st(s.getAttribute('data-pstar'));return;}
 var b=e.target.closest('[data-pid]');if(b){
 // §4.7 挑选模式：点整行 = 「用这条」（不再切记录——用户此刻的意图是拿去生成）
-var pid=b.getAttribute('data-pid');if(PM.pick){applyFromLib(pid);return;}
-sw(pid);return;}
+sw(b.getAttribute('data-pid'));return;}
 if(e.target.closest('[data-pmretry]')){ld();return;}
 if(e.target.closest('[data-pmseed]')){pmPart('io').then(function(){pmSeed();},pmIoFail);return;}
 if(e.target.closest('[data-pmclear]')){PM.q='';PM.kind='all';PM.star=false;PM.tag='';if($('pm-q'))$('pm-q').value='';QA('#pm-kinds [data-kind]').forEach(function(x){x.setAttribute('aria-pressed',x.getAttribute('data-kind')==='all'?'true':'false');});$('pm-star-chip').setAttribute('aria-pressed','false');ld();return;}
@@ -7934,6 +8011,9 @@ var tags=$('pm-tags');if(tags)tags.addEventListener('click',function(e){
 var t=e.target.closest('[data-ptag]');if(!t)return;var v=t.getAttribute('data-ptag');PM.tag=PM.tag===v?'':v;ld();});
 var tw=$('pm-tabs');if(tw)tw.addEventListener('keydown',pmTabKey);
 var ed=$('pm-editor');if(ed)ed.addEventListener('click',pmEditClick);
+// 共享面板自己的「生成/重试」也先过本面板的缺值矩阵（界面上清空的变量不得带旧值出网）：本监听在 bp() 里先挂，
+// 面板的容器级委托在 MG.mount 时才挂到同一元素——同元素后挂者可用 stopImmediatePropagation 拦住
+$('pm-mg').addEventListener('click',function(e){var t=e.target.closest('[data-mg]');if(t&&/^(gen|retry)$/.test(t.getAttribute('data-mg'))&&pvRender().miss.length){e.stopImmediatePropagation();pmGen();}});
 var us=$('pm-use');
 if(us){us.addEventListener('click',pmUseClick);
 // 填值实时预览（§4.5）：input/change 都接（下拉走 change）——只换预览块，不重绘表单
@@ -7948,53 +8028,22 @@ var q=route.params.get('q');if(q!=null&&q!==PM.q&&$('pm-q'))$('pm-q').value=q;
 if(q!=null)PM.q=q;
 if(!state.settings)await loadSettings();  // 档案下拉的数据面（ai.media.profiles）
 await ld();
-// W2 §4.7 两处回流入口（2026-11-30）：
-//   ?pick=<id>  素材库「存为提示词」成功后的「去提示词库」——选中那一条并高亮列表。
-//   ?gen=1      素材库「从提示词库选」——进入「挑一条」模式：列表每条多一个
-//               「用这条」（点整行也等价），选中后把正文/画幅/档案灌进生成面板并
-//               跳回素材库（applyFromLib）。挑选模式有横幅可退出。
-// 两处都先走真实载入链（ld → op），保证编辑器与使用面板都停在那条记录上。
-var pick=route.params.get('pick');
-// 先算挑选模式再分流：?pick= 落地时若上次停在挑选态，横幅与「点整行=用这条」要一并退出
-PM.pick=route.params.get('gen')?'1':'';
-psub();
-if(pick){PM.draft=false;PM.sel=pick;pl();await op(pick);return;}
+// C5 槽位直达（前端设计 §5.2）：?prompt_id=<id>（生成面板「在提示词中心打开 ↗」）→ 跳过列表、直接选中该记录
+// 并展开使用面板，焦点落到第一个空槽；?pick=<id> 同一落点不抢焦点。W2 §4.7 跳页式挑选（?gen=1）随共享块就地选库退役
+var pid=route.params.get('prompt_id'),pick=pid||route.params.get('pick');
+if(pick){PM.draft=false;PM.sel=pick;pl();await op(pick);if(pid)pmUseFocus();return;}
 }};
-// 挑一条 → 把正文放进待用位 state.gen.fromLib（画幅/档案直接写 state.gen）→ 跳回
-// 素材库（§4.7 入口一；素材库侧只有一句跳转）。开面板/填框由素材库自己的路由入口
-// 做（VAPI.material.enter → gFromLib）：matPart/gPaint 是那个视图的函数（读它的
-// state.gen 与面板 DOM），本视图不直调——跨视图直调过不了 test_rule_v1，且首访时
-// 素材库骨架还没注入，直调会落在空 DOM 上。
-async function applyFromLib(id){
-var rec=null;
-try{rec=(await getJSON('/api/prompt?id='+encodeURIComponent(id))).record;}catch(e){toast('读取失败：'+e.message,ER);return;}
-if(!rec){toast('这条提示词读不到',ER);return;}
-var c=cu(rec),sl=ss(c.body);
-if(sl.length){toast('这条有 '+sl.length+' 个变量，先去右侧「使用」填值再生成',WN);return;}
-var p=rec.params||{},ps=String(p.size||'');
-// 像素画幅原样带过、比例查表（回填出来的记录 params.size 就是像素串——只查表会被静默
-// 改成 1:1）；表外取值置空，由素材库入口落到缺省档
-state.gen.fromLib={id:String(rec.id||''),body:String(c.body||''),size:PVSZ[ps]||(/^\d{2,5}x\d{2,5}$/.test(ps)?ps:''),profile:p.profile||''};
-PM.pick='';
-location.hash='#material';
+function pmUseFocus(){
+$('pm-use').scrollIntoView({block:'start'});
+var f=[].filter.call(QA('#pm-use-body [data-pvslot]'),function(x){return !x.value;})[0]||$('pm-gen');   // QA 回 NodeList，没有 .filter
+if(f)f.focus();
 }
-// 挑选模式的横幅（§4.7）：说明现在点一条会发生什么 + 退出键
-function psub(){
-var bar=$('pm-pick');
-if(!bar)return;
-bar.hidden=!PM.pick;
-if(PM.pick)bar.querySelector('span').textContent='挑一条提示词填进素材库生成面板（带变量且未填值的会提示先用「使用」）';
-}
-// 使用面板（W2 §4.5）：填值（声明了选项的下拉）/ 最终文本实时预览 / 缺值点名+焦点 /
-// 生成两态（进行中·完成→存为素材+重新生成）。PV=这一条记录这一次使用的临时面
-// （切记录清零）；填值不落记录——服务端只从 values 渲染（core/prompts/generate）。
-// 生成/采纳后的临时面之外还有一层「存为素材在途」防重（PV.ad）：同一预览连点只发一次
-// ——服务端对同一预览幂等（回放首次结果、不重复计数），这里再把多余的请求挡在前端。
-// PV.n 是生成代际：重新进视图/换记录时令在途响应作废（PM.gen 管的是记录导航，列表
-// 重载/星标/搜索都会推进它——拿它当生成守卫会把同一记录的有效响应也丢掉、busy 卡死）。
-// 单例（不重新赋值）：导出/持有引用的一方始终看到同一份对象，换记录只做字段复位
-var PV={id:'',vals:Object.create(null),busy:0,img:null,err:'',miss:[],ad:0,n:0};
-function pvReset(id){PV.id=id;PV.vals=Object.create(null);PV.busy=0;PV.img=null;PV.err='';PV.miss=[];PV.ad=0;PV.n=0;return PV;}
+// 使用面板（W2 §4.5）：填值（声明了选项的下拉）/ 最终文本实时预览 / 缺值点名+焦点（本面板的状态矩阵：
+// pvTyped/pvRender，输入不丢）。PV=这一条记录这一次使用的临时面（切记录清零）；填值不落记录——服务端只从
+// values 渲染（core/prompts/generate）。C5（前端设计 §5.2）：生成中/结果/采纳条改走共享块 assets/imagegen.js
+// （context=prompts，带 promptId 与 values）——面板实例挂 #pm-mg；换记录=收起放下（临时面整体复位），切视图不丢
+var PV={id:'',vals:Object.create(null),mg:null,err:'',miss:[]};
+function pvReset(id){var m=PV.mg;PV.id=id;PV.vals=Object.create(null);PV.err='';PV.miss=[];PV.mg=null;if(m)m.close();return PV;}
 function pvHas(name){return Object.prototype.hasOwnProperty.call(PV.vals,name);}
 // 渲染 `{{变量}}`：填了的替换（琥珀），缺的保留原样并记名——不填占位符（占位符发出去
 // 就是错内容）；`{{}}`/`{{ }}` 是字面文本不是变量（与 core/prompts/slots.py 同口径）。
@@ -8011,7 +8060,7 @@ function pu(){
 var box=$('pm-use-body'),rec=pk();if(!box)return;
 if(!rec||!rec.versions||!rec.id){box.innerHTML='<p class="pm-todo">选中一条后，在这里填值生成。</p>';var m0=$('pm-use-model');if(m0)m0.textContent='';return;}
 if(PV.id!==rec.id)pvReset(rec.id);
-var sl=ss(cu(rec).body),d=rec.slots||{},h='',im=PV.img,mi=PV.miss||[];
+var sl=ss(cu(rec).body),d=rec.slots||{},h='',mi=PV.miss||[],done=!!(PV.mg&&PV.mg.result());
 // 标题旁的模型名（§4.5）：记录的档案 → media_default → 未配置
 var mp=(((state.settings||{}).ai||{}).media||{}),pr=mp.profiles||{},pn=String((rec.params||{}).profile||mp.default||''),mm=$('pm-use-model');
 if(mm)mm.textContent=(pr[pn]||{}).model||(Object.keys(pr).length?'':'未配置媒体档案');
@@ -8025,9 +8074,8 @@ h+='<div class="pm-render" id="pm-render" tabindex="0" aria-label="最终发给�
 // §4.3「界面给出一句说明」：当前版带负向文本、而生效档案的模型不支持 → 显示后端的 hint（前端不拼文案）
 if(rec._neg&&!rec._neg.send&&String(cu(rec).negative||'').trim())h+='<p class="action-hint" id="pm-neg-hint">'+E(rec._neg.hint)+'</p>';
 if(PV.err)h+='<p class="pm-err" role="alert">缺少变量：'+E(PV.err)+'</p>';
-if(PV.busy)h+='<p class="pm-busy" role="status">正在生成，通常 3–30 秒…</p>';
-else if(im)h+='<figure class="pm-shot"><img src="'+E(im.url)+'" alt="生成预览"><figcaption>'+E(im.model+(im.size?' · '+im.size:''))+'</figcaption></figure><div class="pm-acts"><button class="btn btn-primary" id="pm-adopt"'+(PV.ad?' disabled':'')+'>存为素材</button><button class="btn" id="pm-regen">重新生成</button></div>';
-else h+='<div class="pm-acts"><button class="btn" id="pm-gen">生成预览</button></div>';
+// 结果与采纳条在共享面板（#pm-mg）；这里只留：生成预览 / 再修一版（焦点进修图指令）
+h+='<div class="pm-acts"><button class="btn" id="pm-gen"'+(done?' hidden':'')+'>生成预览</button><button class="btn" id="pm-regen"'+(done?'':' hidden')+'>再修一版</button></div>';
 box.innerHTML=h;
 }
 // 填值输入：只更新这一次的值与预览块（不重绘表单——重绘会换掉用户正写的内容）
@@ -8036,24 +8084,28 @@ var t=e.target;if(!t||!t.getAttribute||!t.getAttribute('data-pvslot'))return;
 var n=t.getAttribute('data-pvslot'),v=String(t.value||'').trim();
 if(v)PV.vals[n]=v;else delete PV.vals[n];
 var el=$('pm-render');if(el)el.innerHTML=pvRender().h;
+if(PV.mg)PV.mg.setValues(PV.vals);   // 共享面板下次生成/修图用最新的值
 }
 // 读回填值（只认非空文本：服务端把空串/纯空白当没填）
 function pvTake(){PV.vals=Object.create(null);QA('#pm-use-body [data-pvslot]').forEach(function(el){var v=String(el.value||'').trim();if(v)PV.vals[el.getAttribute('data-pvslot')]=v;});}
-async function pg(){
-var rec=pk(),n=++PV.n;if(!rec||!rec.id||PV.busy)return;
+// 「生成预览」：先按状态矩阵点名缺值（红框+焦点+已填不清空），齐全才交给共享块发请求（就绪后再 setValues 一次）
+function pmGen(){
+var rec=pk();if(!rec||!rec.id)return;
 pvTake();var r=pvRender();
-if(r.miss.length){   // 缺值：点名 + 红框 + 焦点到第一个缺项 + 已填内容不清空
-PV.err=r.miss.map(function(x){return (((pk()||{}).slots||{})[x]||{}).label||x;}).join('、');PV.miss=r.miss;pu();
-var f=QA('#pm-use-body [data-pvslot]').filter(function(x){return r.miss.indexOf(x.getAttribute('data-pvslot'))>=0;})[0];
-if(f)f.focus();return;}
-PV.err='';PV.miss=[];PV.busy=1;pu();
-// 响应只认同一条记录、同一个生成代际：列表重载/星标/搜索推进的是 PM.gen（记录导航），
-// 拿它当守卫会把本记录的有效响应也丢掉、busy 永远卡在「正在生成」
-try{var d=await postJSON('/api/action/generate_image',{confirm:true,prompt_id:rec.id,values:PV.vals});
-if(n!==PV.n||PV.id!==rec.id)return;
-PV.busy=0;PV.img={url:d.url,model:d.model,size:d.size||''};pu();prf(rec);}
-catch(e){if(n!==PV.n||PV.id!==rec.id)return;PV.busy=0;pu();toast('生成失败：'+e.message,ER);}
+if(r.miss.length){
+PV.err=r.miss.map(function(x){return ((rec.slots||{})[x]||{}).label||x;}).join('、');PV.miss=r.miss;pu();
+var f=QA('#pm-use-body [aria-invalid]')[0];if(f)f.focus();return;}   // 重绘后红框即缺项：焦点跳到第一个
+PV.err='';PV.miss=[];pu();   // 重绘：清掉缺值红框（与 C5 之前提交即清一致）
+return mgLoad().then(function(){
+PV.mg=MG.mount($('pm-mg'),{context:'prompts',promptId:rec.id,values:PV.vals,onGen:pmMgDone,onAdopt:pmMgDone,onClose:pmMgClosed});
+return PV.mg.ready;
+}).then(function(){if(PV.id!==rec.id||!PV.mg)return;PV.mg.setValues(PV.vals);PV.mg.el.querySelector('[data-mg="gen"]').click();})
+.catch(function(e){toast('生成面板加载失败：'+e.message,ER);});
 }
+// 生成/采纳后：prf 重拉记录（用法页数字），键位重画、焦点落到「再修一版」
+function pmMgDone(){pu();var b=$('pm-regen');if(b)b.focus();return prf(pk());}
+// 共享面板 ✕/Esc：收起（再点「生成预览」=复用实例重新生成）
+function pmMgClosed(){PV.mg=null;$('pm-mg').hidden=true;pu();}
 // 生成/采纳之后重拉记录：用法页三个数字、按版本拆行与最近使用时间要跟着动（§4.4）。
 // 只换 PM.rec 并重绘画签区，不重绘编辑器表单——用户可能正有未保存的改动。
 async function prf(rec){
@@ -8063,18 +8115,9 @@ r._neg=d.negative_policy;PM.rec=r;
 var i=PM.items.findIndex(function(x){return x.id===r.id;});if(i>=0)PM.items[i]=io(r);pd();}
 catch(e){}   // 刷新失败不打扰：生成/采纳本身已经成功
 }
-async function padr(){
-var rec=pk(),img=PV.img,n=PV.n;if(!rec||!img||PV.ad)return;
-PV.ad=1;pu();   // 在途防重：连点只发一次（服务端对同一预览也幂等）
-try{await postJSON('/api/action/adopt_generated',{confirm:true,preview_id:img.url.split('id=')[1]});
-if(n!==PV.n||PV.id!==rec.id){PV.ad=0;return;}
-PV.ad=0;PV.img=null;pu();prf(rec);}
-catch(e){PV.ad=0;pu();toast('存为素材失败：'+e.message,ER);}
-}
 function pmUseClick(e){
-if(e.target.closest('#pm-gen'))return pg();
-if(e.target.closest('#pm-adopt'))return padr();
-if(e.target.closest('#pm-regen')){PV.img=null;PV.err='';pu();}
+if(e.target.closest('#pm-gen'))return pmGen();
+if(e.target.closest('#pm-regen')){var i=PV.mg&&PV.mg.el.querySelector('[data-mg="ins"]');if(i)i.focus();}
 }
 // @prompts-copilot
 // AI 起草面板（W3，前端设计 §4.6/§5/§6/§7/§8，后端设计 §7.2）：右栏下。两种方式——「从想法

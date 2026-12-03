@@ -849,7 +849,8 @@ edRpShow();}
 function edRpHint(t){
 var l=$id('ed-rp-list');
 if(l)l.innerHTML='<p class="ed-rp-empty">'+edEsc(t||'输入关键词搜索素材（标题/标签/正文）…')+'</p>';}
-// debounce 300ms → GET /api/materials?q=&limit=8；序号守卫丢弃过期响应（debounce 竞态）
+// debounce 300ms → GET /api/materials?q=&limit=8&sort=score（C5：显式取分最高的 8 条，C1 起服务端缺省 recent）；
+// 序号守卫丢弃过期响应（debounce 竞态）
 function edRpFetch(){
 var q=$id('ed-rp-q');
 if(!q)return;
@@ -858,7 +859,7 @@ var n=$id('ed-rp-n');
 if(n)n.textContent=kw?'…':'';
 if(!kw){edRpHint('');return;}
 edRpHint('搜索中…');
-fetch('/api/materials?q='+encodeURIComponent(kw)+'&limit='+RP_LIMIT)
+fetch('/api/materials?q='+encodeURIComponent(kw)+'&limit='+RP_LIMIT+'&sort=score')
 .then(function(r){return r.json();})
 .then(function(d){
 if(seq!==rpSeq)return;
@@ -920,14 +921,19 @@ function edMediaOpen(){
 if(edMed)return;
 var ov=document.createElement('div');
 ov.className='ed-med-ov';
+var g=!!(edMg&&edMg.el.isConnected&&!edMg.el.hidden);   // 生成抽屉开着时弹层重开：激活页签跟着是「生成图片」
 ov.innerHTML='<div class="ed-med-panel" role="dialog" aria-label="插入媒体">'+
 '<div class="ed-med-head"><span>插入媒体</span><span class="ed-med-hint">从素材库选——文件复制进文章 media/ 后插入（自包含）</span><button type="button" class="btn btn-ghost btn-icon" data-mx="1" aria-label="关闭">✕</button></div>'+
+'<div class="chips ed-med-tabs" role="tablist" aria-label="图片来源"><button class="chip'+(g?'':' is-active')+'" data-edmsrc="lib" role="tab" aria-selected="'+(g?'false':'true')+'">素材库</button><button class="chip'+(g?' is-active':'')+'" data-edmsrc="gen" role="tab" aria-selected="'+(g?'true':'false')+'">生成图片</button></div>'+
 '<div class="chips"><button class="chip is-active" data-mk="image">图片</button><button class="chip" data-mk="video">视频</button></div>'+
 '<div class="ed-med-grid" id="ed-med-grid"></div></div>';
 ov.addEventListener('mousedown',function(e){if(e.target===this)edMediaClose();});
 ov.addEventListener('click',function(e){
 var x=e.target.closest('[data-mx]');
 if(x)return edMediaClose();
+var m=e.target.closest('[data-edmsrc]');   // 属性名须独有（data-msrc 撞素材库的来源芯片委托）
+if(m){QA2(m.parentNode,'[data-edmsrc]').forEach(function(b){var on=b===m;b.classList.toggle('is-active',on);b.setAttribute('aria-selected',on?'true':'false');});   // 激活态随点击切换（此前恒停在「素材库」）
+if(m.getAttribute('data-edmsrc')==='gen')edMgOpen();return;}   // 「素材库」页签就是本弹层，点了无事
 var k=e.target.closest('[data-mk]');
 if(k){edMed.kind=k.getAttribute('data-mk');edMediaLoad();return;}
 var c=e.target.closest('[data-mpick]');
@@ -970,14 +976,11 @@ var m=null,i;
 for(i=0;i<edMed.items.length;i++)if(edMed.items[i].id===mid){m=edMed.items[i];break;}
 if(!m)return;
 var ap=(window.__mdpubEditor&&window.__mdpubEditor.article)||'';
-if(!ap){var g0=$id('ed-med-grid');if(g0)g0.innerHTML='<p class="ed-med-empty">未知文章落点（先从文章列表打开本文再插入）</p>';return;}
+if(!ap)return edMediaNoArticle();
 edMed.busy=1;
 var g=$id('ed-med-grid');
 if(g)g.innerHTML='<p class="ed-med-empty">复制素材文件进文章 media/…</p>';
-fetch('/api/action/insert_media',{method:'POST',headers:{'Content-Type':'application/json'},
-body:JSON.stringify({id:mid,path:ap,confirm:true})})
-.then(function(r){return r.json().then(function(j){
-if(!r.ok||j.ok===false)throw new Error((j&&j.error)||('HTTP '+r.status));return j;});})
+edInsertMedia(mid,ap)
 .then(function(j){
 var md=j.kind==='video'?edVideoMd(j.rel,j.poster_rel||'',m.title||''):edImgMd(j.rel);
 edMediaClose();
@@ -987,6 +990,31 @@ edMatInsert(md);  // 既有 E-2 插入件：行中起插补换行、光标落插
 edMed.busy=0;
 var g2=$id('ed-med-grid');
 if(g2)g2.innerHTML='<p class="ed-med-empty">插入失败：'+edEsc(err.message)+'</p>';});
+}
+function edMediaNoArticle(){var g0=$id('ed-med-grid');if(g0)g0.innerHTML='<p class="ed-med-empty">未知文章落点（先从文章列表打开本文再插入）</p>';}
+function edInsertMedia(mid,ap){
+return fetch('/api/action/insert_media',{method:'POST',headers:{'Content-Type':'application/json'},
+body:JSON.stringify({id:mid,path:ap,confirm:true})})
+.then(function(r){return r.json().then(function(j){
+if(!r.ok||j.ok===false)throw new Error((j&&j.error)||('HTTP '+r.status));return j;});});}
+// ── 闭环收口 C5（前端设计 §5.4）：「生成图片」页签=共享生成抽屉（window.mgLoad→imagegen.js，context=editor）；
+// #view-article 让出 380px、onClose 复原；采纳并插入=insert_media→edImgMd→edMatInsert
+var edMg=null;
+function edMgShift(on){var v=$id('view-article');if(v)v.classList.toggle('ed-mg-open',!!on);}
+function edMgOpen(){
+var ap=(window.__mdpubEditor&&window.__mdpubEditor.article)||'';
+if(!ap)return edMediaNoArticle();
+edMediaClose();
+edMgShift(true);
+window.mgLoad().then(function(){
+// 正文有未保存修改（草稿未存）时抽屉收成 72px 竖条、点开才展开（设计 §3.1：避免遮挡编辑）
+edMg=window.MG.mountDrawer({context:'editor',size:'1536x864',slim:state.saveSt==='dirty',
+onAdopt:function(d){
+var cur=(window.__mdpubEditor&&window.__mdpubEditor.article)||'';   // 采纳那一刻的当前文章
+if(!cur)return Promise.reject(new Error('未知文章落点（先从文章列表打开本文再插入）'));
+return edInsertMedia(d.id,cur).then(function(j){if(edCM)edCM.focus();edMatInsert(edImgMd(j.rel));});},
+onClose:function(){edMgShift(false);}});
+}).catch(function(err){edMgShift(false);if(window.toast)window.toast('生成面板加载失败：'+err.message,'error');});
 }
 function QA2(root,sel){return [].slice.call(root.querySelectorAll(sel));}
 

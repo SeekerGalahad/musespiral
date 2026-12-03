@@ -368,7 +368,7 @@ def test_query_scored_kb_f27_and_radar_meta(env, tmp_path) -> None:
     )
     articles = tmp_path / "articles"
     articles.mkdir()
-    out = svc.query_scored(articles_root=articles, kb_root=kb)
+    out = svc.query_scored(articles_root=articles, kb_root=kb, sort="score")
     items = out["items"]
     assert out["total"] == 2
     radar = next(m for m in items if m["type"] == "radar_signal")
@@ -379,7 +379,7 @@ def test_query_scored_kb_f27_and_radar_meta(env, tmp_path) -> None:
     assert kbm["score"] == 45 and kbm["score_breakdown"] == {
         "depth": 10, "uniqueness": 15, "readability": 10, "adaptability": 10,
     }
-    assert items[0]["id"] == radar["id"]  # 88 > 45：score 降序
+    assert items[0]["id"] == radar["id"]  # 88 > 45：score 降序（sort=score 旧语义）
 
 
 def test_query_scored_drafted_and_sort_limit(env, tmp_path) -> None:
@@ -416,6 +416,97 @@ def test_query_scored_filters(env, tmp_path) -> None:
     assert [m["id"] for m in out["items"]] == [b["id"]]
     out2 = svc.query_scored(articles_root=articles, kb_root=None, mtype="text", source_id="kb")
     assert len(out2["items"]) == 2
+
+
+# ── 闭环收口 C1 §3.2：可见性（sort=recent|score，默认 recent）──────────
+
+
+def _radar(uri: str, score: int, fetched_at: str):
+    return model.make_material(
+        mtype="radar_signal", source_id="radarhub", uri=uri, title=uri,
+        payload={"url": uri, "meta": {"grade": "B", "score": score, "url": uri}},
+        fetched_at=fetched_at,
+    )
+
+
+def _ai_image(uri: str, fetched_at: str):
+    return model.make_material(
+        mtype="image", source_id="ai_gen", uri=f"generate://sha256:{uri}", license="AI-GENERATED",
+        payload={"local_path": f"materials/files/{uri}.png"}, fetched_at=fetched_at,
+    )
+
+
+def _uris(out) -> list[str]:
+    return [m["origin"]["uri"] for m in out["items"]]
+
+
+def test_query_scored_sort_recent_default_puts_new_image_first(env, tmp_path) -> None:
+    """默认 sort=recent：新采纳图（score=None）按 fetched_at 在最前；sort=score 保持旧语义。"""
+    articles = tmp_path / "articles"
+    articles.mkdir()
+    svc.add_many([
+        _radar("u1", 88, "2026-11-01T00:00:00"),
+        _radar("u2", 70, "2026-11-02T00:00:00"),
+        _radar("u3", 60, "2026-11-03T00:00:00"),
+        _ai_image("new", "2026-12-01T00:00:00"),  # 最新、无分
+    ])
+    image_uri = "generate://sha256:new"
+    default = svc.query_scored(articles_root=articles, kb_root=None)
+    assert _uris(default) == [image_uri, "u3", "u2", "u1"]  # 默认即 recent：新图在顶
+    recent = svc.query_scored(articles_root=articles, kb_root=None, sort="recent")
+    assert _uris(recent) == _uris(default)
+    scored = svc.query_scored(articles_root=articles, kb_root=None, sort="score")
+    assert _uris(scored) == ["u1", "u2", "u3", image_uri]  # 旧语义：score 降序、无分沉底
+
+
+def test_query_scored_sort_recent_tie_breaks_by_score(env, tmp_path) -> None:
+    """recent 模式下 score 只作并列时的次序：同 fetched_at 的两条，分高者前。"""
+    articles = tmp_path / "articles"
+    articles.mkdir()
+    svc.add_many([_radar("lo", 50, "2026-11-01T00:00:00"), _radar("hi", 90, "2026-11-01T00:00:00")])
+    out = svc.query_scored(articles_root=articles, kb_root=None, sort="recent")
+    assert [m["score"] for m in out["items"]] == [90, 50]
+
+
+def test_query_scored_recent_default_beats_score_truncation(env, tmp_path) -> None:
+    """验收（§3.2）：300 条带分数 + 1 张新图，默认列表 limit=200 首屏可见；sort=score 时仍在末位。"""
+    articles = tmp_path / "articles"
+    articles.mkdir()
+    svc.add_many([
+        _radar(f"u{i:03d}", 60 + i % 30, f"2026-01-{1 + i // 24:02d}T{i % 24:02d}:00:00")
+        for i in range(300)
+    ])
+    svc.add_material(_ai_image("new", "2026-12-01T00:00:00"))
+    default = svc.query_scored(articles_root=articles, kb_root=None, limit=200)
+    assert default["total"] == 301 and len(default["items"]) == 200
+    assert default["items"][0]["origin"]["uri"] == "generate://sha256:new"  # 首屏可见
+    scored = svc.query_scored(articles_root=articles, kb_root=None, sort="score", limit=200)
+    assert {m["type"] for m in scored["items"]} == {"radar_signal"}  # 新图被截断挤出（如实反映旧语义）
+    full = svc.query_scored(articles_root=articles, kb_root=None, sort="score")
+    assert full["items"][-1]["origin"]["uri"] == "generate://sha256:new"  # 不截断时仍在末位
+
+
+def test_query_scored_source_ai_gen_filter(env, tmp_path) -> None:
+    """source=ai_gen 只回 AI 生成图（来源芯片数据面：既有过滤，无新端点）。"""
+    articles = tmp_path / "articles"
+    articles.mkdir()
+    svc.add_many([
+        _radar("u1", 88, "2026-11-01T00:00:00"),
+        _ai_image("a", "2026-12-01T00:00:00"),
+        _ai_image("b", "2026-12-02T00:00:00"),
+    ])
+    out = svc.query_scored(articles_root=articles, kb_root=None, source_id="ai_gen")
+    assert out["total"] == 2
+    assert {m["origin"]["source_id"] for m in out["items"]} == {"ai_gen"}
+    assert all(m["type"] == "image" for m in out["items"])
+
+
+def test_query_scored_rejects_unknown_sort(env, tmp_path) -> None:
+    """sort 枚举外 ValueError（400 呈现，不静默恒真——confidence 筛选同纪律）。"""
+    articles = tmp_path / "articles"
+    articles.mkdir()
+    with pytest.raises(ValueError, match="sort"):
+        svc.query_scored(articles_root=articles, kb_root=None, sort="bogus")
 
 
 # ── 第二十一期 Phase A：单元组（T59-5 media_store / T61-4 域名表 /

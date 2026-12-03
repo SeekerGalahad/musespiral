@@ -688,8 +688,11 @@ def test_contract_lock_membership() -> None:
     # （/api/action/prompt_copilot，起草 / 打磨只回草稿）
     # 提示词中心 W4 导入导出与起步模板（2026-11-30，契约 §6.1）：POST 97→99
     # （/api/action/prompt_import、prompt_seed）；GET 58→59（/api/prompts/export）
-    assert len(CONTRACT_POST_EXACT) == 99  # W14b+4 / W6+2 / W2 +probe / B1 +4 / B3 +2 / W1 +4 / 提示词中心 W2 +1 / W3 +1 / W4 +2
-    assert len(CONTRACT_GET_EXACT) == 59  # W2/W3 +chapter；B1 +4 localbook；+render；W1 +2（prompts/prompt）；W4 +1（prompts/export）
+    # 闭环收口 C2（2026-12-01，闭环收口功能与后端设计 §10.1）：POST 99→100
+    # （/api/action/edit_image）；GET 59→60（/api/media/preview/tree）
+    # 闭环收口 C3（2026-12-01，同上 §10.1）：POST 100→101（/api/article/apply 应用改写稿）
+    assert len(CONTRACT_POST_EXACT) == 101  # W14b+4 / W6+2 / W2 +probe / B1 +4 / B3 +2 / W1 +4 / 提示词中心 W2 +1 / W3 +1 / W4 +2 / 闭环收口 C2 +1 / C3 +1
+    assert len(CONTRACT_GET_EXACT) == 60  # W2/W3 +chapter；B1 +4 localbook；+render；W1 +2（prompts/prompt）；W4 +1（prompts/export）；闭环收口 C2 +1（preview/tree）
 
 
 def test_kind_field_backward_compatible_with_legacy_session(root: Path) -> None:

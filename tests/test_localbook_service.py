@@ -387,7 +387,10 @@ def test_contract_lock_membership() -> None:
     # 提示词中心 W2 +1 POST；提示词中心 W3 AI 起草 +1 POST（prompt_copilot，96→97）；
     # 提示词中心 W4 导入导出与起步模板 +2 POST（prompt_import / prompt_seed，97→99）+1 GET
     # （prompts/export，58→59）
-    assert len(CONTRACT_GET_EXACT) == 59 and len(CONTRACT_POST_EXACT) == 99
+    # 闭环收口 C2（2026-12-01，闭环收口功能与后端设计 §10.1）：+1 POST（edit_image，99→100）
+    # +1 GET（media/preview/tree，59→60）
+    # 闭环收口 C3（2026-12-01，同上 §10.1）：+1 POST（article/apply 应用改写稿，100→101）
+    assert len(CONTRACT_GET_EXACT) == 60 and len(CONTRACT_POST_EXACT) == 101
 
 
 def test_job_kind_and_provenance_op_registered() -> None:

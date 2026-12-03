@@ -86,6 +86,7 @@ updateNavBadge('nav-badge-material',ur);
 QA('[data-mtab]').forEach(function(el){el.classList.toggle('is-active',el.getAttribute('data-mtab')===tab);});
 QA('[data-mdens]').forEach(function(el){el.classList.toggle('is-active',el.getAttribute('data-mdens')===state.mdens);});
 var sk=$('mat-spark');if(sk)sk.classList.toggle('is-active',!!state.mspark);
+var ag=$('mat-aigen');if(ag)ag.classList.toggle('is-active',state.msrc==='ai_gen');
 $('mat-coll-exit').hidden=!state.mcoll;
 var cn='';(state.colls||[]).forEach(function(c){if(c.id===state.mcoll)cn=c.name;});
 $('mat-sub').textContent=(state.mquery?'命中 '+(state.mqTotal>state.mats.length&&state.mats.length>=500?'前 '+state.mats.length+' / 共 '+state.mqTotal:state.mqTotal)+' 条':(state.mcoll?'集合「'+(cn||state.mcoll)+'」'+L.length+' 条':'共 '+L.length+' 条素材'))+' · 收藏 '+sn+' · 未读 '+ur+' · 已生成骨架 '+df;
@@ -149,7 +150,7 @@ fillMatType();
 renderCollRail();
 renderMaterials();
 if(mid){await matPart('drawer');await openMatDrawer(mid);}
-if(state.gen.fromLib){await matPart('media');gFromLib();}
+if(route.params.get('focus')){await matPart('media');await matFocus(route.params.get('focus'));}
 },repaint:renderMaterials};
 function bindMaterial(){
 document.addEventListener('click',function(e){
@@ -167,9 +168,12 @@ state.mtag=tv!==state.mtag?tv:'';
 state.mtab='all';
 return matRefetch();
 }
-if(c.hasAttribute('data-msrc'))state.msrc=c.getAttribute('data-msrc');
-if(c.hasAttribute('data-mtab'))state.mtab=c.getAttribute('data-mtab');
-else if(c.hasAttribute('data-msrc'))state.mtab='all';
+if(c.hasAttribute('data-msrc')){
+var sv=c.getAttribute('data-msrc'),was=state.msrc;
+state.msrc=sv;state.mtab='all';
+if(sv==='ai_gen'||was==='ai_gen')return matRefetch();
+}
+else if(c.hasAttribute('data-mtab'))state.mtab=c.getAttribute('data-mtab');
 else state.mdens=c.getAttribute('data-mdens');
 syncMatHash();renderCollRail();renderMaterials();
 });
@@ -208,7 +212,7 @@ $('mat-list').addEventListener('click',matActsClick);
 $('mat-drawer').addEventListener('click',matActsClick);
 $('ctx').addEventListener('click',matActsClick);
 $('mat-drawer-close').addEventListener('click',function(){matPart('drawer').then(closeMatDrawer);});
-$('mat-gen-btn').onclick=function(){$('mat-drawer').hidden=$('syn-panel').hidden=true;$('gen-panel').hidden=false;matPart('media').then(gPaint)};
+$('mat-gen-btn').onclick=function(){matPart('media').then(function(){matGenOpen();});};
 function matMenu(id){
 return '<button class="cp-item" data-mstar="'+id+'">星标切换</button><button class="cp-item" data-mai="'+id+'">AI 摘要</button><button class="cp-item dg" data-mdel="'+id+'">删除</button>';
 }
@@ -239,7 +243,7 @@ state.searchMode=b.getAttribute('data-searchmode');syncMatModes();hideMatHint();
 if(state.mquery)matSearch(state.mquery);
 });
 $('mat-type').addEventListener('change',function(){state.mtype=this.value;syncMatHash();renderMaterials();});
-$('mat-sort').addEventListener('change',function(){state.msort=this.value;renderMaterials();});
+$('mat-sort').addEventListener('change',function(){state.msort=this.value;if(this.value==='recent'||this.value==='score')matRefetch();else renderMaterials();});
 on2('mat-ingest-btn',function(){matIngest('');});
 on2('mat-upload-btn',function(){$('mat-file').click();});
 $('mat-file').addEventListener('change',function(){var f=[].slice.call(this.files);this.value='';if(f.length)matPart('media').then(function(){trayAdd(f);});});

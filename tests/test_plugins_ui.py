@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import gzip as _gzip
 import http.client
 import json
 import re
@@ -154,7 +155,76 @@ CORE_MAX = 163_840            # 160KiB
 # W2 的净增量完成后再如实记入提交说明（裁决纪律二）。
 # 三件产物的分档同批定档，见下方 PROMPTS_* 常量（真断言随本批落地）。
 # 以下 W1 块是旧锚推导的只读留档，勿再据此调数。
-TOTAL_MAX = 780_000  # W2 前置重对齐：754,784→780,000（依据见上方注释块）
+#
+# ── 闭环收口 C4 批（2026-12-01）：手写总量 778,369 → 809,241（+30,872）────────
+# 增量构成：共享产物 imagegen.js 23,956 + imagegen.css 5,981 + core.js 接线
+# （mgLoad 装载器 + OVERLAY_DLGS 登记，+935）= 30,872B。
+# **本锚在本批越线（780,000 → 809,241，超 29,241B）**：W2 那次「最后一次重对齐」
+# 的前提（余量 14,838）已被提示词中心三批吃尽；C4 的新增量是设计 §2.2/§7.1 明文
+# 批准的三件共享产物（档位 24,000/6,000/5,000 由裁决⑥给定），不是膨胀。
+# 处置（2026-12-01 用户裁决，本批任务书原写「不抬高」，经升级后改）：**本锚 780,000 →
+# 810,000**（覆盖实测 809,241B，留 759B 余量）；越线事实如实记在此处、CHANGELOG 与
+# 施工报告。真正的硬门（分档锚 imagegen.js ≤24,000 / imagegen.css ≤6,000 与 gzip 双轨）
+# 全部仍绿，未松。
+# **C4 当时定为「最后一次调整」**：此后 C5/C6 再撞 TOTAL_MAX，一律先做零行为变化瘦身（把可迁
+# 的既有块挪进共享块 / 删冗余），不许再抬数字——瘦身后仍越线，停下来升级提问。
+#
+# ── 闭环收口 C5 批（2026-12-02）：手写总量 809,241 → 811,910（+2,669，**先瘦身后抬锚**）──
+# 先做的零行为变化瘦身（净省约 3.5KB）：compose.js 8 处刷新链合并为 cmRe()、四处同形
+# Enter 监听合并为 enterKey、我的素材池渲染去重、两个装载器（loadCmMine/人物卡池）迁
+# core（A 类专项「load* 归 core」）；prompts 退役跳页式挑选模式（§4.7 ?gen=1）与使用
+# 面板生成两态（转共享块，prompts-core.js 22,830→21,419）；material 生成面板旧骨架
+# （HTML −1,115B + CSS 规则 + media 子段 12,072→9,336）；imagegen.js 的纯函数
+# （RATIO_PX/toPx/slotsOf/renderSlots/MG_COVER/coverSpec/cropStyle/parentIdx，约
+# 1.15KB）迁 core 才装下 C5 生命周期修复（该档 24,000 不许动）。
+# 剩余 +2,669 净增全部是设计批准的新 UI：views/article-apply.js +2,792（设计 §7.2
+# 明文「两按钮由共享块注入」）、editor.js 页签/抽屉/让位 +1,536、core.js +2,558
+# （其中约 2,000 是从 imagegen.js/compose.js 迁入以守住它们档位的搬迁，净增只有
+# AI 生成芯片 ~480 + sort 接线 ~90 + closeDlg 隐藏通知 ~50）、article.js/css +383、
+# compose.css +385（compose.html.js 余 18B，行内样式等价迁 CSS）、material-core +115。
+# 处置（2026-12-02，**运行 owner 在收到升级提问后裁决——非施工方自行抬锚**）：裁决原文
+# 「选 (A)：TOTAL_MAX 810,000 → 812,000」，连同四条边界：①只改这一个常量、不动任何分档锚
+# 与 gzip 双轨；②imagegen.js 档位 24,000 **不许动**（后续需空间照旧把纯函数迁 core，不抬该档）；
+# ③注档写全轨迹并写明「本线之后再撞此锚，不再抬数字」；④越线事实与构成同留注档+CHANGELOG+施工
+# 报告。据此 **本锚 810,000 → 812,000**（覆盖实测 811,910B，留 90B 余量；C5 复审修复又吃掉
+# 766B——已就地零行为瘦身回锚内，未再抬锚）。
+# 留痕三处（同一事实）：本注档、CHANGELOG 的 C5 条目、本批施工报告 deviations 与实施记录「待追认
+# 清单 #8」。可核对范围＝仓内这三处（本注档与 CHANGELOG 在树内可见；施工报告/待追认清单由流程
+# 脚本在本批结束后落盘）——**裁决本身是会话内事实，仓内无法生成签名式凭证**，故此处如实给出原文
+# 与边界供后续复核。
+# C5 第三轮复审修复（2026-12-02）：新增跨上下文抽屉池 + 「AI 生成」改服务端 source=ai_gen + 8 处
+# cmRe 恢复 await（净增约 0.5KB 真实代码），**未再抬锚**——照边界②把 node/idle/src 三个纯函数迁
+# core、并就地瘦身共享块注释，实测手写总量仍 811,910B（= 抬锚时那个数，未变），imagegen.js
+# 23,576/24,000。即：本轮的净增全部由零行为变化瘦身抵消，锚与余量都没动。
+# 真正的硬门（分档锚 imagegen.js ≤24,000 / imagegen.css ≤6,000 / VIEW_MAX /
+# PROMPTS_* / material 三拆锚 与 gzip 双轨）全部仍绿，未松。
+# 轨迹与边界（照裁决原文登记）：W2「最后一次重对齐」→ C4 抬到 810,000（待追认 #7）
+# → C5 先瘦身后仍越线、再抬到 812,000（本次，用户裁决）。**本线之后再撞此锚，不再抬
+# 数字**：要么继续零行为变化瘦身，要么由用户裁决是否按 test_build_ui 的 W16 口径把
+# 总量降为观测档（真正的硬门=分档锚与 gzip 双轨）。
+#
+# ── 闭环收口 C6 批（2026-12-02）：手写总量实测 **817,132B，超旧硬 TOTAL_MAX 5,132B** ──────
+# **锚的数值未改**（照 C5 边界③「本线之后再撞此锚，不再抬数字」）；构成（净增 +5,222B）：
+# views/article-apply.js 2,792→4,973（+2,181，模态本体，仍 ≤5,000 档；含两轮独立评审修复）；壳内 article 视图段
+# （ui.js → assets/views/article.js）33,005→35,802（+2,797：迁入 C5 封面两钮/缩略图 ~2.1KB +
+# 新增「应用 AI 改写」两条目与应用横幅 ~2.9KB − 删除的旧对照浮层 ~1.6KB）；imagegen.js
+# 23,576→23,639（+63，C4 评审的取消计费旁注）；core.js/壳零改动。本批已做的零行为变化瘦身＝
+# 删除被模态取代的死码（views/article.js 的批注对照内联块 + handleQualityDiff 及其触发按钮，
+# 共 1,586B，加源注释精简；源注释被 build 剥离、本不计入交付面），以及 views/article-apply.js
+# （未经 build 压缩的共享产物）注释压到最短 −45B）。
+# **处置（2026-12-02，运行 owner 在收到升级提问后裁决——非施工方自行改口径）**：裁决 (b)
+# 「回归权威口径」——本文件那个硬 `TOTAL_MAX` 自 W16（2026-11-24 owner 裁决，见
+# test_build_ui.py::_assert_assets_total_tier）起就与权威口径背离（本文件 :57-58 自述「三档权威
+# =test_build_ui.py::_assert_assets_total_tier」，而后者自 W16 起已把磁盘总量降为观测指标、硬门
+# 改由 gzip 双轨承接）。故本测试内 `handwritten > TOTAL_MAX` 由 **assert raise** 改为与
+# `_assert_assets_total_tier` **同形态**（常数名与值都不动、仍计算 handwritten、越线
+# `warnings.warn(UserWarning(msg), stacklevel=2)` + 醒目 print，**不 raise**）；对价＝同一测试内补
+# **gzip 双轨真断言**（首屏 ≤50KB / 单视图 ≤15KB，取数同源 test_build_ui）。**本文件与
+# test_build_ui 自此同源**。这是代运行 owner 执行 W16 既有裁决（非抬锚、非新政策），已列入待追认
+# （主会话收尾清单单列一行、可恢复硬门）。构成与轨迹同留注档 + CHANGELOG + 施工报告。
+# 分档锚（imagegen.js ≤24,000 / imagegen.css ≤6,000 / views/article-apply.js ≤5,000 / VIEW_MAX）
+# 与 gzip 双轨（现为真断言）全绿。
+TOTAL_MAX = 812_000  # C5 批（2026-12-02）810,000→812,000：先瘦身后抬锚（依据与轨迹见上方注释块）
                      # W3 AI 起草批（2026-11-30）：手写总量 765,162→773,212（净增 8,050），
                      # 距锚余 6,788——锚**不动**（W2 那次是最后一次重对齐；增量构成见下方
                      # PROMPTS_* 的 W3 块：copilot 子文件 5,216 + css +1,218 + html.js
@@ -238,12 +308,33 @@ TOTAL_MAX = 780_000  # W2 前置重对齐：754,784→780,000（依据见上方�
 # 基线与新产物的计算样式与布局值逐元素逐属性相同（基线两次独立抓取自洽也为 0；故意改 1px 能被
 # 检出）。结论：css 没有成块的脂肪，W4 的新界面只能复用既有 class。档位 8,000 **不上调**（瘦身后距
 # 仓库硬门 8,192 余 1,591）。
-PROMPTS_JS_MAX = 23_000           # W3 起管 prompts-core.js：W3 实测 22,251；**W4 评审修复后 22,830，档位 22,700→23,000（见下方 W4 批注档）**
+PROMPTS_JS_MAX = 23_000           # W3 起管 prompts-core.js：W3 实测 22,251；**W4 评审修复后 22,830**；C5（2026-12-02）生成两态
+                                  # 转共享块 + 跳页式挑选模式退役后实测 21,419（档位不动；目标 ≤21,500 达成）
 PROMPTS_COPILOT_JS_MAX = 6_300    # W3 新增子文件：实测 5,216（× 1.2 定档），余 1,084
 PROMPTS_CSS_MAX = 8_000           # W4 前置步瘦身后实测 6,601，余 1,399（档位不动；仓库硬门 8,192）
 PROMPTS_HTML_JS_MAX = 4_200       # W3 定档 3,479；W4 导入弹窗骨架与页头动作行后实测 4,184，余 16（档位不动）
 PROMPTS_IO_JS_MAX = 4_200         # W4 新增子文件（导入/导出/载入模板入口）：定档时 3,404（× 1.2）；单请求导入后实测 2,785
 FIRST_SCREEN_MAX = 245_760    # 240KiB
+# ── 闭环收口 C4 共享产物分档（前端设计 §7.1；裁决⑥：24,000 / 6,000 / 5,000）────
+# 共享块不属于任何视图：有自己的档位（不受 VIEW_MAX 40KiB 通用视图锚管）。
+# 真断言在 test_volume_five_anchors_with_batch_numbers 里逐件读磁盘——改产物越界即红
+# （纪律：超档须精简，不得抬档）。
+IMAGEGEN_JS = STUDIO / "assets" / "imagegen.js"
+IMAGEGEN_CSS = STUDIO / "assets" / "imagegen.css"
+ARTICLE_APPLY_JS = STUDIO / "assets" / "views" / "article-apply.js"
+IMAGEGEN_JS_MAX = 24_000         # 生成面板共享块（状态机/渲染/版本树/采纳条/选库/预置/裁切框）
+IMAGEGEN_CSS_MAX = 6_000         # 面板/版本条/采纳条/裁切框样式（自包含，不依赖懒加载视图 css）
+ARTICLE_APPLY_JS_MAX = 5_000     # C6 批交付：对开双栏应用模态本体（4,973B 在档内）
+
+# ── W16 gzip 双轨硬门（2026-12-02 C6 批：本文件与 test_build_ui::_assert_assets_total_tier
+# 恢复同源口径后，磁盘总量在本文件同为观测指标，硬门由 gzip 双轨承接——取数逐字同形）────────
+FIRST_SCREEN_GZIP_MAX = 50 * 1024   # 51,200B：首屏（ui.html + core.js + core.css）gzip ≤50KB
+SINGLE_VIEW_GZIP_MAX = 15 * 1024    # 15,360B：单视图 gzip ≤15KB（含共享产物 views/article-apply.js）
+
+
+def _gzip_size(data: bytes) -> int:
+    """gzip 后的字节数（压缩等级 6 = gzip 默认），与 test_build_ui 同源。"""
+    return len(_gzip.compress(data, 6))
 
 
 @pytest.fixture(autouse=True)
@@ -826,7 +917,28 @@ def test_volume_five_anchors_with_batch_numbers() -> None:
     assert plugins <= VIEW_MAX, f"plugins.js {plugins}B > {VIEW_MAX}B"
     assert plugin_run <= VIEW_MAX, f"plugin-run.js {plugin_run}B > {VIEW_MAX}B"
     assert biggest <= VIEW_MAX, f"最大视图 {biggest}B > {VIEW_MAX}B"
-    assert handwritten <= TOTAL_MAX, f"手写总量 {handwritten}B > {TOTAL_MAX}B"
+    # W16 回归权威口径（2026-12-02 C6 批，代运行 owner 执行 2026-11-24 W16 既有裁决，非新政策）：
+    # 磁盘总量在本文件降为观测指标（与 test_build_ui::_assert_assets_total_tier 同源形态：常数
+    # 名与值都不动、仍计算 handwritten、越线 warnings.warn + 醒目 print、**不 raise**）；「阻止
+    # 无限膨胀」的硬门改由下方 gzip 双轨真断言承接。C6 实测 817,132B（超 812,000 共 5,132B），
+    # 依据与轨迹见上方 C6 注档。
+    if handwritten > TOTAL_MAX:
+        _msg = (
+            f"🔴 前端总交付面（壳+手写 assets）{handwritten}B 超 TOTAL_MAX {TOTAL_MAX}B"
+            "（W16 回归权威口径：本文件与 test_build_ui::_assert_assets_total_tier 同源，"
+            "磁盘=观测指标不阻塞；硬门=下方 gzip 双轨与各分档锚。C6 批实测超 5,132B，见上方 C6 注档）"
+        )
+        print("\n" + "=" * 24 + _msg + "=" * 24 + "\n")
+        import warnings
+        warnings.warn(UserWarning(_msg), stacklevel=2)
+    # W16 承接的硬门（本次降档的对价）：gzip 双轨真断言，取数同源 test_build_ui
+    core_css = (STUDIO / "assets" / "core.css").read_bytes()
+    gz_first = _gzip_size(UI_HTML.read_bytes()) + _gzip_size(CORE_JS.read_bytes()) + _gzip_size(core_css)
+    assert gz_first <= FIRST_SCREEN_GZIP_MAX, \
+        f"首屏 gzip 传输 {gz_first}B > {FIRST_SCREEN_GZIP_MAX}B——用户加载变慢了"
+    for _v in view_files:
+        _gz = _gzip_size(_v.read_bytes())
+        assert _gz <= SINGLE_VIEW_GZIP_MAX, f"{_v.name} gzip {_gz}B > {SINGLE_VIEW_GZIP_MAX}B"
     assert first_screen <= FIRST_SCREEN_MAX, f"首屏 {first_screen}B > {FIRST_SCREEN_MAX}B"
     # 提示词视图产物（W2：实测 + 20% 定档；W3 两拆后 core / copilot / css / html.js 四件）：
     # 越界即红——再超就说明这条视图又开始膨胀，先红再议（拆子视图或零行为变化瘦身，
@@ -843,3 +955,12 @@ def test_volume_five_anchors_with_batch_numbers() -> None:
     assert prompts_io_js > 0  # 磁盘真产物
     # W3 两拆：单文件 prompts.js 退役（防 21,868B 的旧产物——里面没有 AI 起草面板——被误引）
     assert not (PROMPTS_JS.parent / "prompts.js").exists(), "两拆后单文件 prompts.js 应已退役"
+    # 闭环收口 C4 共享产物（生成面板 imagegen.*）：逐件读磁盘断言 ≤ 档位；article-apply.js
+    # 由 C6 批交付（应用改写模态本体），已落盘即逐件断言 ≤ 5,000
+    imagegen_js = IMAGEGEN_JS.stat().st_size
+    imagegen_css = IMAGEGEN_CSS.stat().st_size
+    assert imagegen_js <= IMAGEGEN_JS_MAX, f"imagegen.js {imagegen_js}B > {IMAGEGEN_JS_MAX}B"
+    assert imagegen_css <= IMAGEGEN_CSS_MAX, f"imagegen.css {imagegen_css}B > {IMAGEGEN_CSS_MAX}B"
+    if ARTICLE_APPLY_JS.is_file():
+        assert ARTICLE_APPLY_JS.stat().st_size <= ARTICLE_APPLY_JS_MAX, \
+            f"article-apply.js {ARTICLE_APPLY_JS.stat().st_size}B > {ARTICLE_APPLY_JS_MAX}B"

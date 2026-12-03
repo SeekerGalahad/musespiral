@@ -142,14 +142,7 @@ var j=await waitForJob(d.job_id);
 if(j.status==='failed')toast('任务失败：'+(j.error||'未知错误'),ER);
 else{
 var out=j.result&&j.result.output;
-toast('AI 修改稿已生成'+(out?'：'+out:''),OK,{label:'查看对照',fn:function(){
-if(!out){toast('无修改稿输出',ER);return;}
-getJSON(`/api/article/body?path=${encodeURIComponent(out)}`).then(function(b){
-$('viewer-title').textContent='批注修改对照（- 原文 / + 修改稿）';
-$('viewer-body').innerHTML=diffHtml(EA.value,b.content||'');
-$('viewer').hidden=false;
-}).catch(function(err){toast('对照稿读取失败：'+err.message,ER);});
-}});
+toast('AI 修改稿已生成'+(out?'：'+out:''),OK,{label:'应用',fn:function(){artApply('annotated');}});
 }
 }catch(err){toast('AI 修改提交失败：'+err.message,ER);}
 finally{AA.disabled=false;await loadAnnotations();}
@@ -429,17 +422,8 @@ var checks=Array.isArray(r.final_result)?r.final_result:[],fails=checks.filter(f
 var fixes=Array.isArray(r.fixes_applied)?r.fixes_applied:[];
 var h='<div class="check-row"><span class="badge '+(fails.length?'fail':'pass')+'">'+(fails.length?'仍有 '+fails.length+' 项 FAIL':'全部通过')+Z+'<span class="check-msg">'+esc(r.rounds||1)+' 轮 · '+(fixes.length?esc(fixes.join('；')):'无修复')+'</span></div>';
 h+=fails.map(function(x){return '<div class="check-row fail"><span class="badge fail">'+esc(x.level||x[0])+Z+'<span class="check-msg">'+esc(x.message||x[1]||'')+'</span></div>';}).join('');
-if(r.output)h+='<div class="check-row"><span class="badge queued">预览</span><span class="check-msg">修复稿 <code>'+esc(r.output)+'</code>（原文未动） <button class="btn" data-ql-diff="'+esc(r.output)+'" aria-label="查看修复对比">查看修复对比</button></span></div>';
+if(r.output)h+='<div class="check-row"><span class="badge queued">预览</span><span class="check-msg">修复稿 <code>'+esc(r.output)+'</code>（原文未动）——用操作面板「应用质量环修复」查看并应用</span></div>';
 $('ql-result').innerHTML=h;
-}
-async function handleQualityDiff(rel){
-try{
-var a=await getJSON(`/api/article/body?path=${encodeURIComponent(state.detailPath)}`);
-var b=await getJSON(`/api/article/body?path=${encodeURIComponent(rel)}`);
-$('viewer-title').textContent='质量循环修复对比（- 原文 / + 修复稿）';
-$('viewer-body').innerHTML=diffHtml(a.content||'',b.content||'');
-openDlg('viewer');
-}catch(err){toast('修复稿读取失败：'+err.message,ER);}
 }
 async function handleTitleAB(btn){
 var path=state.detailPath;
@@ -494,6 +478,75 @@ $('mark-reviewed-btn').hidden=String(detail.status||'draft')!=='draft';
 renderChecks(detail);
 setTab(state.tab||'edit',false);
 renderActions(path);
+artChrome(path);
+}
+var AS=window.__mdpubArtApply=window.__mdpubArtApply||{};
+function artChrome(path){
+if(AS.path!==path)artClear();
+AS.path=path;
+var h=$('panel-actions');
+if(h&&!$('art-cover-btn')){
+h.insertAdjacentHTML('afterbegin','<div class="action-group"><h3 class="action-title">封面与视觉</h3><div class="action-row"><button class="btn" id="art-cover-btn">生成封面</button><a class="btn" id="art-design-btn">在视觉编辑器打开</a></div></div>');
+$('art-cover-btn').onclick=artCover;
+}
+if(h&&!$('art-apply-qf-btn')){
+h.insertAdjacentHTML('beforeend','<div class="action-group"><h3 class="action-title">应用 AI 改写</h3><p class="action-hint">AI 改写 / 质量环只产预览稿，原文不动；这里改的是「应用」这一步。</p><div class="action-row"><button class="btn" id="art-apply-annot-btn">应用批注改写（整篇）</button><button class="btn" id="art-apply-qf-btn">应用质量环修复</button></div></div>');
+$('art-apply-annot-btn').onclick=function(){artApply('annotated');};
+$('art-apply-qf-btn').onclick=function(){artApply('quality_fix');};
+}
+var d=$('art-design-btn');
+if(d)d.setAttribute('href','#design?article='+encodeURIComponent(path));
+if(!AS.eb){AS.eb=1;EA.addEventListener('input',artClear);}
+var bn=$('art-apply-banner');
+if(AS.applied&&!bn){
+$('detail-tabs').insertAdjacentHTML('beforebegin','<div id="art-apply-banner" role="status" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px;padding:8px 12px;border:1px solid var(--jade);border-radius:var(--radius-card);background:var(--paper-2);font-size:var(--fs-caption)">已应用 AI 改正（'+AS.applied+' 处）· 可回退<span style="flex:1"></span><button class="btn" id="art-apply-ver">打开版本池</button><button class="btn btn-ghost" id="art-apply-know">知道了</button></div>');
+$('art-apply-know').onclick=artClear;
+$('art-apply-ver').onclick=function(){setTab('versions',true);};
+var b=$('art-apply-banner');
+if(!matchMedia('(prefers-reduced-motion:reduce)').matches){b.style.transition='transform .24s var(--ease-out),opacity .24s var(--ease-out)';b.style.transform='translateY(-8px)';b.style.opacity='0';requestAnimationFrame(function(){b.style.transform='';b.style.opacity='1';});}
+}else if(!AS.applied&&bn)bn.remove();
+var head=document.querySelector('.detail-head'),img=$('detail-cover');
+if(!head)return;
+if(!img){img=document.createElement('img');img.id='detail-cover';img.className='detail-cover';img.alt='封面';head.insertBefore(img,head.firstChild);}
+var c=((state.detail&&state.detail.meta)||{}).cover||'',k=c+'|'+AS.bust;
+img.hidden=!c;
+if(c&&img.getAttribute('data-k')!==k){img.setAttribute('data-k',k);img.src='/asset?path='+encodeURIComponent(dirOf(AS.path)+c)+'&t='+AS.bust;}
+}
+function artApply(source){
+if(!AS.trap){AS.trap=1;var v=$('viewer');v._mgHide=function(){v.removeAttribute('aria-describedby');};
+v.addEventListener('keydown',function(e){if(e.key!=='Tab')return;var f=v.querySelectorAll('button:not([disabled]),input:not([disabled]),a[href]');if(!f.length)return;
+var a=f[0],b=f[f.length-1],t=document.activeElement;if(e.shiftKey&&t===a){b.focus();e.preventDefault();}else if(!e.shiftKey&&t===b){a.focus();e.preventDefault();}});}
+if(AS.open)return AS.open(source);
+__loadScript('assets/views/article-apply.js').then(function(){AS.open(source);}).catch(function(){toast('应用模态加载失败，请刷新页面重试',ER);});
+}
+function artClear(){AS.applied=null;var b=$('art-apply-banner');if(b)b.remove();}
+function artLocate(k){try{var i=EA.value.indexOf(k);if(i<0)return;EA.setSelectionRange(i,i+k.length);EA.scrollTop=Math.max(0,(EA.value.slice(0,i).split('\n').length-3)*parseFloat(getComputedStyle(EA).lineHeight));}catch(e){}}
+AS.sel=function(){try{return EA.value.slice(EA.selectionStart,EA.selectionEnd).trim();}catch(e){return '';}};
+AS.sync=function(){
+var d=$('viewer-body');if(!d||!$('art-apply-sh'))return;
+var o=d.querySelector('input[value=selection]'),al=d.querySelector('input[value=all]'),k=AS.sel(),ok=AS.source==='quality_fix'&&!!k;
+if(AS.big&&ok&&AS.g){o.checked=true;AS.g=0;}
+if(!ok&&o.checked)al.checked=true;
+o.disabled=!ok;
+$('art-apply-sh').textContent='（'+(AS.big?'文章较长，不展示整篇对照；':'')+(AS.same?'没有可应用的改动':AS.source!=='quality_fix'?'整篇改写，不支持仅本条':k?'仅本条只替换选中段落命中的修复块':'先在正文里选中要替换的段落')+'）';
+$('art-apply-go').disabled=!!AS.same;};
+function artCover(){
+if(!AS.path)return;
+mgLoad().then(function(){
+MG.mountDrawer({context:'cover',platform:'mp',onAdopt:function(ad){
+var path=AS.path;
+if(!path)return Promise.reject(new Error('未知文章（先从文章列表打开一篇）'));
+return postJSON('/api/action/insert_media',{id:ad.id,path:path,confirm:true}).then(function(j){
+return postJSON('/api/action/cover',{path:path,route:'from-image',image:j.rel,write_back:true,confirm:true});
+}).then(function(r){
+if(!r||r.ok===false)throw new Error((r&&r.error)||'封面生成失败');
+AS.bust=Date.now();
+return loadDetail(path,true).then(function(){return viewRepaint('article');});
+}).then(function(){
+toast('封面已更新 · '+MG_COVER.mp[0]+'×'+MG_COVER.mp[1],OK,{label:'打开备份',fn:function(){location.hash='#article?path='+encodeURIComponent(path)+'&tab=versions';}});
+});
+}});
+}).catch(function(err){toast('生成面板加载失败：'+err.message,ER);});
 }
 VAPI.article={enter:async function(route){
 var path=route.params.get('path')||'';
@@ -538,10 +591,6 @@ PB.addEventListener('click',function(){ handlePublish(PB);});
 $('batch-btn').addEventListener('click',function(){handleBatch($('batch-btn'));});
 $('pipe-run').onclick=pRun;
 $('ql-btn').addEventListener('click',function(){handleQualityLoop($('ql-btn'));});
-$('ql-result').addEventListener('click',function(event){
-var b=event.target.closest('[data-ql-diff]');
-if(b) handleQualityDiff(b.getAttribute('data-ql-diff'));
-});
 $('ab-btn').addEventListener('click',function(){handleTitleAB($('ab-btn'));});
 $('ab-result').addEventListener('click',function(event){
 var b=event.target.closest('[data-ab-apply]');

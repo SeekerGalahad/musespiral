@@ -4,7 +4,8 @@
 ——分诊 + 类型/子类型/源/标签/集合 + 词面搜索谓词，F62/F63/F64/N-2/N-4
 扩展都在）、query_scored（F56 发现页收编后端：查询 + 评分现算 + drafted
 推导 + total 截断可见性契约）、_kb_root_for_scoring/_score_kb_material/
-_sort_scored（评分现算三助手）与 drafted_uris/_frontmatter_source/is_drafted
+_sort_scored（评分现算三助手）、_sort_recent（闭环收口 C1 起的默认序：
+fetched_at 降序，score 只作并列次序）与 drafted_uris/_frontmatter_source/is_drafted
 （迁移件三：discovered.json 读侧兼容的骨架已生成推导面）。
 """
 from __future__ import annotations
@@ -123,6 +124,7 @@ def query_scored(
     q: str | None = None,
     collection: str | None = None,
     confidence: str | None = None,
+    sort: str = "recent",
     limit: int | None = None,
 ) -> dict[str, Any]:
     """发现页（素材视图）查询面：materials 查询 + 评分现算 + drafted 推导。
@@ -135,8 +137,12 @@ def query_scored(
       - 其余类型（link/crawled/derived/非 kb 源 text/第二十一期 image/
         video）：无分（None，沉底——正典 §1.4 枚举零变更不新造评分）。
 
-    排序：score 降序（无分按 -1 沉底）→ fetched_at 降序 → id 升序（确定性
-    终值）。drafted=正稿 frontmatter.source 指回判定（is_drafted 双形态）。
+    排序（闭环收口 C1 §3.2，2026-12-01）：`sort=recent`（**默认**）按
+    fetched_at 降序，score 只作并列时的次序，id 升序兜底——新采纳的 AI 图
+    （无分）不再被 200 条截断挤出首屏；`sort=score` 是旧语义：score 降序
+    （无分按 -1 沉底）→ fetched_at 降序 → id 升序。枚举外取值 ValueError
+    （400 呈现，不静默恒真——confidence 筛选同纪律）。
+    drafted=正稿 frontmatter.source 指回判定（is_drafted 双形态）。
     families 缺省经 discover_service.load_family_titles(kb_root) 载入（词典
     缺失 None——F27 契约）；kb_root 缺省 config.knowledge_root()。limit
     钳制 [1, ∞)（0/负数按未限）。tag/q/collection 为第二十一期正交过滤
@@ -148,6 +154,8 @@ def query_scored(
     """
     from .. import sources_service  # 函数体内导入（导入期解耦）
 
+    if sort not in SORT_MODES:
+        raise ValueError(f"sort 只支持 {'/'.join(SORT_MODES)}: {sort!r}")
     rows = query(
         mtype=mtype, sub_type=sub_type, source_id=source_id, starred=starred,
         read=read, enabled=enabled,
@@ -183,15 +191,27 @@ def query_scored(
             row["score"] = None
         items.append(row)
 
-    items = _sort_scored(items)
+    items = _sort_recent(items) if sort == "recent" else _sort_scored(items)
     total = len(items)  # 命中总数（先于截断——F64 截断可见性契约）
     if limit is not None and int(limit) > 0:
         items = items[: int(limit)]
     return {"items": items, "total": total}
 
 
+# query_scored 的排序模式（闭环收口 C1 §3.2）：recent=默认（新者在前），score=旧语义
+SORT_MODES: tuple[str, ...] = ("recent", "score")
+
+
+def _sort_recent(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """展示序（三趟稳定排序合成多向序）：fetched_at 降序 → score 降序（仅并列时）→ id 升序。"""
+    ordered = sorted(items, key=lambda m: m["id"])
+    ordered.sort(key=lambda m: -(m["score"] if isinstance(m.get("score"), int) else -1))
+    ordered.sort(key=lambda m: str(m.get("fetched_at") or ""), reverse=True)
+    return ordered
+
+
 def _sort_scored(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """展示序（三趟稳定排序合成多向序）：score 降序 → fetched_at 降序 → id 升序。"""
+    """展示序（三趟稳定排序合成多向序）：score 降序 → fetched_at 降序 → id 升序（sort=score）。"""
     ordered = sorted(items, key=lambda m: m["id"])
     ordered.sort(key=lambda m: str(m.get("fetched_at") or ""), reverse=True)
     ordered.sort(key=lambda m: -(m["score"] if isinstance(m.get("score"), int) else -1))

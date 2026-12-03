@@ -17,6 +17,7 @@ import pytest
 
 from musespiral import studio
 from musespiral.core.materials import model
+from musespiral.services import collections_service as coll_svc
 from musespiral.services import materials_service as ms
 from musespiral.services import sources_service as src_svc
 
@@ -107,7 +108,7 @@ def _seed(studio_root: Path, env: Path) -> None:
 
 def test_materials_endpoint_shape_and_scoring(server, studio_root, _isolate_home) -> None:
     _seed(studio_root, _isolate_home)
-    code, payload = _request(server, "GET", "/api/materials")
+    code, payload = _request(server, "GET", "/api/materials?sort=score")  # 评分序显式点名（默认已是 recent）
     assert code == 200
     assert payload["total"] == 2
     items = {m["origin"]["uri"]: m for m in payload["items"]}
@@ -117,7 +118,30 @@ def test_materials_endpoint_shape_and_scoring(server, studio_root, _isolate_home
     assert kbm["score"] == 35 and kbm["score_breakdown"]["adaptability"] == 10
     assert kbm["drafted"] is True  # 正稿 source 指回（相对形态命中）
     assert radar["drafted"] is False
-    assert payload["items"][0]["origin"]["uri"] == "https://github.com/a/b"  # 88 > 35
+    # 88 > 35：sort=score 旧语义（默认已是 recent）
+    assert payload["items"][0]["origin"]["uri"] == "https://github.com/a/b"
+
+
+def test_materials_endpoint_sort_recent_default_and_score_legacy(server, _isolate_home) -> None:
+    """sort=recent|score（闭环收口 C1 §3.2）：默认 recent 新者在前，score 为旧语义；枚举外 400。"""
+    def _radar(uri: str, score: int, fetched_at: str) -> None:
+        ms.add_material(model.make_material(
+            mtype="radar_signal", source_id="radarhub", uri=uri, title=uri,
+            payload={"url": uri, "meta": {"grade": "B", "score": score, "url": uri}},
+            fetched_at=fetched_at,
+        ))
+
+    _radar("https://github.com/old", 88, "2026-11-01T09:00:00")  # 分高但旧
+    _radar("https://github.com/new", 60, "2026-11-01T10:00:00")  # 分低但新
+    order = lambda payload: [m["origin"]["uri"] for m in payload["items"]]  # noqa: E731
+    code, default = _request(server, "GET", "/api/materials")
+    assert code == 200 and order(default) == ["https://github.com/new", "https://github.com/old"]
+    code, recent = _request(server, "GET", "/api/materials?sort=recent")
+    assert code == 200 and order(recent) == order(default)
+    code, scored = _request(server, "GET", "/api/materials?sort=score")
+    assert code == 200 and order(scored) == ["https://github.com/old", "https://github.com/new"]
+    code, payload = _request(server, "GET", "/api/materials?sort=bogus")
+    assert code == 400 and "sort" in payload["error"]
 
 
 def test_materials_endpoint_filters(server, studio_root, _isolate_home) -> None:
@@ -544,6 +568,77 @@ def test_t62_5_collection_filter_and_detail(server, _isolate_home) -> None:
     _, d = _request(server, "GET", f"/api/materials/detail?id={img_ids[0]}")
     assert len(d["material"]["collections"]) == 2  # 属 2 集 → detail.collections 长 2
     assert {c["id"] for c in d["material"]["collections"]} == {cid1, cid2}
+
+
+# ── T62-b append_members（闭环收口 C1 §9.3：读-并-写带锁，采纳副作用专用）──
+
+
+def _video_mid(i: int) -> str:
+    row = model.make_material(
+        mtype="video", source_id="manual", uri=f"https://example.com/v/{i}", title=f"v{i}",
+        payload={"url": f"https://example.com/v/{i}"}, fetched_at="2026-12-01T00:00:00",
+    )
+    ms.add_material(row)
+    return row["id"]
+
+
+def test_t62_6_append_members_union_idempotent_and_add_still_replaces(_isolate_home) -> None:
+    """append_members=并集追加（重复追加零变化、保序去重）；add_members 仍全量替换。"""
+    ids = [_video_mid(i) for i in range(3)]
+    row = coll_svc.create_collection("采纳入集", "jade")
+    cid = row["id"]
+    assert coll_svc.append_members(cid, [ids[0]])["member_ids"] == [ids[0]]
+    out = coll_svc.append_members(cid, [ids[1], ids[0], ids[2]])  # 含已在内成员：并集
+    assert out["member_ids"] == ids  # 保序去重，不重复
+    assert coll_svc.append_members(cid, [ids[1]])["member_ids"] == ids  # 幂等
+    with pytest.raises(ValueError, match="不存在"):
+        coll_svc.append_members(cid, ["ghost0000000"])
+    with pytest.raises(ValueError, match="集合不存在"):
+        coll_svc.append_members("nope00000000", [ids[0]])
+    # 既有 add_members 语义不变：全量替换（前端「+集合」提交面）
+    assert coll_svc.add_members(cid, [ids[2]])["member_ids"] == [ids[2]]
+
+
+def test_t62_7_append_members_concurrent_writes_lose_nothing(_isolate_home, monkeypatch) -> None:
+    """并发两次 append_members 不丢成员；建集与追加并发也互不覆盖（§9.3 _LOCK）。
+
+    无锁时读-改-写的窗口在两次 _load 之间：人为在 _load 里垫 40ms 把窗口撑大，
+    两个线程都会读到旧成员表、后写的覆盖先写的（丢成员）。锁把这整段收成临界区。
+    """
+    import time
+
+    ids = [_video_mid(i) for i in range(4)]
+    cid = coll_svc.create_collection("并发集", "amber")["id"]
+    real_load = coll_svc._load
+
+    def slow_load():
+        rows = real_load()
+        time.sleep(0.04)  # 撑大读-改-写窗口：无锁必丢更新
+        return rows
+
+    monkeypatch.setattr(coll_svc, "_load", slow_load)
+    errors: list[BaseException] = []
+
+    def _run(fn) -> None:
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001 - 任何异常都算失败，收集后统一断言
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=_run, args=(lambda: coll_svc.append_members(cid, [ids[0]]),)),
+        threading.Thread(target=_run, args=(lambda: coll_svc.append_members(cid, [ids[1]]),)),
+        # 建集与追加并发：create 的 _load/_save 不得把追加结果覆盖掉
+        threading.Thread(target=_run, args=(lambda: coll_svc.create_collection("旁路集", "slate"),)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not errors, errors
+    rows = {row["id"]: row for row in real_load()}  # 绕开垫片读盘上真值
+    assert set(rows[cid]["member_ids"]) == {ids[0], ids[1]}  # 两次追加都在
+    assert {row["name"] for row in rows.values()} == {"并发集", "旁路集"}  # 建集也没被覆盖
 
 
 # ── T63 标签系统 ────────────────────────────────────────────────────

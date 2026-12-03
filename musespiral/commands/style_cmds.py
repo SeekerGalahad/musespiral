@@ -24,8 +24,9 @@ from ..services.discover_service import DEFAULT_ARTICLES_ROOT
 # 定稿状态（抽取来源）：已发布优先语义上同权，统一按 mtime 新者先取
 _FINAL_STATUSES = (REVIEWED, PUBLISHED)
 
-# 批注预览产物（frontmatter 沿袭原文，status 可能同为 reviewed）不作为范文源
-_SKIP_SUFFIX = ".annotated.md"
+# 批注改写 / 质量环修复的预览产物（frontmatter 沿袭原文，status 可能同为 reviewed）不作为
+# 范文源；修复稿 mtime 还比原稿新，不排除会按 mtime 抢先被选（闭环收口 C3）
+_SKIP_SUFFIXES: tuple[str, ...] = (".annotated.md", ".quality_fix.md")
 
 # 不适合做风格样例的段首（标题/引用/图片/表格/列表/围栏/注释/小红书话题行）
 _SKIP_PREFIXES = ("#", ">", "!", "|", "-", "*", "`", "<!--", "话题：", "话题:", "【")
@@ -117,7 +118,7 @@ def collect_finals(articles_root: str | Path) -> list[Path]:
         return []
     finals: list[Path] = []
     for p in root.rglob("*.md"):
-        if not p.is_file() or p.name.endswith(_SKIP_SUFFIX):
+        if not p.is_file() or p.name.endswith(_SKIP_SUFFIXES):
             continue
         try:
             if read_status(p) in _FINAL_STATUSES:

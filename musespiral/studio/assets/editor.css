@@ -117,6 +117,8 @@
 .ed-med-panel{width:min(560px,92vw);max-height:70vh;display:flex;flex-direction:column;gap:8px;
   padding:14px;border-radius:var(--radius-card);background:var(--paper-1);
   border:1px solid var(--line-1);box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.ed-med-tabs{margin-bottom:2px}
+#view-article.ed-mg-open{padding-right:396px}
 .ed-med-head{display:flex;align-items:center;gap:8px;font-weight:600}
 .ed-med-hint{flex:1;font-size:11px;font-weight:400;color:var(--ink-3)}
 .ed-med-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;

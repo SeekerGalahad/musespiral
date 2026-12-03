@@ -301,6 +301,15 @@ ASSET_FILE_MAX_BYTES = 208 * 1024
 # 单文件最大 books.html.js 6,487B；锚 ≤8KiB（余 ~1.7KB）。此锚原缺失——③补齐。
 CORE_JS_MAX_BYTES = 160 * 1024        # 163,840B
 VIEW_JS_MAX_BYTES = 40 * 1024         # 40,960B
+# ── 闭环收口 C4 共享产物档位（前端设计 §7.1；裁决⑥：24,000 / 6,000 / 5,000）──
+# 共享块不属于任何视图：有自己的档位，不受 VIEW_JS_MAX_BYTES（40KiB）通用视图锚管。
+# 纪律「超了就精简，不是抬档」——这三档由 test_asset_files_within_budget 与
+# test_shared_products_registered_and_within_caps 两条真断言守。
+SHARED_MAX_BYTES: dict[str, int] = {
+    "imagegen.js": 24_000,          # 生成面板共享块（状态机/渲染/版本树/采纳条/选库/预置/裁切框）
+    "imagegen.css": 6_000,          # 面板/版本条/采纳条/裁切框样式（自包含，不依赖懒加载视图 css）
+    "views/article-apply.js": 5_000,  # C6 交付：应用改写模态本体（4,973B）；封面两钮已迁回 assets/views/article.js
+}
 # ── UIX-3 material 视图三拆子锚（2026-11-22；五角色评审问题 11）──────────────
 # material.js 40,631B 贴 40KiB 锚仅余 329B——UIX-3 aria 标签等增量已无空间，按职责
 # 三拆（沿 iterations.js 独立产物先例，但子文件走 matPart() 按需装载而非首屏拉取）：
@@ -758,10 +767,53 @@ def test_asset_files_within_budget() -> None:
             limit, label = VIEW_JS_MAX_BYTES, "view.js"
         elif rel.startswith("assets/views/") and rel.endswith(".css"):
             limit, label = VIEW_CSS_MAX_BYTES, "view.css"
+        elif rel.startswith("assets/") and rel[len("assets/"):] in SHARED_MAX_BYTES:
+            # 闭环收口 C4：共享产物各有独立档位（imagegen.js 24,000 / imagegen.css 6,000 /
+            # views/article-apply.js 5,000——C6 批该文件改为只放应用改写模态）
+            limit, label = SHARED_MAX_BYTES[rel[len("assets/"):]], "共享产物"
         else:
             limit, label = ASSET_FILE_MAX_BYTES, "单文件"
         assert size <= limit, (
             f"{rel} 超出{label}预算: {size}B > {limit}B（分层锚见模块头 M3/UIX-3 注释档）")
+
+
+def test_shared_products_registered_and_within_caps() -> None:
+    """闭环收口 C4 共享产物注册点（前端设计 §2.2/§7.3）：在册 + 在档。
+
+    三条纪律各由一处锁死：
+      ① **在册**：SHARED_PRODUCTS 恰是三项（imagegen.js / imagegen.css / views/article-apply.js）；
+         共享块不进 EXPECTED_SUBVIEWS、不进视图块——它不属于任何视图。
+      ② **在档**：已落地的共享产物逐件读磁盘断言 ≤ 档位（超档即红：纪律是精简，不是抬档）；
+         views/article-apply.js 由 **C5 交付**、C6 扩展为应用改写模态本体（4,707B，C7 起的模样）；「缺席不算红」只为尚未交付的批次
+         产物保留——当前无此类（缺席即装载 404）。
+      ③ **装载顺序**：共享块经 core.js 的 mgLoad() 按需拉（css 先于 js），不进壳——壳的引用
+         清单由 test_studio_ui 锁为 core.css/core.js/src/main.js 三条。
+    """
+    mod = _build_module()
+    assert set(mod.SHARED_PRODUCTS) == {
+        "imagegen.js", "imagegen.css", "views/article-apply.js"}
+    # 共享块不是视图：不在 EXPECTED_SUBVIEWS 也不在 EXPECTED_VIEWS 里
+    assert not any("imagegen" in name for name in mod.EXPECTED_SUBVIEWS)
+    assert not any("imagegen" in name for name in mod.EXPECTED_VIEWS)
+    for rel, cap in mod.SHARED_MAX_BYTES.items():
+        path = STUDIO / "assets" / rel
+        if not path.is_file():
+            assert rel == "views/article-apply.js", (
+                f"共享产物缺席（仅『尚未交付的批次产物』允许缺席，当前无此类）: {rel}")
+            continue
+        size = path.stat().st_size
+        assert size <= cap, f"共享产物 {rel} {size}B 超出档位 {cap}B（须精简，不得抬档）"
+    # 已在册的两件必须真的在盘上（缺席即装载 404）
+    for rel in ("imagegen.js", "imagegen.css"):
+        assert (STUDIO / "assets" / rel).is_file(), f"共享产物缺失: assets/{rel}"
+    # 装载接线在 core.js（core 段，不是视图块）：mgLoad 先 css 后 js
+    core = (STUDIO / "assets" / "core.js").read_text(encoding="utf-8")
+    assert "function mgLoad(){" in core
+    assert 'assets/imagegen.css' in core and 'assets/imagegen.js' in core
+    assert core.index("assets/imagegen.css") < core.index("assets/imagegen.js")
+    # 共享块不进壳：壳的引用清单仍是 core.css/core.js/src/main.js 三条
+    shell = OUT.read_text(encoding="utf-8")
+    assert "imagegen" not in shell, "共享块不进壳（首屏不背共享块字节）"
 
 
 def test_first_screen_budget() -> None:
@@ -1018,7 +1070,11 @@ def test_build_twice_produces_identical_file() -> None:
     # 视图时不用改这里。
     extra_parts = sum(len(parts) - 1 for parts in mod.EXPECTED_SUBVIEWS.values())
     assert extra_parts == 4, f"子拆分额外文件数变了: {mod.EXPECTED_SUBVIEWS}"
-    assert len(files) == (3 + 3 * len(mod.EXPECTED_VIEWS) - 2 + extra_parts), \
+    # 闭环收口 C5（2026-12-02）：共享产物 views/article-apply.js 落在 views/ 下（会进上面的 views 枚举）——
+    # 它不是视图块、不计入 EXPECTED_SUBVIEWS；已落地的（文件存在）才 +1（缺席跳过分支保留，当前无未交付产物）
+    shared_in_views = sum(1 for rel in mod.SHARED_ORDER
+                          if rel.startswith("views/") and (STUDIO / "assets" / rel).is_file())
+    assert len(files) == (3 + 3 * len(mod.EXPECTED_VIEWS) - 2 + extra_parts + shared_in_views), \
         f"assets 全文件枚举缺视图产物（实为 {len(files)}）: {files}"
 
 

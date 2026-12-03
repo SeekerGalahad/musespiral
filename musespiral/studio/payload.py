@@ -373,11 +373,13 @@ def _materials_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict
     """GET /api/materials：素材查询 + 评分现算 + drafted 推导（F56 数据面）。
 
     过滤参数：starred/read/enabled（true/false）、type、source、limit
-    （整数钳制 [1,500]）。articles_root=ctx.root（Studio 工作目录即文章根，
-    与骨架生成同约定）；kb_root/词典由服务层按登记根自取。
+    （整数钳制 [1,500]）、sort=recent|score（闭环收口 C1 §3.2：默认 recent
+    新者在前；score 为旧语义；枚举外 400）。articles_root=ctx.root（Studio
+    工作目录即文章根，与骨架生成同约定）；kb_root/词典由服务层按登记根自取。
     /api/discover 在收编过渡期保持原形状原口径（零变更，向后兼容）。
     """
     from ..services import materials_service  # 函数体内导入（导入期解耦）
+    from ..services.materials import search as _search  # sort 枚举的单一事实源（不在此复写字面量）
 
     kwargs: dict[str, Any] = {
         "articles_root": ctx.root,
@@ -401,6 +403,13 @@ def _materials_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict
     if conf is not None and conf != "low":
         raise _HttpError(400, f"confidence 只支持 'low' 筛选: {conf}")
     kwargs["confidence"] = conf
+    # 闭环收口 C1 §3.2：sort=recent|score（缺省不传 → 服务层默认 recent；
+    # 枚举外 400，与 confidence 同语义双门）
+    sort = _query_str(query, "sort")
+    if sort is not None:
+        if sort not in _search.SORT_MODES:
+            raise _HttpError(400, f"sort 只支持 {'/'.join(_search.SORT_MODES)}: {sort}")
+        kwargs["sort"] = sort
     limit_raw = _query_str(query, "limit")
     if limit_raw is not None:
         try:

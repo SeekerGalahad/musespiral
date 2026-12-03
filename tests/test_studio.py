@@ -1587,6 +1587,50 @@ def test_annotate_rewrite_mock_ai(server, studio_root: Path, monkeypatch) -> Non
     assert (studio_root / "sample_article.md").read_bytes() == orig_bytes
 
 
+def test_quality_fix_preview_not_in_article_queue(
+    server, studio_root: Path, tmp_path: Path, monkeypatch
+) -> None:
+    """跑过质量环的文章：修复稿带完整 frontmatter（含 title），但 /api/articles 只剩原稿一条。
+
+    缺陷现场（闭环收口 C1 §6.3）：_DERIVED_SUFFIXES 只有 .note.md / .annotated.md /
+    平台变体，质量环产物 <stem>.quality_fix.md 会作为重复文章出现在队列里。
+    AI 全程假件（run_checks 首轮 FAIL 次轮 PASS、chat_policed 替身），零真实网络。
+    """
+    import musespiral.services.quality_loop as ql_mod
+    from musespiral.infra import ai
+
+    (studio_root / "sample_article.md").unlink()  # 工作区只留被修的那篇，「只有一条」才成立
+    looped = studio_root / "looped.md"
+    looped.write_text("---\ntitle: 待修稿\ndigest: 摘要\n---\n\n# 待修稿\n\n正文。\n", encoding="utf-8")
+    original = looped.read_bytes()
+    (tmp_path / "musespiral-home").mkdir(parents=True, exist_ok=True)
+    ai.save_ai_config("http://127.0.0.1:9/v1", "sk-ql-test", "ql-model")
+    seq = {"n": 0}
+
+    def fake_checks(article, path, platform=None):
+        seq["n"] += 1
+        return [("FAIL", "封面图未设置")] if seq["n"] == 1 else [("PASS", "ok")]
+
+    monkeypatch.setattr(ql_mod, "run_checks", fake_checks)
+    monkeypatch.setattr(
+        ql_mod, "chat_policed",
+        lambda messages, **kw: {"text": "修复后的正文", "cache_hit": False},
+    )
+
+    job_id = _submit(server, "/api/action/quality_loop",
+                     {"article": "looped.md", "max_rounds": 2, "confirm": True})
+    job = _wait_job(server, job_id)
+    assert job["status"] == "done" and job["result"]["output"] == "looped.quality_fix.md"
+    preview = studio_root / "looped.quality_fix.md"
+    # 带 title 的完整 frontmatter——正是它能冒充文章的原因
+    assert preview.is_file() and "title: 待修稿" in preview.read_text(encoding="utf-8")
+    assert looped.read_bytes() == original  # 红线：原文零触碰
+
+    code, payload = _get_json(server, "/api/articles")
+    assert code == 200
+    assert [a["path"] for a in payload["articles"]] == ["looped.md"]  # 修复稿不进队列
+
+
 def test_annotate_rewrite_sync_gates(server, studio_root: Path) -> None:
     """提交期同步可读错误：无批注 / AI 未配置 → {ok:false} 且不建 job。"""
     code, payload = _post_json(

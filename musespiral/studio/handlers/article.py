@@ -1,7 +1,7 @@
-"""article 域动作：/api/article/* + /api/editor/* + /api/annotations/* + /api/visual/* + /api/action/{quality_loop,title_ab}（14 条）。
+"""article 域动作：/api/article/* + /api/editor/* + /api/annotations/* + /api/visual/* + /api/action/{quality_loop,title_ab}（15 条）。
 
 R-2 按域登记（行为零变更）：执行体在前批已下沉的既有模块——edit_actions
-（R7 保存/批注增删/按批注 AI 改写）、editor_actions（E-3 微操作 + G-T1
+（R7 保存/批注增删/按批注 AI 改写 + 闭环收口 C3 应用改写稿）、editor_actions（E-3 微操作 + G-T1
 Ghost Text）、visual_actions（Phase C F70-F74 四动作）、version_actions
 （E-6 版本恢复）、quality_actions（P1 双件 2026-11-23），本模块按域 re-export
 并登记 ROUTES 片段（执行体模块原位不动：测试按文件路径/模块属性锚定）。
@@ -10,10 +10,11 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from ..edit_actions import (  # R7：编辑保存/批注增删/按批注 AI 改写
+from ..edit_actions import (  # R7：编辑保存/批注增删/按批注 AI 改写 + C3 应用改写稿
     _action_annotate_rewrite,
     _action_annotation_add,
     _action_annotation_delete,
+    _action_article_apply,
     _action_save,
 )
 from ..editor_actions import (  # E-3 编辑器 AI 微操作（§3.11）+ G-T1 Ghost Text 续写 + B3 插入媒体
@@ -38,6 +39,7 @@ from ..security import _StudioContext
 
 ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = {
     "/api/article/save": _action_save,  # R7：编辑保存（frontmatter 不动；edit_actions）
+    "/api/article/apply": _action_article_apply,  # 闭环收口 C3 §6.1：应用 AI 改写/修复稿（同步，不建 job）
     "/api/article/restore": _action_article_restore,  # E-6 2026-11-19：版本池恢复（§3.17；当前版先入池）
     "/api/annotations/add": _action_annotation_add,  # R7：批注追加（GET 读端点在 routing）
     "/api/annotations/delete": _action_annotation_delete,  # R7：批注删除（裁决：POST 承载）

@@ -87,15 +87,43 @@ def test_readme_demo_gif_uses_absolute_url() -> None:
         )
 
 
+def _changelog_top_version(text: str) -> tuple[str | None, str | None]:
+    """CHANGELOG 顶部版本条目 → (版本号 | None, 实际看到的第一个 `## [` 标题名 | None)。
+
+    闭环收口 C2（2026-12-01）判据改结构化：第一条**非 Unreleased** 的 `## [x.y.z]`
+    二级标题。此前是「版本串出现在前 2000 字符内」的窗口代理——Unreleased 段一长
+    就误红（C1 收官时 `## [0.7.2]` 已在第 1972 字符），正文里顺带提到版本号又能过。
+    """
+    first_heading: str | None = None
+    for line in text.splitlines():
+        match = re.match(r"^## \[([^\]]+)\]", line)
+        if not match:
+            continue
+        name = match.group(1).strip()
+        if first_heading is None:
+            first_heading = name
+        if name.lower() != "unreleased":
+            return name, first_heading
+    return None, first_heading
+
+
 def test_version_pyproject_matches_changelog_head() -> None:
-    """pyproject version 与 CHANGELOG 顶部版本条目一致（发布前口径锁）。"""
+    """pyproject version 与 CHANGELOG 顶部版本条目一致（发布前口径锁）。
+
+    顶部版本条目 = 第一条非 Unreleased 的 `## [x.y.z]` 标题（跳过 Unreleased，
+    不受 Unreleased 段长度影响）；与 pyproject version 精确相等。
+    """
     pyproject = _read(PYPROJECT)
     vm = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.M)
     assert vm, "pyproject 未找到 version"
     version = vm.group(1)
-    head = _read(CHANGELOG)[:2000]
-    assert version in head, (
+    top, first_heading = _changelog_top_version(_read(CHANGELOG))
+    assert top is not None, (
         f"pyproject version {version} 未出现在 CHANGELOG 顶部——发版须同步两处"
+        f"（未找到版本标题；实际第一个标题：{first_heading!r}）"
+    )
+    assert top == version, (
+        f"pyproject version {version} 与 CHANGELOG 顶部版本条目 [{top}] 不一致——发版须同步两处"
     )
 
 

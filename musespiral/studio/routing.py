@@ -36,7 +36,10 @@ from .localbook_actions import (  # B1 本地书籍（2026-11-26，契约 §3.27
     _localbook_list_payload,
     _localbook_toc_payload,
 )
-from .media_actions import _media_preview_response  # G1 文生图：预览字节流（A-2）
+from .media_actions import (  # G1 文生图：预览字节流（A-2）+ 闭环收口 C2 版本树读面
+    _media_preview_response,
+    _media_preview_tree_payload,
+)
 from .media_prompt_actions import (  # W1 提示词中心（2026-11-29）：两读面 + W4 导出
     _prompt_payload,
     _prompts_export_payload,
@@ -210,6 +213,10 @@ _GET_ROUTES = _RouteSet(
             "/api/ai/usage",  # G1 批 F1：AI 用量日汇总（ai_usage.jsonl 现算；与 CLI ai usage 同数）
             "/api/ai/budget",  # G1 批 F1：三层预算读（全局两键+per_task 覆盖）
             "/api/media/preview",  # G1 文生图：预览字节流（A-2 服务端临时文件的消费面）
+    # 闭环收口 C2（2026-12-01，正典=《musespiral-闭环收口-功能与后端设计-2026-12-01》
+    # §7.3/§10.1）：预览版本树——按根汇总未过期节点（纯读；版本树随预览 24h GC 消失）。
+    # 精确路由（id 走 query，与 /api/media/preview 精确匹配互不遮蔽）。GET 59→60。
+    "/api/media/preview/tree",
             # §3.9 新增（R0 书源功能 2026-11-18：四读面——索引/单源详情/订阅清单/引擎状态）
             "/api/booksource",
             "/api/booksource/one",
@@ -343,6 +350,8 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_ai_budget_payload(ctx))
     if path == "/api/media/preview":
         return _media_preview_response(ctx, query)
+    if path == "/api/media/preview/tree":  # 闭环收口 C2 §7.3：预览版本树（纯读）
+        return 200, _JSON_CTYPE, _json_bytes(_media_preview_tree_payload(ctx, query))
     # W1 提示词中心（2026-11-29，契约 §6.1）：库清单 + 单条详情
     if path == "/api/prompts":
         return 200, _JSON_CTYPE, _json_bytes(_prompts_payload(ctx, query))

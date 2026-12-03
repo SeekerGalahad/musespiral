@@ -4,4 +4,4 @@ Core principle: every AI judgement stays a suggestion you can adopt,
 regenerate or discard; publishing stays a local, human-approved step.
 """
 
-__version__ = "0.7.2"
+__version__ = "0.8.0"

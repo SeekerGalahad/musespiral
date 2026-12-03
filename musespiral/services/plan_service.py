@@ -51,8 +51,10 @@ def known_platform_codes() -> frozenset[str]:
     return frozenset(p.name for p in registry.list_platforms()) | frozenset(PLATFORM_SPECS)
 
 
-# 衍生文件名后缀（与 studio 队列剔除口径同源：配对笔记/批注预览/平台变体）
-_DERIVED_SUFFIXES: tuple[str, ...] = (".note.md", ".annotated.md") + tuple(
+# 衍生文件名后缀（与 studio 队列剔除口径同源：配对笔记/批注预览/质量环修复稿/平台变体）
+# .quality_fix.md（闭环收口 C1 §6.3）：质量环修复稿带完整 frontmatter，不剔除会作为
+# 重复条目进周历——与 studio/scan.py _DERIVED_SUFFIXES 同步维护（services 不 import studio）
+_DERIVED_SUFFIXES: tuple[str, ...] = (".note.md", ".annotated.md", ".quality_fix.md") + tuple(
     f".{code}.md" for code in sorted(known_platform_codes())
 )
 
@@ -80,7 +82,7 @@ def _iter_articles(root: Path) -> list[Path]:
         if any(part.endswith(".pack") for part in parts[:-1]):
             continue  # 物料包内的 README/payload 不是文章
         if path.name.endswith(_DERIVED_SUFFIXES):
-            continue  # 配对笔记 / 批注预览 / 平台变体
+            continue  # 配对笔记 / 批注预览 / 质量环修复稿 / 平台变体
         try:
             resolved = path.resolve()
         except (OSError, ValueError):

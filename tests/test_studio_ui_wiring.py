@@ -155,7 +155,9 @@ def test_lightbox_structure_and_keyboard_literals() -> None:
     # 形态由单行 return 改为块形态 if($('lightbox').hidden){…Esc 兼收…return;}
     assert "if(!$('lightbox').hidden())" not in src  # $ 返回元素非函数（防笔误形态）
     assert "if($('lightbox').hidden){" in src
-    assert "if(gAb)gAb.abort();$('gen-panel').hidden=true;" in src  # 生成面板 Esc（含中止在途请求）
+    # 闭环收口 C5：生成面板=共享块实例 MGI——Esc 走实例 close()（作废在途请求）；焦点在面板内时让渡给它自己的
+    # 容器级 Esc 处理器（不双关）
+    assert "if(!$('gen-panel').hidden){if(e.target.closest&&e.target.closest('#gen-panel'))return;if(MGI)MGI.close();else $('gen-panel').hidden=true;}" in src
     assert "e.stopPropagation();" in src  # 吞键：capture 阶段拦断 core 全局处理器
     assert "lbClose();\nelse if(e.key==='ArrowLeft')lbGo(-1);" in src
     # 导航序=当前可见集 image 子序（matFiltered 截断序即导航序，正典 F60 交互流 3）

@@ -1,53 +1,28 @@
-var gAb=null,gN=0;
-function gPDrop(){
-var m=((state.settings||{}).ai||{}).media||{},pr=m.profiles||{},ns=Object.keys(pr),g=state.gen,s=$('gen-profile');
-if(!ns.length){g.profile='';if(s){s.innerHTML='<option value="">（未配置媒体档案）</option>';s.disabled=true}return;}
-if(!g.profile||!pr[g.profile])g.profile=m.default&&pr[m.default]?m.default:ns[0];
-if(!s)return;
-s.disabled=false;s.innerHTML=ns.map(function(n){var p=pr[n];
-return '<option value="'+esc(n)+'"'+(n===g.profile?' selected':'')+'>'+esc(n)+' · '+esc(p.model||'（无模型）')+(p.configured?'':'（未配置）')+'</option>'}).join('');
+var MGI=null;
+function matGenOpen(){
+var p=$('gen-panel');
+$('mat-drawer').hidden=$('syn-panel').hidden=true;
+var a=$('mat-adopted');if(a)a.remove();
+mgLoad().then(function(){MGI=MG.mount(p,{context:'material',onAdopt:matGenAdopted});$('gen-panel').hidden=false;}).catch(function(err){toast(err.message,ER);});
 }
-function gPaint(){
-var g=state.gen,st=g.st||'',b=$('gen-result');
-gPDrop();
-QA('.gen-cfg .chip').forEach(function(c){c.classList.toggle('is-active',c.getAttribute('data-size')===g.size)});
-$('gen-cancel').hidden=st!=='gen';$('gen-run').disabled=st==='gen';
-b.innerHTML=st==='bad'?'<p class="gen-fail">'+esc(g.err)+'</p><button class="btn" id="gen-re">重试</button>':g.pv?'<img alt="" src="'+esc(g.pv.url)+'"><p class="action-hint">'+esc(g.pv.model)+' · '+esc(g.pv.provider)+'</p><button class="btn btn-primary" id="gen-ok"'+(g.ad?' disabled':'')+'>存为素材</button><button class="btn" id="gen-re">重新生成</button><button class="btn btn-ghost" id="gen-tolib" title="把这次预览存成一条提示词（来源=历史）">存为提示词</button>':st==='gen'?'<div class="skel"><div class="skel-line w90"></div></div>':'';
-if($('gen-re'))$('gen-re').onclick=gGo;if($('gen-ok'))$('gen-ok').onclick=gAdopt;if($('gen-tolib'))$('gen-tolib').onclick=gToLib;
+function matHi(id){return $('mat-list').querySelector('[data-mid="'+id+'"]');}
+function matHi2(el){el.classList.add('is-new');el.scrollIntoView({block:'nearest'});setTimeout(function(){el.classList.remove('is-new');},2000);}
+function matGenAdopted(d){
+var a=$('mat-adopted');
+if(!a){a=document.createElement('p');a.id='mat-adopted';a.className='action-hint';$('mat-sub').insertAdjacentElement('afterend',a);}
+var m=d.material||{};
+a.innerHTML='已存入《'+esc(m.title||(m.origin||{}).title||'')+'》 · <a href="#material?focus='+esc(d.id)+'">查看</a>';
+return loadMaterials().then(renderCollRail).then(renderMaterials).then(function(){
+var el=matHi(d.id);
+if(!el&&d.material){$('mat-list').insertAdjacentHTML('afterbegin',matRow(d.material));el=matHi(d.id);}
+if(el)matHi2(el);
+});
 }
-function gGo(){
-var g=state.gen,p=$('gen-prompt').value.trim();
-if(!p)return toast('请先填写提示词',WN);
-var n=++gN,b={prompt:p,size:g.size,confirm:true};
-if(g.pid&&p===g.pbody)b={prompt_id:g.pid,values:{},size:g.size,confirm:true};
-if(g.profile)b.profile=g.profile;
-g.st='gen';g.err='';gPaint();gAb=new AbortController();
-fetch('/api/action/generate_image',{method:'POST',signal:gAb.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json().then(function(j){
-if(j.ok===false)throw Error(j.error||'生成失败');
-if(n===gN){g.st='';g.pv=j;gPaint()}})}).catch(function(e){if(n!==gN)return;g.st='bad';g.err=e.name==='AbortError'?'已取消':e.message;gPaint()});
-}
-function gAdopt(){
-var g=state.gen;if(!g.pv||g.ad)return;
-g.ad=1;gPaint();
-postJSON('/api/action/adopt_generated',{preview_id:g.pv.preview_id,title:$('gen-prompt').value.trim().slice(0,40),confirm:true}).then(function(){
-toast('已存为素材（默认不进推荐）',OK);g.st='';g.pv=null;gPaint();return loadMaterials().then(renderMaterials)}).catch(function(e){toast('采纳失败：'+e.message,ER)}).then(function(){g.ad=0;if(g.pv)gPaint();});
-}
-function gToLib(){
-var g=state.gen;if(!g.pv||!g.pv.preview_id)return;
-var btn=$('gen-tolib');if(btn)btn.disabled=true;
-postJSON('/api/action/prompt_from_preview',{preview_id:g.pv.preview_id,confirm:true}).then(function(r){
-toast(r.existing?'已在提示词库里：'+(r.title||r.id):'已存为提示词：'+r.id,OK,{label:'去提示词库',
-fn:function(){location.hash='#prompts?pick='+encodeURIComponent(r.id);}});
-}).catch(function(e){toast('存为提示词失败：'+e.message,ER)}).then(function(){if(btn)btn.disabled=false});
-}
-function gFromLib(){
-var g=state.gen,fl=g.fromLib;g.fromLib=null;
-++gN;if(gAb)gAb.abort();g.st='';g.err='';g.pv=null;
-g.pid=fl.id;g.pbody=String(fl.body||'').trim();
-g.size=fl.size||'1024x1024';
-g.profile=fl.profile;
-$('gen-prompt').value=fl.body;
-$('mat-drawer').hidden=$('syn-panel').hidden=true;$('gen-panel').hidden=false;gPaint();
+function matFocus(id){
+function go(){var el=matHi(id);if(!el)return toast('这条素材不在当前列表里（可能已删除）',WN);matHi2(el);}
+if(matHi(id))return go();
+$('mat-empty-action').click();
+return loadMaterials().then(renderMaterials).then(go);
 }
 function selSync(){var n=state.msel.length,ok=n>1&&n<9,b=$('syn-btn');$('sel-bar').hidden=!n;
 $('sel-n').textContent=n;b.disabled=!ok;b.title=ok?'':'需选 2-8 篇有正文面的素材'}
@@ -139,13 +114,6 @@ if(t.closest('#syn-retry'))synRun();
 else if(t.closest('#syn-shut'))$('syn-panel').hidden=true;
 else if(t.closest('#syn-mat'))synAdopt('material');
 else if(t.closest('#syn-cs'))synAdopt('compose')};
-$('gen-close').onclick=function(){++gN;if(gAb)gAb.abort();$('gen-panel').hidden=true};
-$('gen-run').onclick=gGo;
-$('gen-from-lib').onclick=function(){$('gen-panel').hidden=true;location.hash='#prompts?gen=1';};
-$('gen-cancel').onclick=function(){++gN;if(gAb)gAb.abort();state.gen.st='';gPaint()};
-$('gen-panel').onclick=function(e){var c=e.target.closest('[data-size]');if(!c)return;
-state.gen.size=c.getAttribute('data-size');gPaint()};
-$('gen-profile').onchange=function(){state.gen.profile=this.value;gPaint()};
 $('mat-tray').addEventListener('click',function(e){
 if(e.target.id==='tray-go')return trayGo();
 if(e.target.id==='tray-x'){TR=[];this.hidden=true;return;}
@@ -158,7 +126,7 @@ if(e.isComposing||e.keyCode===229)return;
 if(e.defaultPrevented)return;
 if($('lightbox').hidden){
 if(e.key==='Escape'){
-if(!$('gen-panel').hidden){if(gAb)gAb.abort();$('gen-panel').hidden=true;}
+if(!$('gen-panel').hidden){if(e.target.closest&&e.target.closest('#gen-panel'))return;if(MGI)MGI.close();else $('gen-panel').hidden=true;}
 else if(!$('syn-panel').hidden)$('syn-panel').hidden=true;
 }
 return;

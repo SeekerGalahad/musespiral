@@ -33,11 +33,16 @@ negative_prompt——本层保留通用透传能力，W2 方言表在此之上�
 
 超时 180s（理由见 `TIMEOUT_SECONDS` 注释）。失败抛 MediaGenError（可读中文；
 异常文本永不携带 api_key——canary 红线，tests/test_media_gen.py 断言零回显）。
+
+指令修图（闭环收口 C2，2026-12-01）`edit_image`：同一出口、同一端点、同一道白名单
+门——JSON 传输、图片以 base64 data URL 进 `input_image`（Kontext pro/max）或 `image`
+（Kontext dev）；只走硅基流动传输。契约来源与体积门见下方「指令修图」注释块。
 """
 from __future__ import annotations
 
 import base64
 import json
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -88,6 +93,10 @@ _SILICONFLOW_MODEL_ALIASES: dict[str, str] = {
     "z-image-turbo": "Tongyi-MAI/Z-Image-Turbo",
     "flux.2-pro": "black-forest-labs/FLUX.2-pro",
     "flux.2-flex": "black-forest-labs/FLUX.2-flex",
+    # 指令修图（闭环收口 C2 §7.1）：Kontext 三件——档案里写短名同样归一成完整 ID
+    "flux.1-kontext-pro": "black-forest-labs/FLUX.1-Kontext-pro",
+    "flux.1-kontext-max": "black-forest-labs/FLUX.1-Kontext-max",
+    "flux.1-kontext-dev": "black-forest-labs/FLUX.1-Kontext-dev",
 }
 
 # 各家族的「比例 → 像素」词汇表（官方推荐/枚举值）。上层传下来的是通用像素串
@@ -185,6 +194,54 @@ def _siliconflow_width_height(size: str) -> tuple[int, int]:
         return max(256, min(1440, value - value % 32))
 
     return _fit(width), _fit(height)
+
+
+# ── 指令修图（闭环收口 C2，2026-12-01；正典=《musespiral-闭环收口-功能与后端设计-2026-12-01》
+# §7.1/§7.2；契约来源=硅基流动官方 OpenAPI 的 FLUX.1-Kontext / FLUX.1-Kontext-dev 两个
+# schema，2026-12-01 实读 docs.siliconflow.com 的 images-generations）──
+# Kontext 一族由硅基流动托管：同一 POST /images/generations，**JSON 传输（不是
+# multipart）**，图片以 base64 data URL 进图片字段——pro/max 是 input_image，dev 是
+# image（官方 required [model, prompt, image]；dev schema **没有 aspect_ratio**）。
+# 模型随档案：档案模型是 Kontext 族就照用（max/dev 经档案可选），否则落默认 pro
+# （待裁决④：pro 比 max 便宜）。只走硅基流动传输——OpenAI 形状档案拒。
+# 体积门：输入 ≤ 4 MiB（base64 后 body ≈ 1.37 倍；`_http_json` 无 body 上限，但服务端
+# 可能拒大请求——首批限制并在 CHANGELOG 写明）。
+DEFAULT_EDIT_MODEL = "black-forest-labs/FLUX.1-Kontext-pro"
+EDIT_INPUT_MAX_BYTES = 4 * 1024 * 1024
+_KONTEXT_DEV_PREFIX = "flux.1-kontext-dev"
+_KONTEXT_PREFIX = "flux.1-kontext"
+# 官方只写「aspect_ratio 介于 21:9 与 9:21」：表内比例直传，表外按长宽比就近折算
+# （§7.2「非官方比例按最近比」）
+_KONTEXT_ASPECT_RATIOS: tuple[str, ...] = (
+    "21:9", "16:9", "4:3", "3:2", "1:1", "2:3", "3:4", "9:16", "9:21",
+)
+_ASPECT_RE = re.compile(r"^(\d{1,3}):(\d{1,3})$")
+# data URL 的 MIME 按 image_format 取（§7.2：image/png|jpeg|webp；gif 不在支持集）
+_EDIT_DATA_URL_TYPES: dict[str, str] = {
+    "png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp",
+}
+
+
+def _is_kontext(model: str, prefix: str) -> bool:
+    """模型是否属于某 Kontext 家族（对「最后一段小写」做前缀匹配，与方言表同口径）。"""
+    return model.rsplit("/", 1)[-1].lower().startswith(prefix)
+
+
+def _kontext_aspect_ratio(aspect_ratio: Any) -> str:
+    """上层比例 → 官方比例（表内直传；表外按长宽比就近）；形状非法 → MediaGenError。"""
+    text = str(aspect_ratio or "").strip()
+    match = _ASPECT_RE.match(text)
+    if not match or 0 in (int(match.group(1)), int(match.group(2))):
+        raise MediaGenError(f"aspect_ratio 必须是 W:H 形态（如 16:9）: {aspect_ratio!r}")
+    want = int(match.group(1)) / int(match.group(2))
+    best_ratio, best_gap = text, None
+    for ratio in _KONTEXT_ASPECT_RATIOS:
+        rw, rh = (int(part) for part in ratio.split(":", 1))
+        gap = abs((rw / rh) / want)
+        gap = gap - 1 if gap >= 1 else 1 / gap - 1
+        if best_gap is None or gap < best_gap:
+            best_ratio, best_gap = ratio, gap
+    return best_ratio
 
 
 def _now_iso() -> str:
@@ -323,12 +380,20 @@ def generate_image(
     `response_format: b64_json`（A-1），URL-only 模型自动走下载兜底。
     `params` 透传进请求体（A-3），但 `model`/`prompt`（及 OpenAI 形状的
     `response_format`）为安全键不被覆盖。api_key 只进 Authorization 头。
+    档案模型是 Kontext 族（修图模型）→ 出网前 MediaGenError（文生图请换档案）。
     """
     if not isinstance(prompt, str) or not prompt.strip():
         raise MediaGenError("prompt 必须是非空字符串")
     cfg, name = _resolve(profile)
     url = str(cfg["base_url"]).rstrip("/") + "/images/generations"
     assert_media_endpoint(url)  # 白名单外 → 拒（零网络请求）
+    if _is_kontext(str(cfg["model"]), _KONTEXT_PREFIX):
+        # Kontext 是修图模型：官方 schema 没有 image_size（图片走 input_image、画幅走
+        # aspect_ratio），把通用像素串发出去注定被拒——出网前可读拒（C2 评审加固项 e）
+        raise MediaGenError(
+            f"档案「{name}」是修图模型（{cfg['model']}），不支持文生图——文生图请换档案"
+            "（如 FLUX.1-schnell），指令修图请走 edit_image"
+        )
 
     transport = transport_for(cfg["base_url"])
     if transport == "siliconflow":
@@ -384,6 +449,23 @@ def generate_image(
     )
     if status != 200:
         raise MediaGenError(f"生成服务返回 {status}")
+    data, fmt = _decode_image_response(raw, opener=opener)
+    return {
+        "data": data,
+        "format": fmt,
+        "provider": name,
+        "model": str(body["model"]),
+        # 实际发给接口的尺寸：硅基流动会折到该模型受支持的值，与入参可能不同
+        "size": str(sent_size),
+    }
+
+
+def _decode_image_response(raw: bytes, *, opener: Any = None) -> tuple[bytes, str]:
+    """生成/修图响应体 → (图片字节, 魔数 ext)；生成与修图共用（同一接口同一响应形状）。
+
+    两种形状都认：硅基流动 images[].url / OpenAI data[].b64_json|url；URL-only 走
+    下载兜底（A-1）；字节以魔数复核（不信任上游说它是图）。
+    """
     try:
         payload = json.loads(raw.decode("utf-8", "replace"))
         # 两种形状都认：硅基流动 images[].url / OpenAI data[].b64_json|url
@@ -408,13 +490,85 @@ def generate_image(
     fmt = sniff_format(data)
     if not fmt:
         raise MediaGenError("生成结果不是受支持的图片格式（png/jpeg/gif/webp）")
+    return data, fmt
+
+
+def edit_image(
+    *,
+    prompt: str,
+    image: bytes,
+    image_format: str = "png",
+    aspect_ratio: str | None = None,
+    seed: int | None = None,
+    profile: str | None = None,
+    opener: Any = None,
+) -> dict[str, Any]:
+    """一次指令修图调用 → `{data, format, provider, model, aspect_ratio}`（闭环收口 §7.2）。
+
+    `POST {base_url}/images/generations`，JSON：`model` + `prompt`（修图指令）+ 图片
+    字段（base64 data URL，MIME 按 `image_format`）+ 可选 `seed` / `aspect_ratio`。
+    图片字段名随模型方言：Kontext pro/max → `input_image`（可带 `aspect_ratio`）；
+    Kontext dev → `image`（官方 schema 无 aspect_ratio，给了也不发，成图保持原图比例）。
+    只支持硅基流动传输（`transport_for != "siliconflow"` → 可读拒）；白名单门、
+    api_key 只进 Authorization 头、异常文本零回显——与 generate_image 同一道纪律。
+    """
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise MediaGenError("prompt 必须是非空字符串")
+    if not isinstance(image, (bytes, bytearray)) or not image:
+        raise MediaGenError("修图输入图为空")
+    mime = _EDIT_DATA_URL_TYPES.get(image_format)
+    if not mime:
+        raise MediaGenError(
+            f"修图输入图格式不支持（仅 png/jpeg/webp）: {image_format!r}"
+        )
+    if len(image) > EDIT_INPUT_MAX_BYTES:
+        raise MediaGenError(
+            f"修图输入图超过 {EDIT_INPUT_MAX_BYTES // (1024 * 1024)}MiB 上限: {len(image)} 字节"
+        )
+    cfg, name = _resolve(profile)
+    url = str(cfg["base_url"]).rstrip("/") + "/images/generations"
+    assert_media_endpoint(url)  # 白名单外 → 拒（零网络请求）
+    if transport_for(cfg["base_url"]) != "siliconflow":
+        raise MediaGenError("该档案不支持指令修图")
+
+    model = siliconflow_model(cfg["model"])
+    if not _is_kontext(model, _KONTEXT_PREFIX):
+        model = DEFAULT_EDIT_MODEL  # 档案不是 Kontext 族：落默认 pro（裁决④）
+    is_dev = _is_kontext(model, _KONTEXT_DEV_PREFIX)
+    body: dict[str, Any] = {
+        "model": model,
+        "prompt": prompt.strip(),
+        # 官方 upload_image 形态："data:image/png;base64, XXX"
+        "image" if is_dev else "input_image": f"data:{mime};base64,{base64.b64encode(image).decode('ascii')}",
+    }
+    if seed is not None:
+        body["seed"] = int(seed)
+    sent_ratio = None
+    if aspect_ratio is not None and not is_dev:
+        sent_ratio = _kontext_aspect_ratio(aspect_ratio)
+        body["aspect_ratio"] = sent_ratio
+
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    if cfg.get("api_key"):
+        headers["Authorization"] = f"Bearer {cfg['api_key']}"
+    status, raw = _http_json(
+        url,
+        method="POST",
+        headers=headers,
+        body=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        timeout=TIMEOUT_SECONDS,
+        opener=opener,
+    )
+    if status != 200:
+        raise MediaGenError(f"生成服务返回 {status}")
+    data, fmt = _decode_image_response(raw, opener=opener)
     return {
         "data": data,
         "format": fmt,
         "provider": name,
-        "model": str(body["model"]),
-        # 实际发给接口的尺寸：硅基流动会折到该模型受支持的值，与入参可能不同
-        "size": str(sent_size),
+        "model": model,
+        # 实际发给接口的比例：未给（保持原图比例）或 dev 方言不发 → None
+        "aspect_ratio": sent_ratio,
     }
 
 
