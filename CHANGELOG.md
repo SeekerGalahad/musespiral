@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+## [0.9.0] - 2026-12-03
+
+**A/B 演进 Wave 1–6 + 接线收口：Tier A 战术止血与交互闭环 + Tier B 平台现代化、MCP 枢纽、多 Agent 对抗编审与多模态扇出。** 设计正典：`docs/项目方案/musespiral/musespiral-AB演进-00-总规划与实施路线图-2026-12-03.md`（00/01/02/03 四篇）。全量测试 4,559 passed / 1 skipped / 0 failed（HEAD `9bd7ed31a` 接线收口：挂载 Vite/CM6 与新端点界面入口 + MCP 守卫 + 恢复逐件字节硬门）。
+
+### Added
+- **Wave 1（B1-1 + B2 + A1）**：Vite 6 + TypeScript 预编译前端壳（`frontend/` → `studio/assets/dist/`，运行期/CI 严格零 Node、零外链、首屏 gzip ≤ 60KiB）与 `studio/ui_src/` 视图拆源；`/api/events` SSE 实时事件总线（`infra/events.py` 256 条环形缓冲 + `Last-Event-ID` + `MAX_SSE_CLIENTS=16`）；`beforeunload`/IndexedDB 草稿防丢、`tree_index.json` 版本树持久化、付费生图真取消（`POST /api/action/media_cancel`）。
+- **Wave 2（A2 + A3）**：900×383 交互式封面焦点裁切（`cover-cropper.js`）与 `#design` / `#material` 视觉闭环；破 16k 字墙的 Myers Per-Hunk Diff（`article-diff-core.js` + `POST /api/article/apply` `scope="hunks"` / `base_sha256` 409 乐观锁）与 `#article` 3 栏可折叠专注工作台。
+- **Wave 3（B4 + B3）**：结构化 `VOICE.md` 文风指纹与零 LLM 确定性 Slop Score（`core/style/voice.py`、`core/quality/slop.py`、`services/voice_service.py`，通过库/服务接口、MCP `get_voice_profile` 与 `editorial_review` 消费）；纯 Python `stdio` JSON-RPC 2.0 MCP 工作台枢纽（`musespiral mcp serve`，8 工具 + 5 类资源，`--read-only` 与 `generate_image` / `export_pack` / `run_editorial_check(mode="board")` `confirm` 守卫）。
+- **Wave 4（B5 + B1-2）**：`[@src_id]` / `[@vid_id#mm:ss]` 可验证引用图谱与三角色并行对抗式编审委员会（`GET /api/article/citations`、`GET /api/editorial/latest`、`POST /api/action/editorial_review`、`POST /api/editorial/resolve`）；懒加载 CodeMirror 6 编辑器壳（`editor-cm6` 独立 chunk，外部写入撤销栈隔离 + 行边编审批注 + 斜杠菜单 + 大纲）。
+- **Wave 5（B6-1 + B6-2）**：小红书 3:4 多页图卡批产与单卡重绘（`GET /api/xhs_deck`、`POST /api/xhs_deck/{build,render,render_slide}`）；受众评论/弹幕导入反哺 `#insight` 选题雷达（`POST /api/feedback/import`）；Track B V1 确定性文章→讲解视频流水线（`GET /api/video/status`、`POST /api/action/video_render`、`POST /api/video/attach`，兼容 `ffmpeg 8.1` 无 `libass`/`drawtext`）。
+- **Wave 6（B1-3）**：十三视图统一 ESM 注册表（`frontend/src/views/views_registry.ts`）与 Wave 4/5 懒加载面板客户端（`multimodal_panel.ts`、`feedback_panel.ts`）；`assets/src/main.js` 生产态动态接管 `assets/dist/app.js`（维持壳 3 引用锁与双轨 100% 兼容）；零 Node 环境 wheel 干跑验收通过；同步更新 `CHANGELOG.md` 与 API 契约文档。
+
 ## [0.8.0] - 2026-12-02
 
 **闭环收口：生成 → 修图 → 采纳入库 → 设为封面 / 插入正文 → 应用 AI 改写，一条线打通（C1–C7 七批）。** 后端：指令式修图（Kontext 一族）、预览版本树、采纳一步入集合 / 打标签 / 默认启用、把 AI 改写稿或质量环修复稿应用到原文（整篇或按选段）、封面写回。前端：一个共享生成块（`assets/imagegen.js` + `imagegen.css`）接进素材库 / 提示词 / 创作台 / 编辑器 / 文章封面五个调用点；应用改写由只读浮层改为对开双栏应用模态。设计正典=《musespiral-闭环收口-功能与后端设计-2026-12-01》《musespiral-闭环收口-前端设计-2026-12-01》；各批偏离与字节回写见两篇末尾的「实施回写」节。赛道 B（文章转讲解视频）只出调研与裁决建议：《musespiral-赛道B-文章转讲解视频-调研-2026-12-01》。发版前验证：3 次真实图片调用走通新闭环（Z-Image-Turbo 文生图 → Kontext-pro 两次修图，生产档案）；Python 3.10 全量通过；内置浏览器五个调用点真实走查。全量测试 4,422 passed / 1 skipped（py3.13）、4,421 passed / 2 skipped（py3.10）。

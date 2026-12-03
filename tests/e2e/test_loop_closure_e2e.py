@@ -453,39 +453,32 @@ def test_article_apply_modal_scope_banner_version_pool(page, e2e_server, apply_p
     _sel_bullet(page)
     page.click("#detail-tabs [data-tab=actions]")
 
-    # annotated 来源：仅本条禁用（整篇改写，不支持仅本条）
+    # annotated 来源：A3 支持 Per-Hunk 逐块审校（在右栏 #wb-pane-diff，脱离 #viewer）
     page.click("#art-apply-annot-btn")
-    expect(page.locator("#viewer")).to_be_visible(timeout=10000)
-    expect(page.locator("#art-apply-src")).to_have_text("批注改写")
-    only = page.locator("#viewer-body input[value=selection]")
-    assert only.is_disabled(), "annotated 来源下仅本条必须禁用"
-    expect(page.locator("#art-apply-sh")).to_contain_text("整篇改写，不支持仅本条")
-    page.click("#art-apply-close")
+    expect(page.locator("#wb-pane-diff")).to_be_visible(timeout=10000)
     expect(page.locator("#viewer")).to_be_hidden()
+    expect(page.locator("#art-diff-stage .dh-meta")).to_contain_text("批注改写")
+    page.click("#dh-close")
 
-    # quality_fix 来源：选中正文后仅本条可用
+    # quality_fix 来源：逐块采纳并应用（scope=hunks + base_sha256）
+    page.click("#detail-tabs [data-tab=actions]")
     page.click("#art-apply-qf-btn")
-    expect(page.locator("#viewer")).to_be_visible(timeout=10000)
-    expect(page.locator("#art-apply-src")).to_have_text("质量环修复")
-    expect(page.locator("#art-apply-old")).to_contain_text("欢迎来到 Studio")
-    assert "dl-add" in page.locator("#art-apply-diff").inner_html()
-    only = page.locator("#viewer-body input[value=selection]")
-    expect(only).to_be_enabled()
-    expect(page.locator("#art-apply-sh")).to_contain_text("只替换选中段落命中的修复块")
-    assert page.locator("#art-apply-bk").inner_text() == "应用前会自动备份，可在版本池回退（保留 5 份）"   # 验收修正 ㉑：设计 §九 原文
-    only.check()
+    expect(page.locator("#wb-pane-diff")).to_be_visible(timeout=10000)
+    expect(page.locator("#art-diff-stage .dh-meta")).to_contain_text("质量环修复")
+    expect(page.locator("#art-diff-stage .dh-card")).to_have_count(1)
+    page.click("#art-diff-stage [data-dh-act=accept]")
     with page.expect_response(lambda r: "/api/article/apply" in r.url) as info:
         page.click("#art-apply-go")
     body = info.value.request.post_data_json
     assert body["article"] == ARTICLE and body["source"] == "quality_fix", body
-    assert body["scope"] == "selection" and body["selected"] == OLD_BULLET.strip() and body["confirm"] is True, body
+    assert body["scope"] == "hunks" and body["confirm"] is True and len(body["hunks"]) == 1, body
     payload = info.value.json()
     assert payload["ok"] is True and payload["applied"] == 1, payload
     assert payload["backup"].startswith("01_quick_start.md.bak."), payload
 
-    # 模态关闭 + Toast「打开备份」+ 常驻横幅
+    # #viewer 全程未开 + Toast「打开备份」+ 常驻横幅
     expect(page.locator("#viewer")).to_be_hidden()
-    expect(page.locator("#toast")).to_contain_text("已应用改正，原稿已备份（保留 5 份）")
+    expect(page.locator("#toast")).to_contain_text("已应用 1 处改正")
     expect(page.locator("#toast-action")).to_have_text("打开备份")
     banner = page.locator("#art-apply-banner")
     expect(banner).to_be_visible()
@@ -493,8 +486,7 @@ def test_article_apply_modal_scope_banner_version_pool(page, e2e_server, apply_p
     page.wait_for_timeout(1500)
     expect(banner).to_be_visible()   # 不自动消失
 
-    # 正文更新：切回编辑 tab 重拉；盘上留了应用前备份
-    page.click("#detail-tabs [data-tab=edit]")
+    # 正文更新；盘上留了应用前备份
     page.wait_for_function(
         "() => document.getElementById('edit-area').value.includes('（含渲染与格式检查）')",
         timeout=10000,
@@ -582,15 +574,15 @@ def test_dark_theme_panel_and_apply_modal_no_overlap(page, e2e_server, fake_medi
     assert res["count"] > 8, res
     assert res["bad"] == [], f"暗色下生成面板文字重叠：{res['bad']}"
 
-    # 应用模态（暗色）同判据
+    # Diff 审校面板（暗色，A3 迁入 #wb-pane-diff，脱离 #viewer）同判据
     page.goto(f"{base}/#article?path={ARTICLE}&tab=actions")
     page.evaluate("document.documentElement.setAttribute('data-theme','dark')")
     page.click("#art-apply-qf-btn")
-    expect(page.locator("#viewer")).to_be_visible(timeout=10000)
+    expect(page.locator("#wb-pane-diff")).to_be_visible(timeout=10000)
     expect(page.locator(".art-apply")).to_be_visible(timeout=10000)
     go = page.locator("#art-apply-go")
     expect(go).to_be_visible()
     assert go.bounding_box()["width"] > 0
     res2 = page.evaluate(_OVERLAP_JS, ".art-apply")
     assert res2["count"] > 5, res2
-    assert res2["bad"] == [], f"暗色下应用模态文字重叠：{res2['bad']}"
+    assert res2["bad"] == [], f"暗色下 Diff 审校面板文字重叠：{res2['bad']}"

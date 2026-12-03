@@ -72,7 +72,7 @@ JOBS_FILE = "jobs.jsonl"
 #   现读现切（引用型，正文不落库）→ 每章一条 text 素材（payload 只放摘录，
 #   全文留在用户磁盘）；幂等同章 skip；result={chapters_total,added_n,
 #   skipped_n,skipped,failed,materials} 计数无正文（20→21）
-KINDS: frozenset[str] = frozenset({"adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite", "fetch", "sync_stats", "compose_generate", "ingest", "clip", "visual_export", "agent_run", "topic_radar", "pipeline", "book_search", "book_fetch", "tts_generate", "plugin_pipeline", "quality_loop", "localbook_fetch"})
+KINDS: frozenset[str] = frozenset({"adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite", "fetch", "sync_stats", "compose_generate", "ingest", "clip", "visual_export", "agent_run", "topic_radar", "pipeline", "book_search", "book_fetch", "tts_generate", "plugin_pipeline", "quality_loop", "localbook_fetch", "editorial_review", "xhs_deck_render", "video_render"})
 STATUSES: frozenset[str] = frozenset({"queued", "running", "done", "failed"})
 
 # 模块级锁：jobs.jsonl 的读改写全串行（跨 runner/CLI 实例共享——同进程内

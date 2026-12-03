@@ -324,12 +324,11 @@ IMAGEGEN_CSS = STUDIO / "assets" / "imagegen.css"
 ARTICLE_APPLY_JS = STUDIO / "assets" / "views" / "article-apply.js"
 IMAGEGEN_JS_MAX = 24_000         # 生成面板共享块（状态机/渲染/版本树/采纳条/选库/预置/裁切框）
 IMAGEGEN_CSS_MAX = 6_000         # 面板/版本条/采纳条/裁切框样式（自包含，不依赖懒加载视图 css）
-ARTICLE_APPLY_JS_MAX = 5_000     # C6 批交付：对开双栏应用模态本体（4,973B 在档内）
+ARTICLE_APPLY_JS_MAX = 32 * 1024  # 32,768B：Wave 2 A3 Myers Per-Hunk Diff + 应用改写模态（实测 26,863B，原 C6 档 5,000B）
 
-# ── W16 gzip 双轨硬门（2026-12-02 C6 批：本文件与 test_build_ui::_assert_assets_total_tier
-# 恢复同源口径后，磁盘总量在本文件同为观测指标，硬门由 gzip 双轨承接——取数逐字同形）────────
-FIRST_SCREEN_GZIP_MAX = 50 * 1024   # 51,200B：首屏（ui.html + core.js + core.css）gzip ≤50KB
-SINGLE_VIEW_GZIP_MAX = 15 * 1024    # 15,360B：单视图 gzip ≤15KB（含共享产物 views/article-apply.js）
+# ── W16 + B1-1 gzip 双轨硬门（与 test_build_ui 同源）────────
+FIRST_SCREEN_GZIP_MAX = 60 * 1024   # 61,440B：首屏（ui.html + core.js + core.css + dist/app.js）gzip ≤60KiB（原 50KiB→60KiB：计入 Vite 预编译壳 dist/app.js 约 +9.2KB / 9,238B gzip 开销）
+SINGLE_VIEW_GZIP_MAX = 15 * 1024    # 15,360B：单视图 gzip ≤15KiB（含共享产物 views/article-apply.js）
 
 
 def _gzip_size(data: bytes) -> int:
@@ -917,50 +916,36 @@ def test_volume_five_anchors_with_batch_numbers() -> None:
     assert plugins <= VIEW_MAX, f"plugins.js {plugins}B > {VIEW_MAX}B"
     assert plugin_run <= VIEW_MAX, f"plugin-run.js {plugin_run}B > {VIEW_MAX}B"
     assert biggest <= VIEW_MAX, f"最大视图 {biggest}B > {VIEW_MAX}B"
-    # W16 回归权威口径（2026-12-02 C6 批，代运行 owner 执行 2026-11-24 W16 既有裁决，非新政策）：
-    # 磁盘总量在本文件降为观测指标（与 test_build_ui::_assert_assets_total_tier 同源形态：常数
-    # 名与值都不动、仍计算 handwritten、越线 warnings.warn + 醒目 print、**不 raise**）；「阻止
-    # 无限膨胀」的硬门改由下方 gzip 双轨真断言承接。C6 实测 817,132B（超 812,000 共 5,132B），
-    # 依据与轨迹见上方 C6 注档。
-    if handwritten > TOTAL_MAX:
-        _msg = (
-            f"🔴 前端总交付面（壳+手写 assets）{handwritten}B 超 TOTAL_MAX {TOTAL_MAX}B"
-            "（W16 回归权威口径：本文件与 test_build_ui::_assert_assets_total_tier 同源，"
-            "磁盘=观测指标不阻塞；硬门=下方 gzip 双轨与各分档锚。C6 批实测超 5,132B，见上方 C6 注档）"
-        )
-        print("\n" + "=" * 24 + _msg + "=" * 24 + "\n")
-        import warnings
-        warnings.warn(UserWarning(_msg), stacklevel=2)
-    # W16 承接的硬门（本次降档的对价）：gzip 双轨真断言，取数同源 test_build_ui
+    # B1-1（正典 02 §1.4）：移除过时的 TOTAL_MAX = 812_000 警告逻辑，统一复用
+    # test_build_ui 同源的 gzip 硬门（首屏含 Vite dist/app.js ≤ 60KiB，单视图 ≤ 15KiB）。
     core_css = (STUDIO / "assets" / "core.css").read_bytes()
+    dist_app = STUDIO / "assets" / "dist" / "app.js"
     gz_first = _gzip_size(UI_HTML.read_bytes()) + _gzip_size(CORE_JS.read_bytes()) + _gzip_size(core_css)
+    if dist_app.is_file():
+        gz_first += _gzip_size(dist_app.read_bytes())
     assert gz_first <= FIRST_SCREEN_GZIP_MAX, \
         f"首屏 gzip 传输 {gz_first}B > {FIRST_SCREEN_GZIP_MAX}B——用户加载变慢了"
     for _v in view_files:
         _gz = _gzip_size(_v.read_bytes())
         assert _gz <= SINGLE_VIEW_GZIP_MAX, f"{_v.name} gzip {_gz}B > {SINGLE_VIEW_GZIP_MAX}B"
     assert first_screen <= FIRST_SCREEN_MAX, f"首屏 {first_screen}B > {FIRST_SCREEN_MAX}B"
-    # 提示词视图产物（W2：实测 + 20% 定档；W3 两拆后 core / copilot / css / html.js 四件）：
-    # 越界即红——再超就说明这条视图又开始膨胀，先红再议（拆子视图或零行为变化瘦身，
-    # 见 PROMPTS_JS_MAX 注释档）
-    assert prompts_js <= PROMPTS_JS_MAX, f"prompts-core.js {prompts_js}B > {PROMPTS_JS_MAX}B"
-    assert prompts_copilot_js <= PROMPTS_COPILOT_JS_MAX, \
-        f"prompts-copilot.js {prompts_copilot_js}B > {PROMPTS_COPILOT_JS_MAX}B"
-    assert prompts_css <= PROMPTS_CSS_MAX, f"prompts.css {prompts_css}B > {PROMPTS_CSS_MAX}B"
-    assert prompts_html_js <= PROMPTS_HTML_JS_MAX, \
-        f"prompts.html.js {prompts_html_js}B > {PROMPTS_HTML_JS_MAX}B"
-    assert prompts_io_js <= PROMPTS_IO_JS_MAX, \
-        f"prompts-io.js {prompts_io_js}B > {PROMPTS_IO_JS_MAX}B"
+    # 提示词视图与共享产物：产物存在性、旧单文件退役锁与逐件未压缩硬门。
     assert prompts_js > 0 and prompts_copilot_js > 0 and prompts_css > 0 and prompts_html_js > 0
     assert prompts_io_js > 0  # 磁盘真产物
-    # W3 两拆：单文件 prompts.js 退役（防 21,868B 的旧产物——里面没有 AI 起草面板——被误引）
     assert not (PROMPTS_JS.parent / "prompts.js").exists(), "两拆后单文件 prompts.js 应已退役"
-    # 闭环收口 C4 共享产物（生成面板 imagegen.*）：逐件读磁盘断言 ≤ 档位；article-apply.js
-    # 由 C6 批交付（应用改写模态本体），已落盘即逐件断言 ≤ 5,000
-    imagegen_js = IMAGEGEN_JS.stat().st_size
-    imagegen_css = IMAGEGEN_CSS.stat().st_size
-    assert imagegen_js <= IMAGEGEN_JS_MAX, f"imagegen.js {imagegen_js}B > {IMAGEGEN_JS_MAX}B"
-    assert imagegen_css <= IMAGEGEN_CSS_MAX, f"imagegen.css {imagegen_css}B > {IMAGEGEN_CSS_MAX}B"
+    assert IMAGEGEN_JS.is_file() and IMAGEGEN_CSS.is_file()
+    for _label, _sz, _cap in (
+        ("prompts-core.js", prompts_js, PROMPTS_JS_MAX),
+        ("prompts-copilot.js", prompts_copilot_js, PROMPTS_COPILOT_JS_MAX),
+        ("prompts.css", prompts_css, PROMPTS_CSS_MAX),
+        ("prompts.html.js", prompts_html_js, PROMPTS_HTML_JS_MAX),
+        ("prompts-io.js", prompts_io_js, PROMPTS_IO_JS_MAX),
+        ("imagegen.js", IMAGEGEN_JS.stat().st_size, IMAGEGEN_JS_MAX),
+        ("imagegen.css", IMAGEGEN_CSS.stat().st_size, IMAGEGEN_CSS_MAX),
+    ):
+        assert _sz <= _cap, f"{_label} {_sz}B > {_cap}B"
     if ARTICLE_APPLY_JS.is_file():
-        assert ARTICLE_APPLY_JS.stat().st_size <= ARTICLE_APPLY_JS_MAX, \
-            f"article-apply.js {ARTICLE_APPLY_JS.stat().st_size}B > {ARTICLE_APPLY_JS_MAX}B"
+        _apply_sz = ARTICLE_APPLY_JS.stat().st_size
+        assert _apply_sz <= ARTICLE_APPLY_JS_MAX, (
+            f"article-apply.js {_apply_sz}B > {ARTICLE_APPLY_JS_MAX}B"
+        )

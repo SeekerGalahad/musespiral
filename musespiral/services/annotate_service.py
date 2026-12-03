@@ -17,6 +17,7 @@ from typing import Any
 import frontmatter
 
 from ..core.habits import load_habits
+from ..core.style.voice import load_voice_directives
 from ..infra.ai.habits_inject import load_style_samples, style_block
 from ..core.article import _fm_close_index
 from ..infra.ai import chat, load_ai_config
@@ -84,14 +85,19 @@ def annotate_rewrite(article_path: str | Path, annotations: list[dict[str, Any]]
         for index, item in enumerate(annotations)
     )
     messages: list[dict[str, str]] = []
-    # F44 style 块（habits+范文现读现拼；两资产全无 → 空串不注入），与 ai.rewrite 同款
-    style_section = style_block(load_habits(), load_style_samples())
+    # F44 + B4 style 块（优先 VOICE.md，缺失回退 habits+范文；全无 → 空串不注入）
+    post = frontmatter.load(path)  # frontmatter 沿袭原文，仅换正文+记模型
+    voice_persona = str(post.metadata.get("voice_persona") or "").strip() or None
+    style_section = style_block(
+        load_habits(),
+        load_style_samples(),
+        voice_directives=load_voice_directives(voice_persona),
+    )
     if style_section:
         messages.append({"role": "system", "content": style_section})
     messages.append({"role": "user", "content": _ANNOTATE_PROMPT.format(notes=notes, body=body)})
     # 经 infra.ai.chat 统一入口（task=annotate_rewrite 走任务路由）
     content = _strip_code_fence(chat(messages, task="annotate_rewrite", temperature=0.4))
-    post = frontmatter.load(path)  # frontmatter 沿袭原文，仅换正文+记模型
     post.content = content
     post.metadata["ai_model"] = load_ai_config("annotate_rewrite").get("model", "")
     out.write_text(frontmatter.dumps(post, allow_unicode=True, sort_keys=False), encoding="utf-8")

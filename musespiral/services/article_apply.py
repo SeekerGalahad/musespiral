@@ -34,18 +34,32 @@ from __future__ import annotations
 
 import bisect
 import difflib
+import hashlib
+import re
 from pathlib import Path
+from typing import Any
 
 from .annotate_service import _read_article_text, _split_head_body
 
 # source → 产物后缀（与 annotate_service / quality_loop.FIX_SUFFIX 同一命名约定）
 SOURCE_SUFFIXES: dict[str, str] = {"annotated": ".annotated.md", "quality_fix": ".quality_fix.md"}
-SCOPES: tuple[str, ...] = ("all", "selection")
+HUNK_SOURCES: tuple[str, ...] = ("annotated", "quality_fix", "editorial")
+SCOPES: tuple[str, ...] = ("all", "selection", "hunks")
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 # 裁决②的接口契约文案（动作层提交期同一句）
 SELECTION_ONLY_HINT = (
     "source=annotated（按批注改写稿）是整篇改写，只支持整篇应用（scope=all）；"
     "按选段应用（scope=selection）仅支持 source=quality_fix"
 )
+
+
+class ConflictError(ValueError):
+    """乐观锁 base_sha256 不匹配（表现层映射为 HTTP 409 Conflict）。"""
+
+
+def body_sha256(body: str) -> str:
+    """计算正文 LF 归一化后的 SHA-256 十六进制摘要（前后端共享乐观锁口径）。"""
+    return hashlib.sha256(body.replace("\r\n", "\n").encode("utf-8")).hexdigest()
 
 
 def product_path(article_path: str | Path, source: str) -> Path:
@@ -63,18 +77,27 @@ def new_body(
     source: str,
     scope: str = "all",
     selected: str | None = None,
+    hunks: list[dict[str, Any]] | None = None,
+    base_sha256: str | None = None,
 ) -> tuple[str, int]:
-    """→ (新正文, 改动的块数)：all = 全文改动块数；selection = 命中的改动块数。
+    """→ (新正文, 改动的块数)：all = 全文改动块数；selection = 命中的改动块数；hunks = 应用块数。
 
-    ValueError = scope/selection 搭配不合法、选段找不到 / 不唯一 / 无可应用改动、修复稿
-    已过期（原文在其生成后被改过，仅 selection；表现层转 400）；产物缺失 → FileNotFoundError
-    （表现层转 404）。写回保持原文的换行风格（CRLF / LF）。
+    ValueError = scope/selection/hunks 搭配或结构不合法、选段找不到 / 不唯一 / 无可应用改动、
+    修复稿已过期（仅 selection；表现层转 400）；ConflictError = base_sha256 不匹配（表现层转 409）；
+    产物缺失 → FileNotFoundError（表现层转 404）。写回保持原文的换行风格（CRLF / LF）。
     """
     if scope not in SCOPES:
         raise ValueError(f"scope 必须是 {'|'.join(SCOPES)} 之一: {scope!r}")
+    article_path = Path(article_path)
+    if scope == "hunks":
+        if source not in HUNK_SOURCES:
+            raise ValueError(f"scope=hunks 时 source 必须是 {'/'.join(HUNK_SOURCES)} 之一: {source!r}")
+        _, body = _split_head_body(_read_article_text(article_path))
+        return apply_hunks(body, hunks=hunks, base_sha256=base_sha256)
+    if source not in SOURCE_SUFFIXES:
+        raise ValueError(f"source 必须是 {'/'.join(SOURCE_SUFFIXES)} 之一: {source!r}")
     if scope == "selection" and source != "quality_fix":
         raise ValueError(SELECTION_ONLY_HINT)
-    article_path = Path(article_path)
     _, body = _split_head_body(_read_article_text(article_path))
     product = product_path(article_path, source)
     _, fixed = _split_head_body(_read_article_text(product))
@@ -89,6 +112,84 @@ def new_body(
             raise ValueError("没有可应用的改动：产物与当前正文一致")
         return _with_eol(fixed_plain, eol), changed
     return _splice(plain, fixed_plain, (selected or "").replace("\r\n", "\n"), body, eol)
+
+
+def apply_hunks(
+    raw_body: str,
+    *,
+    hunks: list[dict[str, Any]] | None,
+    base_sha256: str | None,
+) -> tuple[str, int]:
+    """按 0-based 半开区间 [old_start, old_end) 逐块替换正文，带 base_sha256 乐观锁。
+
+    不要求磁盘上存在旁车 .annotated.md / .quality_fix.md（兼容 editorial 直传）。
+    """
+    if not isinstance(base_sha256, str) or not _SHA256_RE.match(base_sha256.strip()):
+        raise ValueError("scope=hunks 时缺少合法的 base_sha256（64 位十六进制 SHA-256）")
+    expected_sha = body_sha256(raw_body)
+    if base_sha256.strip().lower() != expected_sha:
+        raise ConflictError("正文已被修改，请刷新 Diff 后再应用")
+    if not isinstance(hunks, list) or not hunks:
+        raise ValueError("scope=hunks 时 hunks 必须是非空数组")
+    eol = _eol_of(raw_body)
+    raw_lines = raw_body.splitlines(keepends=True)
+    n_lines = len(raw_lines)
+    had_trailing_nl = raw_body.endswith(("\n", "\r\n"))
+
+    parsed: list[tuple[int, int, list[str]]] = []
+    prev_start = -1
+    prev_end = -1
+    for idx, item in enumerate(hunks):
+        if not isinstance(item, dict):
+            raise ValueError(f"hunks[{idx}] 必须是对象")
+        os_ = item.get("old_start")
+        oe_ = item.get("old_end")
+        nl_ = item.get("new_lines")
+        if (
+            not isinstance(os_, int)
+            or isinstance(os_, bool)
+            or not isinstance(oe_, int)
+            or isinstance(oe_, bool)
+        ):
+            raise ValueError(f"hunks[{idx}] 的 old_start/old_end 必须是整数")
+        if os_ < 0 or oe_ < os_ or oe_ > n_lines:
+            raise ValueError(
+                f"hunks[{idx}] 行区间 [{os_}, {oe_}) 越界（当前正文共 {n_lines} 行）"
+            )
+        if not isinstance(nl_, list) or not all(isinstance(s, str) for s in nl_):
+            raise ValueError(f"hunks[{idx}] 的 new_lines 必须是字符串数组")
+        if idx > 0 and (os_ <= prev_start or os_ < prev_end):
+            raise ValueError(
+                f"hunks 必须按 old_start 严格递增且互不重叠：第 {idx} 块 [{os_}, {oe_}) 与前块 [{prev_start}, {prev_end}) 冲突"
+            )
+        prev_start, prev_end = os_, oe_
+        parsed.append((os_, oe_, nl_))
+
+    out: list[str] = []
+    cursor = 0
+    for os_, oe_, new_lines in parsed:
+        if os_ > cursor:
+            out.extend(raw_lines[cursor:os_])
+        if new_lines and out and not out[-1].endswith(("\n", "\r\n")):
+            out[-1] = out[-1] + eol
+        at_doc_end = oe_ == n_lines
+        for li, line in enumerate(new_lines):
+            norm = line.replace("\r\n", "\n")
+            if norm.endswith("\n"):
+                out.append(_with_eol(norm, eol))
+            else:
+                is_last = at_doc_end and li == len(new_lines) - 1
+                if is_last and not had_trailing_nl:
+                    out.append(norm)
+                else:
+                    out.append(norm + eol)
+        cursor = oe_
+    if cursor < n_lines:
+        out.extend(raw_lines[cursor:])
+    merged = "".join(out)
+    if merged == raw_body:
+        raise ValueError("没有可应用的改动：应用所选块后正文无变化")
+    return merged, len(parsed)
 
 
 def _eol_of(body: str) -> str:
@@ -190,4 +291,14 @@ def _splice(body: str, fixed: str, selected: str, raw_body: str, eol: str) -> tu
     return "".join(spliced), len(hits)
 
 
-__all__ = ["SCOPES", "SELECTION_ONLY_HINT", "SOURCE_SUFFIXES", "new_body", "product_path"]
+__all__ = [
+    "ConflictError",
+    "HUNK_SOURCES",
+    "SCOPES",
+    "SELECTION_ONLY_HINT",
+    "SOURCE_SUFFIXES",
+    "apply_hunks",
+    "body_sha256",
+    "new_body",
+    "product_path",
+]

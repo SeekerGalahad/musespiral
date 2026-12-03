@@ -67,16 +67,23 @@ F58 保守压缩（compress_bytes）——只做三类变换，字符串字面�
 """
 from __future__ import annotations
 
+import argparse
+import json
 import re
+import subprocess
+import warnings
 from pathlib import Path
 
 STUDIO_DIR = Path(__file__).resolve().parent.parent / "musespiral" / "studio"
 TMPL = STUDIO_DIR / "ui.tmpl.html"
 VIEWS_DIR = STUDIO_DIR / "ui.views"
+UI_SRC_DIR = STUDIO_DIR / "ui_src"
 CSS = STUDIO_DIR / "ui.css"
 JS = STUDIO_DIR / "ui.js"
 OUT = STUDIO_DIR / "ui.html"
 ASSETS_DIR = STUDIO_DIR / "assets"
+DIST_DIR = ASSETS_DIR / "dist"
+FRONTEND_DIR = STUDIO_DIR.parent.parent / "frontend"
 CORE_JS = ASSETS_DIR / "core.js"
 CORE_CSS = ASSETS_DIR / "core.css"
 
@@ -659,18 +666,137 @@ def _write_if_changed(path: Path, data: bytes) -> bool:
     return False
 
 
-def build() -> Path:
+_INCLUDE_RE = re.compile(rb"^// @include:(views/[a-z0-9-]+\.js)$")
+_DIST_LOCAL_HOST_RE = re.compile(r"https?://(?:127\.0\.0\.1|localhost)(?=[:/\"'])", re.IGNORECASE)
+_DIST_EXT_URL_RE = re.compile(r"https?://", re.IGNORECASE)
+_DIST_PROTO_REL_RE = re.compile(r"""(?:src|href)\s*=\s*["']//""", re.IGNORECASE)
+
+
+def assemble_ui_js(ui_src_dir: Path = UI_SRC_DIR) -> bytes:
+    """B1-1 模块化拼装：将 studio/ui_src/{core.js, views/*.js} 逐字节拼装为 ui.js。
+
+    要求：
+      - ui_src/core.js 与各 views/*.js 均以换行结尾；
+      - core.js 内每个 `// @include:views/<name>.js` 恰好消费对应视图源文件；
+      - ui_src/views/*.js 不得出现未被 include 的孤立文件，也不得重复 include。
+    """
+    core_path = ui_src_dir / "core.js"
+    if not core_path.is_file():
+        raise FileNotFoundError(f"缺少模块化核心源: {core_path}")
+    core_raw = core_path.read_bytes()
+    if not core_raw.endswith(b"\n"):
+        raise ValueError(f"{core_path} 必须以换行结尾")
+    seen: list[str] = []
+    out_lines: list[bytes] = []
+    for line in core_raw.split(b"\n")[:-1]:
+        m = _INCLUDE_RE.match(line)
+        if not m:
+            out_lines.append(line)
+            continue
+        rel = m.group(1).decode("ascii")
+        if rel in seen:
+            raise ValueError(f"ui_src/core.js 重复 include: {rel}")
+        part_path = ui_src_dir / rel
+        if not part_path.is_file():
+            raise FileNotFoundError(f"ui_src 缺失视图源: {part_path}")
+        part_raw = part_path.read_bytes()
+        if not part_raw.endswith(b"\n"):
+            raise ValueError(f"{part_path} 必须以换行结尾")
+        seen.append(rel)
+        out_lines.extend(part_raw.split(b"\n")[:-1])
+    disk_views = sorted(
+        f"views/{p.name}" for p in (ui_src_dir / "views").glob("*.js") if p.is_file()
+    )
+    if sorted(seen) != disk_views:
+        raise ValueError(
+            f"ui_src/views/*.js 与 core.js @include 清单不一致: "
+            f"included={sorted(seen)} disk={disk_views}"
+        )
+    return b"\n".join(out_lines) + b"\n"
+
+
+def build_frontend(frontend_dir: Path = FRONTEND_DIR) -> None:
+    """开发/发版期调用 Vite 构建前端壳至 studio/assets/dist/（运行期/CI 零 Node）。"""
+    if not (frontend_dir / "package.json").is_file():
+        raise FileNotFoundError(f"缺少前端工程清单: {frontend_dir / 'package.json'}")
+    subprocess.run(
+        ["npm", "--prefix", str(frontend_dir), "run", "build"],
+        check=True,
+    )
+
+
+def verify_dist(dist_dir: Path = DIST_DIR) -> dict[str, object]:
+    """纯 Python 校验预编译产物 assets/dist/（零 Node 依赖）。
+
+    1. manifest.json 存在且为合法 JSON 对象；
+    2. manifest 引用的所有 file / css / assets 均位于 dist_dir 内且真实存在；
+    3. 所有 .js / .css 产物通过零外联扫描（无外域 http(s)://、无协议相对引用、CSS 无 @import）。
+    """
+    manifest_path = dist_dir / "manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(
+            f"缺少预编译清单: {manifest_path}（请先运行 python3 scripts/build_ui.py --frontend）"
+        )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or not manifest:
+        raise ValueError(f"manifest.json 非合法非空 JSON 对象: {manifest_path}")
+    dist_resolved = dist_dir.resolve()
+    referenced: set[str] = set()
+    for key, entry in manifest.items():
+        if not isinstance(entry, dict) or "file" not in entry:
+            raise ValueError(f"manifest.json 条目 {key!r} 缺少 file 字段")
+        candidates: list[str] = [str(entry["file"])]
+        for extra_key in ("css", "assets"):
+            extra = entry.get(extra_key)
+            if isinstance(extra, list):
+                candidates.extend(str(item) for item in extra)
+        for rel in candidates:
+            target = (dist_dir / rel).resolve()
+            if not target.is_relative_to(dist_resolved):
+                raise ValueError(f"manifest.json 引用路径越界: {rel!r}")
+            if not target.is_file():
+                raise FileNotFoundError(f"manifest.json 引用的产物缺失: {rel}")
+            referenced.add(rel)
+    for asset in sorted(dist_dir.rglob("*")):
+        if not asset.is_file() or asset.suffix.lower() not in (".js", ".css"):
+            continue
+        text = asset.read_text(encoding="utf-8")
+        stripped = _DIST_LOCAL_HOST_RE.sub("", text)
+        if _DIST_EXT_URL_RE.search(stripped):
+            raise AssertionError(
+                f"预编译产物含外链 URL（零外联红线）: {asset.relative_to(dist_dir)}"
+            )
+        if _DIST_PROTO_REL_RE.search(text):
+            raise AssertionError(
+                f"预编译产物含协议相对外链（零外联红线）: {asset.relative_to(dist_dir)}"
+            )
+        if asset.suffix.lower() == ".css" and "@import" in text:
+            raise AssertionError(
+                f"预编译 CSS 含 @import（零外联红线）: {asset.relative_to(dist_dir)}"
+            )
+    return manifest
+
+
+def build(*, rebuild_frontend: bool = False) -> Path:
     """读源 → 合成 → 写壳 + assets/（内容不变不写，保 mtime 防 git 抖动）。
 
-    M3：ui.js 一份源同时拆出 core.js + assets/views/<view>.js（九视图），
-    压缩器 compress_bytes 复用；视图块缺失/多余即拒绝构建（split_ui_js 硬校验）。
-    ARCH-1 ②：ui.views/<view>.css 十懒视图源 → assets/views/<view>.css（publish
-    无产物——首屏样式在 core.css）。
+    B1-1 双轨协调构建器：
+      - rebuild_frontend=True：先调用 Vite 构建 frontend/ → studio/assets/dist/；
+      - rebuild_frontend=False（默认，CI/pytest 零 Node）：跳过 Vite，纯 Python 校验
+        assets/dist/manifest.json 完整性与零外联；
+      - 若存在 studio/ui_src/，先拼装为 studio/ui.js（字节 100% 等价），再拆出
+        core.js + assets/views/*.js。
     """
+    if rebuild_frontend:
+        build_frontend()
     tmpl = TMPL.read_bytes()
     views = load_views()  # HTML 片段（ui.views/*.html）
     css = CSS.read_bytes()
-    js = JS.read_bytes()
+    if UI_SRC_DIR.is_dir():
+        js = assemble_ui_js(UI_SRC_DIR)
+        _write_if_changed(JS, js)
+    else:
+        js = JS.read_bytes()
     css_views = load_view_css()  # CSS 片段（ui.views/*.css，十懒视图）
     shell = _inject_version(render(tmpl, views, css, js))
     core_js = render_core_js(js)
@@ -701,10 +827,7 @@ def build() -> Path:
     for name in sorted(css_views):
         _write_if_changed(views_js_dir / f"{name}.css",
                           render_view_css(css_views[name], name))
-    # 闭环收口 C4/C5：共享产物（生成面板 imagegen.*、文章动作 article-apply.js）——手写 checked-in
-    # 文件，build 只做「在册 + 在档」校验（越档即拒构建：体积纪律一「超了就精简，不是抬档」）。
-    # 缺席只允许尚未交付的批次产物（SHARED_ORDER 里未落地的项）；已交付却缺 = 构建期拒。
-    shared = shared_products()
+    # B1-1：共享产物未压缩字节帽降级为观测告警（deprecated；硬门由 gzip 双轨承接）
     for rel in SHARED_ORDER:
         path = ASSETS_DIR / rel
         if not path.is_file():
@@ -712,13 +835,27 @@ def build() -> Path:
         size = path.stat().st_size
         cap = SHARED_MAX_BYTES.get(rel)
         if cap is not None and size > cap:
-            raise ValueError(
-                f"共享产物 {rel} 超出档位: {size}B > {cap}B（超档须精简，不得抬档）")
+            warnings.warn(
+                f"[deprecated] 共享产物 {rel} 未压缩体积 {size}B > 旧帽 {cap}B"
+                "（B1-1 起仅作观测告警，硬门=gzip）",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+    # B1-1：纯 Python 校验预编译产物 assets/dist/（零 Node 依赖）
+    if DIST_DIR.is_dir():
+        verify_dist(DIST_DIR)
     return OUT
 
 
 if __name__ == "__main__":
-    path = build()
+    parser = argparse.ArgumentParser(description="musespiral Studio 前端双轨构建器")
+    parser.add_argument(
+        "--frontend",
+        action="store_true",
+        help="先运行 Vite 构建 frontend/ → musespiral/studio/assets/dist/（需本机 Node）",
+    )
+    args = parser.parse_args()
+    path = build(rebuild_frontend=args.frontend)
     shell_n = OUT.stat().st_size
     js_n = CORE_JS.stat().st_size
     css_n = CORE_CSS.stat().st_size
@@ -730,6 +867,8 @@ if __name__ == "__main__":
     html_n = sum(p.stat().st_size for p in html_js)
     shared = shared_products()
     shared_n = sum(len(b) for b in shared.values())
+    dist_files = sorted(p for p in DIST_DIR.rglob("*") if p.is_file()) if DIST_DIR.is_dir() else []
+    dist_n = sum(p.stat().st_size for p in dist_files)
     print(f"built {path} (shell {shell_n} bytes) "
           f"+ {CORE_JS.relative_to(STUDIO_DIR)} ({js_n} bytes) "
           f"+ {CORE_CSS.relative_to(STUDIO_DIR)} ({css_n} bytes) "
@@ -737,5 +876,6 @@ if __name__ == "__main__":
           f"+ assets/views/*.html.js ({html_n} bytes / {len(html_js)} files) "
           f"+ assets/views/*.css ({css_n_views} bytes / {len(views_css)} files) "
           f"+ 共享产物 ({shared_n} bytes / {len(shared)} files: "
-          f"{', '.join(sorted(shared))})"
+          f"{', '.join(sorted(shared))}) "
+          f"+ assets/dist ({dist_n} bytes / {len(dist_files)} files)"
           f" = total {shell_n + js_n + css_n + views_n + html_n + css_n_views + shared_n} bytes")

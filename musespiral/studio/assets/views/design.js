@@ -1,14 +1,20 @@
-var DV={art:'',kind:'social',tpl:'xhs-card',spec:'xhs-3x4',params:{},svg:'',w:0,h:0,k:1,st:'idle',dirty:false,sel:-1,dpos:{},order:null,undo:[],redo:[],q:0,h:0,drag:null,pendSpec:'',slots:[],slotHexes:{},recent:[],loadedOnce:false,slotFail:'',tplFail:'',tpls:[],tmeta:{},bg:null,lprops:{},pick:null};
-var DSPECS=['xhs-3x4','xhs-4x5','square'],DSIZE={'xhs-3x4':[1242,1656],'xhs-4x5':[1242,1553],'square':[1080,1080]};
+var DV={art:'',kind:'social',tpl:'xhs-card',spec:'xhs-3x4',params:{},svg:'',w:0,h:0,k:1,st:'idle',dirty:false,sel:-1,dpos:{},order:null,undo:[],redo:[],q:0,h:0,loadGen:0,drag:null,pendSpec:'',slots:[],slotHexes:{},recent:[],loadedOnce:false,slotFail:'',tplFail:'',tpls:[],tmeta:{},bg:null,lprops:{},pick:null,matIds:{}};
+var DSPECS=['xhs-3x4','xhs-4x5','square','mp','wide16x9','bili16x10','vertical9x16'],DSIZE={'xhs-3x4':[1242,1656],'xhs-4x5':[1242,1553],'square':[1080,1080],'mp':[900,383],'wide16x9':[1242,700],'bili16x10':[1600,1000],'vertical9x16':[1080,1920],'article-long':[1080,8000]};
 var DTXT={'xhs-card':{1:'tag',2:'title',3:'hook'}};
 var DBG_LABEL={solid:'纯色',linear:'线性渐变',radial:'径向渐变',pattern:'纹样',image:'图片'};
 var DPATS=['dots','grid','waves','paper'];
 var DFITS=['cover','contain'],DMASKS=['none','rounded','circle','arch'];
 var DBLENDS=['normal','multiply','screen','overlay'];
+function dvSpecToMgSize(spec){
+if(spec==='xhs-3x4'||spec==='xhs-4x5')return '768x1024';
+if(spec==='mp'||spec==='wide16x9'||spec==='bili16x10')return '1536x864';
+if(spec==='vertical9x16')return '864x1536';
+return '1024x1024';
+}
 function dvSet(st){DV.st=st;dvSync();}
-function dvSnap(){return{p:Object.assign({},DV.params),s:DV.svg,dp:JSON.stringify(DV.dpos),o:DV.order?DV.order.slice():null,spec:DV.spec,bg:DV.bg?JSON.parse(JSON.stringify(DV.bg)):null,lp:JSON.parse(JSON.stringify(DV.lprops))};}
-function dvCommit(pre){DV.undo.push(pre);if(DV.undo.length>50)DV.undo.shift();DV.redo=[];DV.dirty=true;dvSet('ready');}
-function dvRestore(s){DV.params=Object.assign({},s.p);DV.svg=s.s;DV.dpos=JSON.parse(s.dp);DV.order=s.o?s.o.slice():null;DV.spec=s.spec;DV.bg=s.bg?JSON.parse(JSON.stringify(s.bg)):null;DV.lprops=s.lp?JSON.parse(JSON.stringify(s.lp)):{};DV.sel=-1;dvMount();dvSync();}
+function dvSnap(){return{p:Object.assign({},DV.params),s:DV.svg,dp:JSON.stringify(DV.dpos),o:DV.order?DV.order.slice():null,spec:DV.spec,bg:DV.bg?JSON.parse(JSON.stringify(DV.bg)):null,lp:JSON.parse(JSON.stringify(DV.lprops)),mi:Object.assign({},DV.matIds)};}
+function dvCommit(pre){DV.undo.push(pre);if(DV.undo.length>50)DV.undo.shift();DV.redo=[];DV.dirty=true;dvSet('ready');if(window.__ms&&window.__ms.drafts&&DV.art){var k='design:'+(state.root||'')+':'+DV.art+':'+DV.spec;window.__ms.drafts.scheduleSave(k,function(){var sn=dvSnap();sn.s='';return {kind:'design',root:state.root||'',path:DV.art,content:JSON.stringify(sn),hasBinaryBg:!!(DV.bg&&DV.bg.kind==='image'&&String(DV.bg.image||'').indexOf('data:image')===0)};},1000);}}
+function dvRestore(s){DV.params=Object.assign({},s.p);DV.svg=s.s;DV.dpos=JSON.parse(s.dp);DV.order=s.o?s.o.slice():null;DV.spec=s.spec;DV.bg=s.bg?JSON.parse(JSON.stringify(s.bg)):null;DV.lprops=s.lp?JSON.parse(JSON.stringify(s.lp)):{};DV.matIds=Object.assign({},s.mi||{});DV.sel=-1;dvMount();dvSync();}
 function dvTravel(back){
 if(DV.st!=='ready')return;
 var src=back?DV.undo:DV.redo;
@@ -92,6 +98,7 @@ toast('渲染失败：'+err.message,ER);
 async function dvLoad(){
 var path=$('dv-art').value;
 if(!path){toast('先选择文章',WN);return;}
+var gen=++DV.loadGen;
 DV.art=path;DV.loadedOnce=true;
 dvSet('loading');
 try{
@@ -99,9 +106,10 @@ var d=await getJSON('/api/visual/design?article='+encodeURIComponent(path)).catc
 if(!/无设计稿|HTTP 404/.test(err.message))throw err;
 return postJSON('/api/visual/render',{confirm:true,template:'xhs-card',spec:DV.spec,article:path});
 });
+if(gen!==DV.loadGen)return;
 DV.tpl=d.template||'xhs-card';DV.kind=d.kind||'social';DV.spec=d.spec||DV.spec;
 DV.params=Object.assign({},d.params||{});
-DV.svg=d.svg||'';DV.dpos={};DV.order=null;DV.sel=-1;DV.undo=[];DV.redo=[];DV.dirty=false;
+DV.svg=d.svg||'';DV.dpos={};DV.order=null;DV.sel=-1;DV.undo=[];DV.redo=[];DV.dirty=false;DV.matIds={};
 DV.bg=(d.background&&typeof d.background==='object'&&d.background.kind)?d.background:null;
 DV.lprops={};DV.dpos={};
 (d.elements||[]).forEach(function(rw){
@@ -134,6 +142,7 @@ dvSet('saving');
 try{
 await postJSON('/api/visual/save',{confirm:true,article:DV.art,kind:DV.kind,template:DV.tpl,params:DV.params,spec:DV.spec,svg:DV.svg,background:dvBgOut(),elements:dvLayersOut()});
 DV.dirty=false;
+if(window.__ms&&window.__ms.drafts&&DV.art){window.__ms.drafts.remove('design:'+(state.root||'')+':'+DV.art+':'+DV.spec).catch(function(){});}
 dvSet('ready');
 toast('已存稿（版本池先行）',OK);
 }catch(err){
@@ -246,7 +255,8 @@ var m=DV.tmeta[id];
 if(!m)return;
 if(DV.dirty){toast('先存稿再换模板',WN);return;}
 var pre=dvSnap();
-DV.tpl=id;DV.kind=m.kind;DV.params={};DV.bg=null;DV.lprops={};DV.dpos={};DV.order=null;DV.sel=-1;
+DV.loadGen++;
+DV.tpl=id;DV.kind=m.kind;DV.params={};DV.bg=null;DV.lprops={};DV.dpos={};DV.order=null;DV.sel=-1;DV.matIds={};
 DV.spec=(m.specs&&m.specs.indexOf(DV.spec)>=0)?DV.spec:m.specs[0];
 dvTplsPaint();dvSpecsPaint();
 dvCommit(pre);
@@ -254,7 +264,7 @@ dvSelect(-1);dvSet('loading');dvRenderNow();
 }
 function dvSpecsPaint(){
 var m=DV.tmeta[DV.tpl],specs=(m&&m.specs)||DSPECS;
-var LABEL={'xhs-3x4':'3:4','xhs-4x5':'4:5','square':'1:1','wide16x9':'16:9','mp':'mp','article-long':'长图'};
+var LABEL={'xhs-3x4':'3:4','xhs-4x5':'4:5','square':'1:1','mp':'2.35:1','wide16x9':'16:9','bili16x10':'16:10','vertical9x16':'9:16','article-long':'长图'};
 DSPECS=specs.slice();
 $('dv-specs').innerHTML=specs.map(function(sp){return '<button class="chip'+(DV.spec===sp?' is-active':'')+'" data-dspec="'+esc(sp)+'">'+esc(LABEL[sp]||sp)+'</button>';}).join('');
 }
@@ -355,7 +365,7 @@ if(!n&&!empty.length){host.hidden=true;host.innerHTML='';return;}
 var html='';
 if(!n){
 html='<p class="dv-prop-title">空图片槽</p>'+empty.map(function(k){
-return '<div class="dv-prop-row"><label>'+esc(DSLOT_LABEL[k]||k)+'</label><button class="btn" data-dvpick="slot" data-dvslot="'+esc(k)+'">从素材库选图</button></div>';
+return '<div class="dv-prop-row"><label>'+esc(DSLOT_LABEL[k]||k)+'</label><button class="btn" data-dvpick="slot" data-dvslot="'+esc(k)+'">从素材库选图</button><button class="btn" data-dvgen="slot" data-dvslot="'+esc(k)+'">✨ AI 生图</button></div>';
 }).join('')+'<p class="dv-hint">选图后点画布图片元素可调 fit/蒙版</p>';
 host.innerHTML=html;host.hidden=false;return;
 }
@@ -371,14 +381,15 @@ html+='<p class="dv-hint">字号/对齐用下方「排版」chips</p>';
 var key=dvImageSlotKey(n);
 if(key){
 var v=DV.params[key],cur=(v&&typeof v==='object')?v:{src:'',fit:'cover',mask:'none'};
-html+='<div class="dv-prop-row"><label>图片</label><button class="btn" data-dvpick="slot" data-dvslot="'+esc(key)+'">从素材库选图</button></div>';
+var mid=DV.matIds['slot:'+key]||'';
+html+='<div class="dv-prop-row"><label>图片</label><button class="btn" data-dvpick="slot" data-dvslot="'+esc(key)+'">从素材库选图</button><button class="btn" data-dvgen="slot" data-dvslot="'+esc(key)+'">✨ AI 生图</button>'+(mid?'<button class="btn" data-dvgen="slot" data-dvslot="'+esc(key)+'" data-dvbase="'+esc(mid)+'">✨ AI 改图</button>':'')+'</div>';
 html+='<div class="dv-prop-row"><label>填充</label><div class="chips">'+DFITS.map(function(f){return '<button class="chip'+(cur.fit===f?' is-active':'')+'" data-dvfit="'+esc(key)+'" data-fv="'+f+'">'+(f==='cover'?'铺满':'完整')+'</button>';}).join('')+'</div></div>';
 html+='<div class="dv-prop-row"><label>蒙版</label><div class="chips">'+DMASKS.map(function(mk){return '<button class="chip'+(cur.mask===mk?' is-active':'')+'" data-dvmask="'+esc(key)+'" data-fv="'+mk+'">'+({none:'无',rounded:'圆角',circle:'圆形',arch:'拱形'}[mk])+'</button>';}).join('')+'</div></div>';
 }else html+='<p class="dv-hint">该图片元素不属模板槽位（仅可调层级/透明度）</p>';
 }
 if(empty.length&&n.tagName!=='image'){
 html+='<p class="dv-prop-title">空图片槽</p>'+empty.map(function(k){
-return '<div class="dv-prop-row"><label>'+esc(DSLOT_LABEL[k]||k)+'</label><button class="btn" data-dvpick="slot" data-dvslot="'+esc(k)+'">选图</button></div>';
+return '<div class="dv-prop-row"><label>'+esc(DSLOT_LABEL[k]||k)+'</label><button class="btn" data-dvpick="slot" data-dvslot="'+esc(k)+'">选图</button><button class="btn" data-dvgen="slot" data-dvslot="'+esc(k)+'">✨ AI 生图</button></div>';
 }).join('');
 }
 html+='<div class="dv-prop-row"><label>透明</label><input type="range" min="0" max="1" step="0.05" value="'+(lp.opacity!=null?lp.opacity:1)+'" id="dv-prop-op" style="flex:1"></div>';
@@ -401,7 +412,8 @@ host.innerHTML='<div class="dv-prop-row"><label>起色</label><input type="color
 host.innerHTML='<div class="dv-prop-row"><label>底色</label><input type="color" data-dvbg="color" value="'+esc(bg.color||'#ffffff')+'"></div>'
 +'<div class="dv-prop-row"><label>纹样</label><div class="chips dv-pat">'+DPATS.map(function(pt){return '<button class="chip'+((bg.pattern||'dots')===pt?' is-active':'')+'" data-dvpat="'+pt+'" title="'+pt+'">'+({dots:'·点',grid:'▦格',waves:'〜波',paper:'▤纸'}[pt])+'</button>';}).join('')+'</div></div>';
 }else{
-host.innerHTML='<div class="dv-prop-row"><label>图片</label><button class="btn" data-dvpick="bg">从素材库选图</button></div>'
+var bgMid=DV.matIds.bg||'';
+host.innerHTML='<div class="dv-prop-row"><label>图片</label><button class="btn" data-dvpick="bg">从素材库选图</button><button class="btn" data-dvgen="bg">✨ AI 生图</button>'+(bgMid?'<button class="btn" data-dvgen="bg" data-dvbase="'+esc(bgMid)+'">✨ AI 改图</button>':'')+'</div>'
 +'<div class="dv-prop-row"><label>蒙纱</label><input type="range" min="0" max="1" step="0.05" value="'+(+bg.overlay_alpha||0)+'" data-dvbg="overlay_alpha" style="flex:1"><span class="dv-lz">'+Math.round(+bg.overlay_alpha||0)+'</span></div>'
 +'<div class="dv-prop-row"><label>纱色</label><input type="color" data-dvbg="color" value="'+esc(bg.color||'#000000')+'"></div>';
 }
@@ -449,32 +461,65 @@ return '<button class="dv-pick-cell" data-dpick="'+esc(m.id)+'"><img loading="la
 $('dv-pick-grid').innerHTML=loadFailHTML('图片素材',err.message,'dvPickLoad');
 }
 }
-async function dvPickSel(id){
-try{
+async function dvFetchMatDataUrl(id){
 var res=await fetch('/api/materials/file?id='+encodeURIComponent(id)+'&variant=full');
 if(!res.ok)throw new Error('HTTP '+res.status);
 var blob=await res.blob();
-var url=await new Promise(function(r2,rj2){var fr=new FileReader();fr.onload=function(){r2(String(fr.result));};fr.onerror=function(){rj2(new Error('读取失败'));};fr.readAsDataURL(blob);});
-dvAssignImage(url);
+return new Promise(function(r2,rj2){var fr=new FileReader();fr.onload=function(){r2(String(fr.result));};fr.onerror=function(){rj2(new Error('读取失败'));};fr.readAsDataURL(blob);});
+}
+async function dvPickSel(id){
+try{
+var url=await dvFetchMatDataUrl(id);
+dvAssignImage(url,id,DV.pick);
 }catch(err){toast('取图失败：'+err.message,ER);}
 }
-function dvAssignImage(dataUrl){
+function dvAssignImage(dataUrl,matId,target){
 $('dv-pick').hidden=true;
+var tg=target||DV.pick;
+if(!tg)return;
 var pre=dvSnap();
-if(DV.pick.mode==='bg'){
+if(tg.mode==='bg'){
 DV.bg=DV.bg||{};
 DV.bg.kind='image';DV.bg.image=dataUrl;
 DV.bg.color=DV.bg.color||'#000000';
 DV.bg.overlay_alpha=DV.bg.overlay_alpha==null?0.35:DV.bg.overlay_alpha;
+if(matId)DV.matIds.bg=matId;else delete DV.matIds.bg;
 dvBgParamsPaint();
 }else{
-var key=DV.pick.slot;
+var key=tg.slot;
 var v=DV.params[key],cur=(v&&typeof v==='object')?v:{fit:'cover',mask:'none'};
 DV.params[key]=Object.assign({},cur,{src:dataUrl});
+if(matId)DV.matIds['slot:'+key]=matId;else delete DV.matIds['slot:'+key];
 dvPropPaint();
 }
 dvCommit(pre);
 dvGo();
+}
+function dvGenOpen(mode,slot,baseMaterialId){
+if(!DV.art){toast('先载入设计稿再生成图片',WN);return;}
+var target={mode:mode||'slot',slot:slot||'',art:DV.art,tpl:DV.tpl,loadGen:DV.loadGen};
+mgLoad().then(function(){
+var opts={
+context:'design',
+size:dvSpecToMgSize(DV.spec),
+onAdopt:async function(ad){
+if(!ad||!ad.id)return;
+if(target.loadGen!==DV.loadGen||target.art!==DV.art){
+toast('图片已存入素材库（原设计稿已切换，未自动填入）',WN);
+return;
+}
+var url=await dvFetchMatDataUrl(ad.id);
+if(target.loadGen!==DV.loadGen||target.art!==DV.art){
+toast('图片已存入素材库（原设计稿已切换，未自动填入）',WN);
+return;
+}
+dvAssignImage(url,ad.id,target);
+toast('已填入画布（⌘Z 可撤回）',OK);
+}
+};
+if(baseMaterialId)opts.baseMaterialId=baseMaterialId;
+MG.mountDrawer(opts);
+}).catch(function(err){toast('生图面板装载失败：'+err.message,ER);});
 }
 async function dvPickUpload(file){
 try{
@@ -600,8 +645,9 @@ dvGo();
 $('view-design').addEventListener('click',function(e){
 var t=e.target;
 if(t.classList.contains('modal-overlay')){t.hidden=true;DV.pendSpec='';DV.pick=null;return;}
-var b=t.closest('[data-dspec],[data-dslot],[data-dfs],[data-dal],[data-exspec],[data-exroute],[data-dtpl],[data-dbgt],[data-dvpat],[data-dleye],[data-dlok],[data-lrow],[data-dvfit],[data-dvmask],[data-dvblend],[data-dvpick]');
+var b=t.closest('[data-dspec],[data-dslot],[data-dfs],[data-dal],[data-exspec],[data-exroute],[data-dtpl],[data-dbgt],[data-dvpat],[data-dleye],[data-dlok],[data-lrow],[data-dvfit],[data-dvmask],[data-dvblend],[data-dvpick],[data-dvgen]');
 if(!b)return;
+if(b.hasAttribute('data-dvgen'))return dvGenOpen(b.getAttribute('data-dvgen'),b.getAttribute('data-dvslot')||'',b.getAttribute('data-dvbase')||'');
 if(b.hasAttribute('data-dspec'))return dvSetSpec(b.getAttribute('data-dspec'));
 if(b.hasAttribute('data-dtpl'))return dvSetTpl(b.getAttribute('data-dtpl'));
 if(b.hasAttribute('data-exspec')||b.hasAttribute('data-exroute')){
@@ -667,6 +713,10 @@ var c=e.target.closest('[data-dpick]');
 if(c)dvPickSel(c.getAttribute('data-dpick'));
 });
 on('dv-pick-cancel',function(){$('dv-pick').hidden=true;DV.pick=null;});
+if($('dv-pick-gen'))on('dv-pick-gen',function(){var p=DV.pick;$('dv-pick').hidden=true;DV.pick=null;if(p)dvGenOpen(p.mode,p.slot,'');});
+if(window.__ms&&window.__ms.dirty){
+window.__ms.dirty.register('design:canvas',{category:'design',label:'视觉编辑未存稿',isDirty:function(){return !!(DV.dirty||DV.st==='saving'||DV.st==='exporting');},flush:function(){if(window.__ms.drafts)window.__ms.drafts.flushSync('design');}});
+}
 $('dv-pick-file').addEventListener('change',function(){
 var f=this.files&&this.files[0];
 this.value='';

@@ -453,17 +453,19 @@ def build_pack(
         cover_dir.mkdir()
         shutil.copy2(cover_src, cover_dir / cover_src.name)
 
-    # 图片卡（F22，§十八）：xhs 图文笔记——文章旁 <stem>.cards/ 目录存在即
-    # 整组 PNG 复制入 images-cards/（无 PNG 或目录不存在则不创建该子目录）
+    # 图片卡（F22 + B6-1）：xhs 图文笔记优先取 <stem>.xhs_deck/slides/*.png，
+    # 否则回落旧 <stem>.cards/*.png（无 PNG 或目录不存在则不创建该子目录）
     if platform == "xhs":
+        deck_slides_dir = article_file.parent / f"{article_file.stem}.xhs_deck" / "slides"
         cards_dir = article_file.parent / f"{article_file.stem}.cards"
-        if cards_dir.is_dir():
+        pngs = sorted(deck_slides_dir.glob("*.png")) if deck_slides_dir.is_dir() else []
+        if not pngs and cards_dir.is_dir():
             pngs = sorted(cards_dir.glob("*.png"))
-            if pngs:
-                cards_out = pack_dir / "images-cards"
-                cards_out.mkdir()
-                for png in pngs:
-                    shutil.copy2(png, cards_out / png.name)
+        if pngs:
+            cards_out = pack_dir / "images-cards"
+            cards_out.mkdir()
+            for png in pngs:
+                shutil.copy2(png, cards_out / png.name)
 
     # B3 视频物料包（2026-11-26）：channels/douyin/xhs 遇视频文章追加
     # video.mp4/poster.jpg/meta.json + README 视频步骤（设计 §3.2；先于

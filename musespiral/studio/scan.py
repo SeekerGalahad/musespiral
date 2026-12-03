@@ -42,10 +42,12 @@ _DERIVED_SUFFIXES: tuple[str, ...] = (".note.md", ".annotated.md", ".quality_fix
     f".{code}.md" for code in sorted(_PLATFORM_CODES)
 )
 
-# 创作台会话目录后缀（第十八期 §2.1：<slug>.compose/ 自包含
-# session.json/draft.md/rounds）——会话内部的 md 不是可发布文章，
-# 不进队列；adopt 产出的正稿 <slug>.md 才入队列。
+# 创作台会话与多模态产物目录后缀（不进文章队列）：
+#   - .compose：创作台会话（session.json/draft.md/rounds）
+#   - .xhs_deck：小红书多页图卡批产目录（deck.json/slides/）
+#   - .video：确定性讲解视频目录（storyboard.json/分镜脚本.md/subtitles.srt/mp4）
 _COMPOSE_DIR_SUFFIX = ".compose"
+_EXCLUDED_DIR_SUFFIXES: tuple[str, ...] = (".pack", _COMPOSE_DIR_SUFFIX, ".xhs_deck", ".video")
 
 
 # ---- 文章扫描与产物标记 ----
@@ -59,10 +61,8 @@ def _iter_article_files(root: Path) -> list[Path]:
         parts = path.relative_to(root).parts
         if any(part.startswith(".") for part in parts):
             continue  # 隐藏文件/目录（含 .musespiral 运行目录）
-        if any(part.endswith(".pack") for part in parts[:-1]):
-            continue  # 物料包内的 README/payload 不是文章
-        if any(part.endswith(_COMPOSE_DIR_SUFFIX) for part in parts[:-1]):
-            continue  # 创作台会话目录（draft.md/rounds/N.md 非队列文章）
+        if any(part.endswith(_EXCLUDED_DIR_SUFFIXES) for part in parts[:-1]):
+            continue  # 物料包 / 创作台会话 / 小红书图卡 / 讲解视频目录内的 .md 非队列文章
         if path.name.endswith(_DERIVED_SUFFIXES):
             continue  # 配对笔记 / 平台变体：作为源文章 flags，不进队列
         try:

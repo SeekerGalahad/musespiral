@@ -54,6 +54,9 @@ IMAGE_MASKS: tuple[str, ...] = ("none", "rounded", "circle", "arch")
 # 新增规格常量（§1.3：社媒方图/通用横图，无既有出处，本期钉死）
 SQUARE = (1080, 1080)
 WIDE16X9 = (1242, 700)
+# A2.1 画幅规格补齐（B 站 16:10 沿用 PLIMITS 唯一事实源；视频号/竖屏 9:16）
+BILI16X10 = (int(PLIMITS["bilibili"]["cover_w"]), int(PLIMITS["bilibili"]["cover_h"]))
+VERTICAL9X16 = (1080, 1920)
 # B2 article-long 长图规格（设计 §2.2）：1080 宽×自适应高，此元组钉的是
 # **上限**（SPECS 恒 (w,h) 形态供 spec_size/校验用；模板 build 按内容实测高
 # clamp 到 [1400, 8000]——高度自适应是模板侧职责，见 templates._build_article_long）。
@@ -65,6 +68,8 @@ SPECS: dict[str, tuple[int, int]] = {
     "xhs-4x5": RATIOS["4:5"],
     "square": SQUARE,
     "wide16x9": WIDE16X9,
+    "bili16x10": BILI16X10,
+    "vertical9x16": VERTICAL9X16,
     "article-long": ARTICLE_LONG,
 }
 

@@ -249,7 +249,15 @@ def _studio_asset_response(
     etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
     if if_none_match is not None and etag in if_none_match:
         return 304, ctype, b"", (("ETag", etag),)
-    return 200, ctype, body, (("ETag", etag), ("Cache-Control", "no-cache"))
+    # B1-1：Vite 预编译带内容 hash 的分块（dist/chunks/*）走强缓存 immutable；
+    # 入口文件（dist/app.js / core.js 等）维持 no-cache + ETag 协商刷新。
+    norm_rel = rel.replace("\\", "/").lstrip("/")
+    cache_control = (
+        "public, max-age=31536000, immutable"
+        if norm_rel.startswith("dist/chunks/")
+        else "no-cache"
+    )
+    return 200, ctype, body, (("ETag", etag), ("Cache-Control", cache_control))
 
 
 # ── 静态服务 gzip（五角色评审问题 12，2026-11-22）────────────────────────

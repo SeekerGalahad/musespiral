@@ -18,7 +18,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..services import quality_loop, title_ab
+from ..core.quality.editorial import EDITORIAL_ROLES, RESOLUTIONS
+from ..services import citation_service, editorial_service, quality_loop, title_ab
 from .security import (
     _HttpError,
     _StudioContext,
@@ -27,6 +28,11 @@ from .security import (
     _require_str,
     _resolve_file,
 )
+
+
+def _first(query: dict[str, list[str]], key: str) -> str:
+    vals = query.get(key)
+    return vals[0] if vals else ""
 
 
 def _action_quality_loop(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
@@ -80,4 +86,110 @@ def _action_title_ab(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any
     return {"ok": True, "source": out["source"], "variants": out["variants"]}
 
 
-__all__ = ["_action_quality_loop", "_action_title_ab"]
+def _article_citations_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
+    """GET /api/article/citations?article=<rel>：解析文章全部 [@src_id] / [@vid_id#mm:ss] 引用卡数据。"""
+    article_rel = (_first(query, "article") or _first(query, "path") or "").strip()
+    if not article_rel:
+        raise _HttpError(400, "缺少必填查询参数 article")
+    article_path = _resolve_file(ctx.root, article_rel)
+    return citation_service.resolve_article_citations(article_path)
+
+
+def _editorial_latest_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
+    """GET /api/editorial/latest?article=<rel>：读取 `<stem>.editorial.json` 与过期校验状态。"""
+    article_rel = (_first(query, "article") or _first(query, "path") or "").strip()
+    if not article_rel:
+        raise _HttpError(400, "缺少必填查询参数 article")
+    article_path = _resolve_file(ctx.root, article_rel)
+    try:
+        return editorial_service.load_latest(article_path)
+    except ValueError as exc:
+        raise _HttpError(400, str(exc)) from None
+
+
+def _action_editorial_review(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/action/editorial_review {article, roles?, persona?, material_ids?} → 异步 job。"""
+    from .actions import _submit
+
+    article_rel = _require_str(data, "article")
+    article_path = _resolve_file(ctx.root, article_rel)
+
+    raw_roles = data.get("roles")
+    roles: list[str] | None = None
+    if raw_roles is not None:
+        if not isinstance(raw_roles, list) or not raw_roles:
+            raise _HttpError(400, "roles 必须是非空数组")
+        roles = []
+        for r in raw_roles:
+            if not isinstance(r, str) or r not in EDITORIAL_ROLES:
+                raise _HttpError(400, f"不支持的编审角色: {r!r}（可选: {'/'.join(EDITORIAL_ROLES)}）")
+            if r not in roles:
+                roles.append(r)
+
+    raw_persona = data.get("persona")
+    persona: str | None = None
+    if raw_persona is not None:
+        if not isinstance(raw_persona, str) or not raw_persona.strip():
+            raise _HttpError(400, "persona 必须为非空字符串")
+        persona = raw_persona.strip()
+
+    raw_mats = data.get("material_ids")
+    material_ids: list[str] | None = None
+    if raw_mats is not None:
+        if not isinstance(raw_mats, list) or not all(isinstance(x, str) and x.strip() for x in raw_mats):
+            raise _HttpError(400, "material_ids 必须是字符串数组")
+        material_ids = [x.strip() for x in raw_mats]
+
+    def _body(job_id: str) -> dict[str, Any]:
+        out = editorial_service.run_board(
+            article_path,
+            material_ids=material_ids,
+            roles=roles,
+            persona=persona,
+            job_id=job_id,
+            article_rel=article_rel,
+        )
+        ed_file = editorial_service.editorial_path(article_path)
+        return {
+            "output": _rel(ctx.root, ed_file),
+            "body_sha256": out["body_sha256"],
+            "persona": out["persona"],
+            "slop_score": out["slop_score"],
+            "annotation_count": len(out.get("annotations") or []),
+            "role_status": out.get("role_status") or {},
+        }
+
+    params: dict[str, Any] = {"article": article_rel}
+    if roles is not None:
+        params["roles"] = roles
+    if persona is not None:
+        params["persona"] = persona
+    return _submit(ctx, "editorial_review", params, _body)
+
+
+def _action_editorial_resolve(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/editorial/resolve {article, id, resolution}：更新单条批注人工裁决状态。"""
+    article_rel = _require_str(data, "article")
+    annotation_id = _require_str(data, "id")
+    resolution = _require_str(data, "resolution")
+    if resolution not in RESOLUTIONS:
+        raise _HttpError(400, f"resolution 必须是 {'|'.join(RESOLUTIONS)} 之一")
+    article_path = _resolve_file(ctx.root, article_rel)
+    try:
+        return editorial_service.resolve_annotation(article_path, annotation_id, resolution)
+    except FileNotFoundError as exc:
+        raise _HttpError(404, str(exc)) from None
+    except ValueError as exc:
+        raise _HttpError(400, str(exc)) from None
+    except OSError as exc:
+        return _error_payload(exc, ctx.root)
+
+
+__all__ = [
+    "_action_editorial_resolve",
+    "_action_editorial_review",
+    "_action_quality_loop",
+    "_action_title_ab",
+    "_article_citations_payload",
+    "_editorial_latest_payload",
+]

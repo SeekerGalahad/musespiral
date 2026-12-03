@@ -172,6 +172,7 @@ CONTRACT_PATHS = {
     # 前端 <img src> 直指）+ E1 金路径触发 + F1 两读面
     "/api/action/generate_image",
     "/api/action/adopt_generated",
+    "/api/action/media_cancel",
     "/api/action/media_verify",
     # 注：GET /api/media/preview 走 <img src>（不进 fetch 字面量集合）——
     # test_architecture.CONTRACT_GET_EXACT 已锁该 GET 面
@@ -3696,7 +3697,7 @@ def test_g1_state_machine_idle_generating_preview_failed() -> None:
     assert "s.st==='gen'" in body and "mg-skel" in body
     assert "s.st='fail'" in body and 'data-mg="fail"' in body and "重试" in body and "换一个模型" in body
     assert "mg-img" in body and "存入素材库" in body
-    assert "q('cancel').hidden=d!=='gen'" in body
+    assert "q('cancel').hidden=!(d==='gen'||d==='edit')" in body
     assert "q('gen').disabled=!s.profOK||busy" in body
 
 
@@ -3718,8 +3719,8 @@ def test_g1_generate_request_shape() -> None:
     assert "b.params" not in body, "生成请求体不再带 params（模型走档案）"
     assert "data-model" not in body
     assert "run(s,GEN,b,function(d,sec){" in body and "GEN='/api/action/generate_image'" in body
-    # 取消=代际推进（s.n++）丢弃迟到响应（abort 也拦不住服务端落盘——C4 起不用 AbortController）
-    assert "cancel:function(){s.n++;idle(s);paint(s);}" in body
+    # 取消=代际推进（s.n++）丢弃迟到响应，同时调用 /api/action/media_cancel 中断在途请求并展示 billing_status
+    assert "cancel:function(){" in body and "/api/action/media_cancel" in body and "billing_status" in body
 
 
 def test_g1_profile_dropdown_from_settings_media_profiles() -> None:

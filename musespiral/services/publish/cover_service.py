@@ -45,6 +45,7 @@ def generate_cover(
     image: str | Path | None = None,
     theme: str = "lapis",
     write_back: bool = True,
+    crop: tuple[float, float, float, float] | None = None,
 ) -> Path:
     """生成封面并落盘文章目录，返回 PNG 路径。
 
@@ -53,12 +54,15 @@ def generate_cover(
       xhs/channels/douyin → cover.<platform>.png 只落图不写回（§二 F31——
       平台封面由 pack/check --platform 探测优先级发现，不顶替 mp 指针）；
       zhihu 无强制封面 → ValueError（cover_size 抛出）；
+    - crop：可选归一化裁切框 (x, y, w, h)（仅 from-image 生效，缺省中心裁）；
     - write_back：仅对 mp/默认生效——True 时当前版先入版本池（.md.bak.<时间戳>）
       再写回 frontmatter cover；幂等可重跑；非 mp 平台恒不写回（write_back
       对其是空操作）。
     """
     article_file = Path(article_path)
     if route == "from-design":
+        if crop is not None:
+            raise ValueError("crop 参数仅支持 from-image 路线")
         # F71 桥（§八-3 已批）：设计稿 cover.svg → 规格 PNG → 写回（仅 mp），
         # 编排归 visual_service（需 infra 光栅件 + C 路兜底，domain 层不承担）。
         from . import visual_service  # 函数体内导入：避免模块级循环
@@ -68,7 +72,7 @@ def generate_cover(
         )
 
     img = cover.generate_cover_image(
-        article_file, route=route, platform=platform, image=image, theme=theme
+        article_file, route=route, platform=platform, image=image, theme=theme, crop=crop
     )
 
     out_path = article_file.parent / cover_filename(platform)

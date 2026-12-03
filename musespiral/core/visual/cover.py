@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import math
 import re
 import tempfile
 from pathlib import Path
@@ -219,10 +220,51 @@ def crop_box_center(src_w: int, src_h: int, ratio: float) -> tuple[int, int, int
     return (x0, y0, x0 + crop_w, y0 + crop_h)
 
 
+def crop_box_normalized(
+    src_w: int, src_h: int, crop: tuple[float, float, float, float]
+) -> tuple[int, int, int, int]:
+    """归一化裁切框 (x, y, w, h) → 源图像素裁切框 (x0, y0, x1, y1)（A2.2 纯函数）。
+
+    约束：0 <= x < 1、0 <= y < 1、0.05 <= w <= 1、0.05 <= h <= 1、
+    x + w <= 1.0005、y + h <= 1.0005（容忍前端浮点舍入 5e-4，像素层 clamp 到源图边界）。
+    """
+    if src_w <= 0 or src_h <= 0:
+        raise ValueError(f"源图尺寸非法: {src_w}×{src_h}")
+    if len(crop) != 4:
+        raise ValueError("crop 必须是 (x, y, w, h) 四元组")
+    x, y, w, h = crop
+    for name, val in (("x", x), ("y", y), ("w", w), ("h", h)):
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            raise ValueError(f"crop.{name} 必须是有限数值: {val!r}")
+    if not (0.0 <= x < 1.0) or not (0.0 <= y < 1.0):
+        raise ValueError(f"crop.x/y 必须在 [0, 1) 范围内: x={x}, y={y}")
+    if not (0.05 <= w <= 1.0) or not (0.05 <= h <= 1.0):
+        raise ValueError(f"crop.w/h 必须在 [0.05, 1] 范围内: w={w}, h={h}")
+    if x + w > 1.0005 or y + h > 1.0005:
+        raise ValueError(f"crop 区域超出源图边界: x+w={x + w:.4f}, y+h={y + h:.4f}")
+    x0 = max(0, min(src_w - 1, round(x * src_w)))
+    y0 = max(0, min(src_h - 1, round(y * src_h)))
+    x1 = max(x0 + 1, min(src_w, round((x + w) * src_w)))
+    y1 = max(y0 + 1, min(src_h, round((y + h) * src_h)))
+    return (x0, y0, x1, y1)
+
+
 def center_crop_resize(im: Image.Image, size: tuple[int, int]) -> Image.Image:
     """中心裁到目标宽高比 → 缩放到精确 (w, h)（§二 F31 裁剪纪律）。"""
     w, h = size
     box = crop_box_center(im.width, im.height, w / h)
+    return _to_rgb(im.resize(size, Image.Resampling.LANCZOS, box=box))
+
+
+def crop_resize(
+    im: Image.Image,
+    size: tuple[int, int],
+    crop: tuple[float, float, float, float] | None = None,
+) -> Image.Image:
+    """按归一化裁切框（或缺省中心裁）裁切并 LANCZOS 缩放到精确 (w, h)（A2.2）。"""
+    if crop is None:
+        return center_crop_resize(im, size)
+    box = crop_box_normalized(im.width, im.height, crop)
     return _to_rgb(im.resize(size, Image.Resampling.LANCZOS, box=box))
 
 
@@ -251,15 +293,19 @@ def generate_cover_image(
     platform: str | None = None,
     image: str | Path | None = None,
     theme: str = "lapis",
+    crop: tuple[float, float, float, float] | None = None,
 ) -> Image.Image:
     """四路线统一生成：文章 → 目标规格 PIL Image（RGB）。
 
     - route 必须是 ROUTES 之一；from-image 必须给 image 且文件存在
       （FileNotFoundError，拒绝静默换路线）；
+    - crop 仅支持 from-image 路线（归一化 (x, y, w, h)，缺省走中心裁）；
     - platform 经 cover_size 取规格（None→mp；zhihu/未知 ValueError）。
     """
     if route not in ROUTES:
         raise ValueError(f"未知封面路线: {route}（可选: {'/'.join(ROUTES)}）")
+    if crop is not None and route != "from-image":
+        raise ValueError("crop 参数仅支持 from-image 路线")
     if route == "from-design":
         # from-design 的光栅/C 路兜底编排需 infra 光栅件（domain 层不 import），
         # 由 services.visual_service.generate_cover_from_design 承担；此处拒绝
@@ -281,7 +327,7 @@ def generate_cover_image(
         if not src.exists():
             raise FileNotFoundError(f"源图不存在: {src}")
         with Image.open(src) as im:
-            return center_crop_resize(im, size)
+            return crop_resize(im, size, crop=crop)
 
     if route == "from-cards":
         with Image.open(first_card_path(article_file)) as im:
@@ -388,6 +434,8 @@ __all__ = [
     "center_crop_resize",
     "cover_size",
     "crop_box_center",
+    "crop_box_normalized",
+    "crop_resize",
     "draw_title_card",
     "first_card_path",
     "generate_cover_image",

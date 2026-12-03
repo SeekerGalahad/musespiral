@@ -19,7 +19,7 @@ var prev=p.text||meta.summary||o.uri||'（无正文预览）';
 var media='',full='/api/materials/file?id='+encodeURIComponent(m.id)+'&variant=full';
 var isLocalbook=String(o.uri||'').indexOf('localbook:')===0;
 var txtView=(m.type==='text'||m.type==='crawled')&&(p.text||p.local_path||isLocalbook);
-if(m.type==='image')media='<img class="drawer-media" src="'+esc(full)+'"><button class="btn" data-mlight="'+esc(m.id)+'">灯箱查看</button>';
+if(m.type==='image')media='<img class="drawer-media" src="'+esc(full)+'"><div class="action-row mat-img-quick"><button class="btn" data-mlight="'+esc(m.id)+'">灯箱查看</button><button class="btn btn-primary" data-minsert-art="'+esc(m.id)+'">插入文章</button><button class="btn" data-mcover-art="'+esc(m.id)+'">设为封面</button></div>';
 else if(m.type==='video'&&p.local_path){
 var vp=meta.poster?('/media/'+meta.poster):'';
 media='<video class="drawer-media" controls preload="metadata"'+(vp?' poster="'+esc(vp)+'"':'')+' src="'+esc('/media/'+p.local_path)+'"></video>'+

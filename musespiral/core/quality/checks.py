@@ -17,9 +17,12 @@ from urllib.parse import urlparse
 
 from ... import config
 from ..content import themes
+from ..content.citations import parse_frontmatter_sources, validate_citations
 from ..content.parser import ParsedArticle
 from .banned_words import load_words, scan
 from .render_checks import _collect_image_srcs
+from .slop import score_slop
+from ..style.voice import load_voice_profile_from_home
 
 CheckLevel = Literal["PASS", "WARN", "FAIL"]
 CheckResult = tuple[CheckLevel, str]
@@ -192,6 +195,33 @@ def run_checks(
     if platform:
         results.extend(platform_precheck(article, article_path, platform))
 
+    # Slop Score 去 AI 味门禁（B4：恒 PASS 或 WARN，绝不输出 FAIL——质检只标记不否决）
+    voice_profile, _, _ = load_voice_profile_from_home()
+    voice_persona = str(md.get("voice_persona") or "").strip() or None
+    slop_report = score_slop(article.raw_body, voice_profile, persona=voice_persona)
+    if slop_report.grade == "SLOP":
+        results.append(
+            (
+                "WARN",
+                f"AI 味偏高（Slop Score {slop_report.score}/100 > 阈值 {slop_report.threshold}，"
+                f"命中 {len(slop_report.hits)} 处；只标记不否决）",
+            )
+        )
+    elif slop_report.grade == "MILD":
+        results.append(
+            (
+                "WARN",
+                f"轻度 AI 味（Slop Score {slop_report.score}/100，命中 {len(slop_report.hits)} 处；只标记不否决）",
+            )
+        )
+    # CLEAN 不输出条目：保持既有 clean 文章的报告输出零变化（同违禁词口径）
+
+    # B5 类型化引用死链检测（仅当正文存在未在 frontmatter.sources 绑定的 [@src] 时报 WARN）
+    bound_sources = parse_frontmatter_sources(md)
+    for dead in validate_citations(article.raw_body, bound_sources, skip_frontmatter=False):
+        results.append(
+            ("WARN", f"未解析的引用令牌 {dead.token}（第 {dead.line} 行）")
+        )
     return results
 
 

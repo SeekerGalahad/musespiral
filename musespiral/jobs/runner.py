@@ -21,7 +21,36 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
+from ..infra.events import default_bus
 from .store import JobStore, now_iso, sanitize_error
+
+_SUMMARY_MAX_STR = 512
+
+
+def _summarize_result(result: Any) -> Any:
+    """为 SSE 事件构造轻量 result_summary（防止大文本撑爆帧流）。"""
+    if result is None or isinstance(result, (bool, int, float)):
+        return result
+    if isinstance(result, str):
+        return result if len(result) <= _SUMMARY_MAX_STR else result[:_SUMMARY_MAX_STR] + "…"
+    if isinstance(result, dict):
+        out: dict[str, Any] = {}
+        for k, v in list(result.items())[:32]:
+            key = str(k)
+            if isinstance(v, (bool, int, float)) or v is None:
+                out[key] = v
+            elif isinstance(v, str):
+                out[key] = v if len(v) <= _SUMMARY_MAX_STR else v[:_SUMMARY_MAX_STR] + "…"
+            elif isinstance(v, list):
+                out[key] = len(v)
+            elif isinstance(v, dict):
+                out[key] = {str(sk): sv for sk, sv in list(v.items())[:16] if isinstance(sv, (bool, int, float, str)) or sv is None}
+            else:
+                out[key] = str(v)[:_SUMMARY_MAX_STR]
+        return out
+    if isinstance(result, list):
+        return {"count": len(result)}
+    return str(result)[:_SUMMARY_MAX_STR]
 
 
 class JobFailure(Exception):
@@ -44,19 +73,40 @@ class JobRunner:
         self._store = store if store is not None else JobStore()
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="musespiral-job")
         self._cancels: dict[str, threading.Event] = {}
+        self._kinds: dict[str, str] = {}
         self._cancels_lock = threading.Lock()
 
     @property
     def store(self) -> JobStore:
         return self._store
 
+    def _kind_of(self, job_id: str) -> str:
+        with self._cancels_lock:
+            kind = self._kinds.get(job_id)
+        if kind is not None:
+            return kind
+        job = self._store.get(job_id)
+        return str(job.get("kind") or "") if isinstance(job, dict) else ""
+
+    @staticmethod
+    def _emit(event_type: str, data: dict[str, Any]) -> None:
+        """落盘后发布实时事件（Q4 落盘先行；通知失败绝不阻断任务执行）。"""
+        try:
+            default_bus().publish(event_type, data)
+        except Exception:  # noqa: BLE001
+            pass
+
     # ---- 生命周期 ----
 
     def submit(self, kind: str, params: dict[str, Any], fn: Callable[[str], Any]) -> str:
         """入队即返回 job_id；fn 收 job_id（供 set_phase 上报进度）。"""
         job = self._store.create(kind, params)
-        self._pool.submit(self._run, job["id"], fn)
-        return job["id"]
+        job_id = job["id"]
+        with self._cancels_lock:
+            self._kinds[job_id] = kind
+        self._emit("job.created", {"job_id": job_id, "kind": kind, "status": "queued"})
+        self._pool.submit(self._run, job_id, fn)
+        return job_id
 
     def startup(self) -> int:
         """孤儿恢复：把遗留的 running/queued 行标 failed(interrupted)；返回恢复条数。
@@ -94,10 +144,23 @@ class JobRunner:
 
     def set_phase(self, job_id: str, phase: str) -> None:
         self._store.update(job_id, phase=phase)
+        self._emit(
+            "job.phase",
+            {"job_id": job_id, "kind": self._kind_of(job_id), "status": "running", "phase": phase},
+        )
 
     def update_result(self, job_id: str, result: Any) -> None:
         """running 期部分结果写回（渐进 job：流式搜索逐批合并，轮询方可见 partial）。"""
         self._store.update(job_id, result=result)
+        self._emit(
+            "job.partial",
+            {
+                "job_id": job_id,
+                "kind": self._kind_of(job_id),
+                "status": "running",
+                "result_summary": _summarize_result(result),
+            },
+        )
 
     # ---- 协作式取消（2026-11-18 集成轮）----
 
@@ -113,8 +176,18 @@ class JobRunner:
             return False
         with self._cancels_lock:
             self._cancels.setdefault(job_id, threading.Event()).set()
+        phase = "取消中（于检查点生效）"
         if job.get("status") == "running":
-            self._store.update(job_id, phase="取消中（于检查点生效）")
+            self._store.update(job_id, phase=phase)
+        self._emit(
+            "job.cancelled",
+            {
+                "job_id": job_id,
+                "kind": str(job.get("kind") or ""),
+                "status": str(job.get("status") or "running"),
+                "phase": phase,
+            },
+        )
         return True
 
     def is_cancelled(self, job_id: str) -> bool:
@@ -139,6 +212,10 @@ class JobRunner:
         """
         try:
             self._store.update(job_id, status="running", started=now_iso())
+            self._emit(
+                "job.started",
+                {"job_id": job_id, "kind": self._kind_of(job_id), "status": "running"},
+            )
             result = fn(job_id)
         except JobFailure as exc:
             fields: dict[str, Any] = {"error": sanitize_error(str(exc))}
@@ -153,10 +230,18 @@ class JobRunner:
         finally:
             with self._cancels_lock:
                 self._cancels.pop(job_id, None)  # 旗标随终态清理（防字典缓涨）
+                self._kinds.pop(job_id, None)
 
     def _settle(self, job_id: str, status: str, **fields: Any) -> None:
         """终态落盘；jobs.jsonl 已不可写时放弃（终态无处落，不炸 worker）。"""
+        kind = self._kind_of(job_id)
         try:
             self._store.update(job_id, status=status, finished=now_iso(), **fields)
         except Exception:
-            pass
+            return
+        payload: dict[str, Any] = {"job_id": job_id, "kind": kind, "status": status}
+        if "result" in fields and fields["result"] is not None:
+            payload["result_summary"] = _summarize_result(fields["result"])
+        if "error" in fields and fields["error"]:
+            payload["error"] = fields["error"]
+        self._emit(f"job.{status}", payload)

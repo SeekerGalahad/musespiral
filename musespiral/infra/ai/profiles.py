@@ -165,6 +165,15 @@ TASKS: tuple[str, ...] = (
     # 重生成同一纪律）。
     "prompt_compose",
     "prompt_refine",
+    # ── Wave 4 / B5 多 Agent 对抗式编审委员会（2026-12-03，正典=musespiral-AB演进-03 §3.2/§6.1）：
+    # 29 键 → 32 键——事实核查员 / 逻辑唱反调者 / 文风与去 AI 味编辑，均走 chat_policed(cache=False)。
+    "editorial_factcheck",
+    "editorial_logic",
+    "editorial_style",
+    # ── Wave 5 / B6 多模态扇出与受众反馈回流（2026-12-03，正典=musespiral-AB演进-03 §4/§6.1）：
+    # 32 键 → 34 键——xhs_deck_outline（小红书图卡 AI 拆解）与 feedback_cluster（受众反馈聚类）。
+    "xhs_deck_outline",
+    "feedback_cluster",
     # G1 评审修正（2026-11-17，组合批评审点 1）：media 生成（image_generate）
     # **不进 TASKS**——media 走 /images/generations 不经 chat()，进 TASKS 会导致
     # ai check 用 chat 端点探测图像任务（check.run_check 逐 TASKS 键发 chat 请求）

@@ -22,16 +22,28 @@ from ..editor_actions import (  # E-3 编辑器 AI 微操作（§3.11）+ G-T1 G
     _action_editor_ghost,
     _action_insert_media,
 )
-from ..quality_actions import (  # P1 双件（契约 §3.26）：质量循环 job + 标题 A/B
+from ..feedback_actions import _action_feedback_import  # Wave 5 B6-3：受众反馈导入反哺 #insight
+from ..quality_actions import (  # P1 双件（契约 §3.26）+ B5 编审委员会（2026-12-03）
+    _action_editorial_resolve,
+    _action_editorial_review,
     _action_quality_loop,
     _action_title_ab,
 )
 from ..version_actions import _action_article_restore  # E-6 版本恢复（2026-11-19，契约 §3.17）
+from ..video_actions import (  # Wave 5 B6-2：讲解视频合成与显式绑定
+    _action_video_attach,
+    _action_video_render,
+)
 from ..visual_actions import (  # Phase C F70-F74：/api/visual 族四动作
     _action_visual_export,
     _action_visual_preset,
     _action_visual_render,
     _action_visual_save,
+)
+from ..xhs_deck_actions import (  # Wave 5 B6-1：小红书 3:4 多页图卡批产与单卡重绘
+    _action_xhs_deck_build,
+    _action_xhs_deck_render,
+    _action_xhs_deck_render_slide,
 )
 from ..security import _StudioContext
 
@@ -54,4 +66,12 @@ ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = 
     "/api/action/insert_media": _action_insert_media,
     "/api/action/quality_loop": _action_quality_loop,  # P1-A 2026-11-23：质量循环（check→AI 修复→再 check，job）
     "/api/action/title_ab": _action_title_ab,  # P1-B 2026-11-23：标题 A/B 三风格（generate 同步 / apply 写回）
+    "/api/action/editorial_review": _action_editorial_review,  # Wave 4 B5：三角色并行对抗式编审（job editorial_review）
+    "/api/editorial/resolve": _action_editorial_resolve,  # Wave 4 B5：单条批注人工裁决落盘（同步）
+    "/api/xhs_deck/build": _action_xhs_deck_build,  # Wave 5 B6-1：小红书 3:4 图卡大纲生成/保存
+    "/api/xhs_deck/render": _action_xhs_deck_render,  # Wave 5 B6-1：小红书 3:4 全套图卡批量渲染（job xhs_deck_render）
+    "/api/xhs_deck/render_slide": _action_xhs_deck_render_slide,  # Wave 5 B6-1：小红书单卡重绘（同步）
+    "/api/action/video_render": _action_video_render,  # Wave 5 B6-2：确定性讲解视频合成（job video_render）
+    "/api/video/attach": _action_video_attach,  # Wave 5 B6-2：显式确认绑定文章视频（frontmatter.media）
+    "/api/feedback/import": _action_feedback_import,  # Wave 5 B6-3：受众评论/弹幕导入反哺 #insight
 }

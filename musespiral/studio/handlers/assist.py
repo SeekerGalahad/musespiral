@@ -7,6 +7,7 @@ cover（P3 封面工坊，契约 §3.2-1）/ refine（M4 F57 加工 M0：预览�
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Callable
 
 from ..security import (
@@ -63,6 +64,27 @@ def _action_cover(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(write_back, bool):
             raise _HttpError(400, "write_back 必须是布尔值")
         kwargs["write_back"] = write_back
+    crop = data.get("crop")
+    if crop is not None:
+        eff_route = kwargs.get("route", "title-card")
+        if eff_route != "from-image":
+            raise _HttpError(400, "crop 参数仅支持 from-image 路线")
+        if not isinstance(crop, dict):
+            raise _HttpError(400, "crop 必须是包含 x/y/w/h 的对象")
+        vals: list[float] = []
+        for k in ("x", "y", "w", "h"):
+            v = crop.get(k)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                raise _HttpError(400, f"crop.{k} 必须是有限数值")
+            vals.append(float(v))
+        cx, cy, cw, ch = vals
+        if not (0.0 <= cx < 1.0) or not (0.0 <= cy < 1.0):
+            raise _HttpError(400, "crop.x 和 crop.y 必须在 [0, 1) 范围内")
+        if not (0.05 <= cw <= 1.0) or not (0.05 <= ch <= 1.0):
+            raise _HttpError(400, "crop.w 和 crop.h 必须在 [0.05, 1] 范围内")
+        if cx + cw > 1.0005 or cy + ch > 1.0005:
+            raise _HttpError(400, "crop 区域超出源图边界（x+w 与 y+h 不得超过 1）")
+        kwargs["crop"] = (cx, cy, cw, ch)
     try:
         out = cover_service.generate_cover(article_path, **kwargs)
     except Exception as exc:  # 未知平台/zhihu 无规格/源图缺失等 → 可读错误

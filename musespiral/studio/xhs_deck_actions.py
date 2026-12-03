@@ -1,0 +1,180 @@
+"""Studio 小红书 3:4 多页图卡 Deck 端点处理器（B6-1，L3 Presentation）。
+
+路由映射（由 Wave 5 集成者登记至 studio/routing.py & studio/actions.py）：
+  - GET  /api/xhs_deck              → _xhs_deck_payload
+  - POST /api/xhs_deck/build        → _action_xhs_deck_build
+  - POST /api/xhs_deck/render       → _action_xhs_deck_render (异步 job kind=xhs_deck_render)
+  - POST /api/xhs_deck/render_slide → _action_xhs_deck_render_slide (同步单卡重绘)
+"""
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import quote
+
+from ..services import xhs_deck_service
+from .security import (
+    _HttpError,
+    _StudioContext,
+    _error_payload,
+    _rel,
+    _require_str,
+    _resolve_file,
+)
+
+
+def _first(query: dict[str, list[str]], key: str) -> str:
+    vals = query.get(key)
+    return vals[0] if vals else ""
+
+
+def _enrich_slides_for_ui(
+    ctx: _StudioContext,
+    article_path: Any,
+    deck_data: dict[str, Any],
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for slide in deck_data.get("slides") or []:
+        sid = str(slide.get("slide_id") or "")
+        png = xhs_deck_service.slide_png_path(article_path, sid)
+        version = int(slide.get("version") or 1)
+        item = dict(slide)
+        if png.is_file():
+            rel_png = _rel(ctx.root, png)
+            item["png_exists"] = True
+            item["png_path"] = rel_png
+            item["png_url"] = f"/api/file?path={quote(rel_png)}&v={version}"
+        else:
+            item["png_exists"] = False
+            item["png_path"] = None
+            item["png_url"] = None
+        out.append(item)
+    return out
+
+
+def _xhs_deck_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
+    """GET /api/xhs_deck?article=<rel>：读取 `<stem>.xhs_deck/deck.json` 与各卡图 URL/版本号。"""
+    article_rel = (_first(query, "article") or _first(query, "path") or "").strip()
+    if not article_rel:
+        raise _HttpError(400, "缺少必填查询参数 article")
+    article_path = _resolve_file(ctx.root, article_rel)
+    deck_data = xhs_deck_service.load_deck(article_path)
+    if deck_data is None:
+        return {
+            "ok": True,
+            "exists": False,
+            "article": _rel(ctx.root, article_path),
+            "deck": None,
+            "slides": [],
+        }
+    return {
+        "ok": True,
+        "exists": True,
+        "article": _rel(ctx.root, article_path),
+        "deck": deck_data,
+        "slides": _enrich_slides_for_ui(ctx, article_path, deck_data),
+    }
+
+
+def _action_xhs_deck_build(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/xhs_deck/build {article, mode?, theme?, ratio?, brand?, slides?}。"""
+    article_rel = _require_str(data, "article")
+    article_path = _resolve_file(ctx.root, article_rel)
+    mode = str(data.get("mode") or "deterministic").strip().lower()
+    if mode not in ("deterministic", "ai"):
+        raise _HttpError(400, "mode 必须是 deterministic 或 ai")
+    theme = str(data.get("theme") or "lapis").strip() or "lapis"
+    ratio = str(data.get("ratio") or "3:4").strip() or "3:4"
+    brand = data.get("brand")
+    if brand is not None and not isinstance(brand, dict):
+        raise _HttpError(400, "brand 必须是 JSON 对象")
+    slides = data.get("slides")
+    if slides is not None and not isinstance(slides, list):
+        raise _HttpError(400, "slides 必须是数组")
+
+    try:
+        res = xhs_deck_service.build_deck(
+            article_path,
+            mode=mode,
+            theme=theme,
+            ratio=ratio,
+            brand=brand,
+            slides=slides,
+            article_rel=_rel(ctx.root, article_path),
+        )
+    except ValueError as exc:
+        raise _HttpError(400, str(exc)) from None
+    except OSError as exc:
+        return _error_payload(exc, ctx.root)
+
+    deck_data = res["deck"]
+    out: dict[str, Any] = {
+        "ok": True,
+        "mode": res["mode"],
+        "deck": deck_data,
+        "slides": _enrich_slides_for_ui(ctx, article_path, deck_data),
+    }
+    if res.get("fallback_reason"):
+        out["fallback_reason"] = res["fallback_reason"]
+    return out
+
+
+def _action_xhs_deck_render(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/xhs_deck/render {article} → 异步 job (kind=xhs_deck_render)。"""
+    from .actions import _submit
+
+    article_rel = _require_str(data, "article")
+    article_path = _resolve_file(ctx.root, article_rel)
+    if xhs_deck_service.is_rendering(article_path):
+        raise _HttpError(409, "该文章正在渲染小红书图卡，请稍候")
+
+    def _body(_job_id: str) -> dict[str, Any]:
+        res = xhs_deck_service.render_deck(article_path)
+        return {
+            "renderer": res["renderer"],
+            "slides_total": res["slides_total"],
+            "rendered_n": res["rendered_n"],
+            "overflow_warnings": res["overflow_warnings"],
+            "slides_dir": _rel(ctx.root, xhs_deck_service.slides_dir(article_path)),
+        }
+
+    return _submit(ctx, "xhs_deck_render", {"article": article_rel}, _body)
+
+
+def _action_xhs_deck_render_slide(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/xhs_deck/render_slide {article, slide_id, updates?} → 同步单卡重绘。"""
+    article_rel = _require_str(data, "article")
+    article_path = _resolve_file(ctx.root, article_rel)
+    slide_id = _require_str(data, "slide_id")
+    updates = data.get("updates")
+    if updates is not None and not isinstance(updates, dict):
+        raise _HttpError(400, "updates 必须是 JSON 对象")
+
+    try:
+        res = xhs_deck_service.render_single_slide(
+            article_path, slide_id, updates=updates
+        )
+    except xhs_deck_service.DeckBusyError as exc:
+        raise _HttpError(409, str(exc)) from None
+    except (ValueError, FileNotFoundError) as exc:
+        raise _HttpError(400, str(exc)) from None
+    except OSError as exc:
+        return _error_payload(exc, ctx.root)
+
+    rel_png = _rel(ctx.root, xhs_deck_service.slide_png_path(article_path, slide_id))
+    return {
+        "ok": True,
+        "slide_id": res["slide_id"],
+        "version": res["version"],
+        "overflow_warn": res["overflow_warn"],
+        "renderer": res["renderer"],
+        "png_path": rel_png,
+        "png_url": f"/api/file?path={quote(rel_png)}&v={res['version']}",
+    }
+
+
+__all__ = [
+    "_action_xhs_deck_build",
+    "_action_xhs_deck_render",
+    "_action_xhs_deck_render_slide",
+    "_xhs_deck_payload",
+]

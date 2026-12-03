@@ -390,14 +390,15 @@ def test_contract_lock_membership() -> None:
     # 闭环收口 C2（2026-12-01，闭环收口功能与后端设计 §10.1）：+1 POST（edit_image，99→100）
     # +1 GET（media/preview/tree，59→60）
     # 闭环收口 C3（2026-12-01，同上 §10.1）：+1 POST（article/apply 应用改写稿，100→101）
-    assert len(CONTRACT_GET_EXACT) == 60 and len(CONTRACT_POST_EXACT) == 101
+    # Wave 1（2026-12-03）：+1 GET（/api/events SSE，60→61）+1 POST（/api/action/media_cancel，101→102）
+    assert len(CONTRACT_GET_EXACT) == 65 and len(CONTRACT_POST_EXACT) == 110
 
 
 def test_job_kind_and_provenance_op_registered() -> None:
     from musespiral.core.materials import model
     from musespiral.jobs.store import KINDS
 
-    assert "localbook_fetch" in KINDS and len(KINDS) == 21
+    assert "localbook_fetch" in KINDS and len(KINDS) == 24
     assert "adopt" in model.PROVENANCE_OPS
     # 单链豁免真的生效（原始 text 携带单条 adopt 链可通过校验）
     row = model.make_material(

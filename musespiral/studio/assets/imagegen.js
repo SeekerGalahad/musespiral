@@ -1,6 +1,4 @@
-/*! 生成面板共享块（闭环收口 C4/C5）。MG.mount(el,opts)=内嵌；MG.mountDrawer(opts)=380px 抽屉。不得引用 @view 块的函数；
- * 采纳后动作经 opts.onAdopt。同容器同 context+promptId=复用（在途保留）；换上下文把旧实例收池（PD）。
- * opts:{context,promptId?,values?,size?,profile?,platform?,slim?,onGen?,onAdopt?,onClose?} */
+/*! 生成面板共享块（C4/C5）。MG.mount(el,opts)/MG.mountDrawer(opts)。*/
 (function(){
 'use strict';
 var MG=window.MG=window.MG||{};
@@ -9,6 +7,7 @@ var CTX={material:'素材库',prompts:'提示词',compose:'创作台',editor:'�
 var KEY={compose:'存入并插入正文',editor:'存入并插入正文',cover:'存入并设为封面'},LIB={material:1,prompts:1};   // LIB=采纳条是终点的上下文：可再采纳一次 / 存为提示词
 var GEN='/api/action/generate_image',EDI='/api/action/edit_image';
 var uid=0,PD={};
+function mkRid(){var o='',h='0123456789abcdef',i=0;for(;i<16;i++)o+=h[Math.floor(Math.random()*16)];return o;}
 function shell(s){
 var u=s.uid;
 return `<div class="drawer-head"><b data-mg="ttl">生成图片</b><button class="btn btn-ghost btn-icon" data-mg="close" aria-label="关闭生成面板">${I('close')}</button></div>
@@ -23,7 +22,7 @@ return `<div class="drawer-head"><b data-mg="ttl">生成图片</b><button class=
 <div class="action-row"><button class="btn btn-primary" data-mg="gen">生成</button><button class="btn" data-mg="cancel" hidden>取消</button></div></div>
 <div class="mg-sect"><p class="badge fail mg-note" data-mg="fail" role="alert" hidden></p><div data-mg="stage"></div><p class="action-hint" data-mg="cnote" hidden></p><div data-mg="strip"></div>
 <div class="action-row" data-mg="erow" hidden><input class="input" data-mg="ins" aria-label="修图指令" placeholder="例：把背景换成暖色调极简桌面 / 去掉左下角文字 / 换成水彩风"><button class="btn" data-mg="edit">修图 ↗</button></div>
-<p class="action-hint" data-mg="enote" hidden>用一句话描述要改什么；不支持涂抹、选区与滤镜。将发起 1 次修图（约 ¥0.2–0.35）；不自动重试，取消或关闭同样计费</p></div>
+<p class="action-hint" data-mg="enote" hidden>描述要改什么；不支持涂抹、选区与滤镜。将发起 1 次修图（约 ¥0.2–0.35）；取消或关闭同样计费</p></div>
 <div class="mg-adopt" data-mg="adopt" hidden><label class="field">标题<input class="input" data-mg="title" maxlength="80"></label>
 <label class="field">集合<i class="mg-dot" data-mg="dot" hidden></i><select class="input" data-mg="coll"></select></label>
 <div class="action-row" data-mg="newc" hidden><input class="input" data-mg="ncn" maxlength="24" aria-label="新集合名称" placeholder="新集合名称（≤24 字）"><span class="chips" data-mg="ncd"></span></div>
@@ -65,7 +64,7 @@ profs(s);
 var w=q('warn');
 w.hidden=s.profOK||!s.setTried;
 w.innerHTML=state.settings?'先去设置里配置媒体档案 <a href="#settings">去设置</a>':'媒体档案读取失败，请刷新页面重试';
-q('gen').disabled=!s.profOK||busy;q('edit').disabled=busy;q('cancel').hidden=d!=='gen';
+q('gen').disabled=!s.profOK||busy;q('edit').disabled=busy;q('cancel').hidden=!(d==='gen'||d==='edit');
 var sz=q('size').selectedOptions[0],lab=sz?sz.textContent:'';
 q('fsum').textContent='参数：'+lab+' · '+(s.profile||'默认档案');
 var B='<span class="badge queued">';q('ctx').innerHTML=B+E(CTX[s.ctx]||s.ctx)+'</span>'+B+'画幅 '+lab+'</span>'+(s.ctx==='cover'?B+E(coverSpec(s.platform).t)+'</span>':'');
@@ -87,13 +86,15 @@ mgColl(s);mgTags(s);
 }
 
 // ── 动作 ──
-// 在途请求用代际 s.n 作废（取消/关闭只推进代际：响应被丢弃，服务端照常完成）
+// 在途请求用代际 s.n 作废（取消走 /api/action/media_cancel 中断服务端并回报 billing_status）
 function run(s,path,body,ok){
-var n=++s.n,t0=Date.now();paint(s);
+var n=++s.n,t0=Date.now();
+if((path===GEN||path===EDI)&&!body.request_id){var rid=mkRid();body.request_id=rid;s.rid=rid;}
+paint(s);
 postJSON(path,body).then(function(d){
-if(n!==s.n)return;ok(d,((Date.now()-t0)/1000).toFixed(1));paint(s);
+if(n!==s.n)return;s.rid='';ok(d,((Date.now()-t0)/1000).toFixed(1));paint(s);
 },function(e){
-if(n!==s.n)return;s.st='fail';s.err=e.message||'请求失败';s.last={path:path,body:body};paint(s);
+if(n!==s.n)return;s.rid='';s.st='fail';s.err=e.message||'请求失败';s.last={path:path,body:body};paint(s);
 });
 }
 // 调用点钩子：其失败单独提示
@@ -134,7 +135,7 @@ if(n!==s.tn)return;s.tb=0;s.treeFail='';
 var L=d.nodes||[];if(!L.some(function(x){return x.preview_id===s.cur;}))L.unshift(node(s));s.nodes=L;paint(s);
 }).catch(function(){if(n!==s.tn)return;s.tb=0;s.treeFail='版本列表暂时不可用，主图仍可采纳';paint(s);});
 }
-// 存为提示词（设计 §四「存为新提示词」）：采纳前读旁车；采纳后旁车已删，带 material_id 由服务端按素材 meta 回填
+// 存为提示词：采纳前读旁车；采纳后带 material_id 回填
 function tolib(s){
 var n=node(s);if(!n||s.tl)return;
 s.tl=1;paint(s);
@@ -145,11 +146,10 @@ toast(r.existing?'已在提示词库里：'+(r.title||r.id):'已存为提示词�
 }
 function adopt(s){
 var n=node(s),t=s.q('title').value.trim();
-if(!n||s.ad)return;   // 在途守卫（连点只发一次）；已采纳节点=再采纳一次：服务端回放首结果、按本次入参重做副作用
+if(!n||s.ad)return;
 var b={preview_id:n.preview_id,confirm:true,enabled:s.on};
 if(t)b.title=t.slice(0,80);
 if(s.tags.length)b.tags=s.tags;
-// 新建走 collection_name（未选色不发 color）；既有走 id；二者互斥
 if(s.coll==='__new'){var nn=s.q('ncn').value.trim();if(!nn){toast('请先填写新集合的名称',WN);return s.q('ncn').focus();}b.collection_name=nn;if(s.nc.color)b.collection_color=s.nc.color;}
 else if(s.coll)b.collection_id=s.coll;
 s.ad=1;paint(s);
@@ -227,7 +227,16 @@ var q=s.q;
 var ACT={
 gen:function(){gen(s);},key:function(){adopt(s);},tolib:function(){tolib(s);},close:function(){close(s);},expand:function(){focus(s);},
 edit:function(){edit(s,q('ins').value.trim());},retry:function(){s.last&&(s.last.path===EDI?edit(s,s.last.body.prompt):gen(s));},
-cancel:function(){s.n++;idle(s);paint(s);},
+cancel:function(){
+var rid=s.rid;s.rid='';s.n++;idle(s);paint(s);
+if(rid){
+postJSON('/api/action/media_cancel',{confirm:true,request_id:rid}).then(function(r){
+var bs=r&&r.billing_status?('（计费状态：'+r.billing_status+'）'):'';
+var msg=(r&&r.message?r.message:'已取消')+bs;
+toast(msg,r&&r.billing_status==='not_billed'?OK:WN);
+}).catch(function(e){toast('取消请求失败：'+((e&&e.message)||e),WN);});
+}
+},
 add:function(){q('ins').focus();},swap:function(){el.classList.remove('mg--slim');q('fold').open=true;q('profile').focus();},
 pick:function(){s.pick=!s.pick;q('pbox').hidden=!s.pick;if(s.pick){loadPick(s);q('pq').focus();}},
 pit:function(t){usePrompt(s,t.getAttribute('data-v'));},node:function(t){pickNode(s,+t.getAttribute('data-i'),false);},

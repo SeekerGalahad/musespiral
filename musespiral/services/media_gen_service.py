@@ -42,24 +42,34 @@ from __future__ import annotations
 
 import collections
 import hashlib
+import inspect
 import io
 import json
+import logging
+import os
 import re
 import secrets
+import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from ..core.materials import model
 from ..infra import media_store
 from ..infra.media_gen import (
+    CancelHandle,
+    MediaGenCancelledError,
     MediaGenError,
+    billing_for_stage,
     edit_image as _edit_image,
     generate_image as _generate_image,
     verify_connection as _verify_connection,
 )
 from ..jobs.store import now_iso as _now_iso
 from . import materials_service
+
+logger = logging.getLogger(__name__)
 
 # 虚拟血统源（AI 生成物无上游素材；from_id 非素材 id 的显式标记）
 GEN_FROM_ID = "ai"
@@ -68,6 +78,11 @@ GEN_SOURCE_ID = "ai_gen"
 # 预览目录（服务端临时文件，A-2；素材文件不进 articles root 纪律同款——
 # 预览不是素材，不进 materials/files）
 PREVIEW_TTL_HOURS = 24.0
+# 已采纳版本树磁盘持久化策略（A1.3，与未采纳 24h GC 解耦）
+ADOPTED_TREE_TTL_DAYS = 30.0
+ADOPTED_TREE_MAX = 512
+TREE_INDEX_FILENAME = "tree_index.json"
+TREE_INDEX_SCHEMA_VERSION = 1
 # preview_id 形状（16 位小写 hex；URL 面的穿越/形状门共用）
 _PREVIEW_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 # 素材 id 形状（12 位小写 hex，core/materials/model.make_material_id）：修图父节点与
@@ -95,6 +110,7 @@ def _gc_stale_previews() -> int:
 
     「拒绝时删」（A-2）的落地形态——单人本地无拒绝端点（refine「放弃不
     调 API」同款），陈旧文件由下一次生成顺带清理；失败静默（GC 不阻断主流程）。
+    A1.3：显式跳过 `tree_index.json` 及其原子临时文件/坏文件备份。
     """
     removed = 0
     cutoff = time.time() - PREVIEW_TTL_HOURS * 3600
@@ -103,6 +119,13 @@ def _gc_stale_previews() -> int:
     except OSError:
         return 0
     for path in entries:
+        name = path.name
+        if (
+            name == TREE_INDEX_FILENAME
+            or name.startswith(".tree_index.")
+            or name.startswith(f"{TREE_INDEX_FILENAME}.corrupt.")
+        ):
+            continue
         try:
             if path.is_file() and path.stat().st_mtime < cutoff:
                 path.unlink(missing_ok=True)
@@ -110,6 +133,79 @@ def _gc_stale_previews() -> int:
         except OSError:
             continue
     return removed
+
+
+def _publish_event(event_type: str, payload: dict[str, Any]) -> None:
+    """向 Tier B2 SSE 事件总线发布事件（Q4：调用方须在原子落盘/清理与释锁之后调用）。
+
+    若 `infra.events` 尚未加载或发布失败，静默跳过，绝不阻断主流程。
+    """
+    try:
+        from ..infra import events as _events
+
+        bus_fn = getattr(_events, "default_bus", None)
+        if callable(bus_fn):
+            bus_fn().publish(event_type, payload)
+    except Exception:  # noqa: BLE001 - 观测面不阻断主事务
+        pass
+
+
+# ── 在途生图/修图取消注册表（A1.4）──────────────────────────────────────
+
+_INFLIGHT_LOCK = threading.Lock()
+_INFLIGHT: dict[str, dict[str, Any]] = {}
+
+
+def _call_with_cancel_handle(fn: Any, handle: CancelHandle, **kwargs: Any) -> Any:
+    """调用 _generate_image/_edit_image：目标接受 cancel_handle 或 **kwargs 时透传。"""
+    try:
+        sig = inspect.signature(fn)
+        params = sig.parameters
+        accepts = "cancel_handle" in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+    except (TypeError, ValueError):
+        accepts = False
+    if accepts:
+        kwargs["cancel_handle"] = handle
+    return fn(**kwargs)
+
+
+def cancel_inflight(request_id: str) -> dict[str, Any]:
+    """中断在途生图/修图请求并明确返回计费状态（A1.4；重复取消幂等）。"""
+    if not isinstance(request_id, str) or not _PREVIEW_ID_RE.match(request_id):
+        raise MediaGenServiceError(f"request_id 必须是 16 位 hex: {request_id!r}")
+    with _INFLIGHT_LOCK:
+        entry = _INFLIGHT.get(request_id)
+    if entry is None:
+        return {
+            "ok": True,
+            "request_id": request_id,
+            "cancelled": False,
+            "stage": "finished_or_unknown",
+            "billing_status": "unknown",
+            "message": "该请求已结束或不存在",
+        }
+    handle: CancelHandle = entry["handle"]
+    first_cancel, stage = handle.cancel()
+    billing_status, message = billing_for_stage(stage)
+    if first_cancel:
+        _publish_event(
+            "media.cancelled",
+            {
+                "request_id": request_id,
+                "stage": stage,
+                "billing_status": billing_status,
+            },
+        )
+    return {
+        "ok": True,
+        "request_id": request_id,
+        "cancelled": True,
+        "stage": stage,
+        "billing_status": billing_status,
+        "message": message,
+    }
 
 
 # ── 预览（生成→服务端临时文件+预览 URL；零落 materials）──────────────
@@ -131,6 +227,7 @@ def preview(
     parent_material_id: str = "",
     edit_instruction: str = "",
     aspect_ratio: str | None = None,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """生成一张预览图 → `{preview_id, url, width, height, bytes, format,
     model, provider}`。
@@ -161,23 +258,44 @@ def preview(
     """
     if not isinstance(prompt, str) or not prompt.strip():
         raise MediaGenServiceError("prompt 必须是非空字符串")
+    if request_id is not None and request_id != "":
+        if not isinstance(request_id, str) or not _PREVIEW_ID_RE.match(request_id):
+            raise MediaGenServiceError(f"request_id 必须是 16 位 hex: {request_id!r}")
+        rid = request_id
+    else:
+        rid = secrets.token_hex(8)
     op_name, parent_preview_id, parent_material_id = _validate_edit_params(
         op, parent_preview_id, parent_material_id
     )
     root_preview_id = ""
-    if op_name == "edit":
-        image, image_format, root_preview_id = _read_edit_source(
-            parent_preview_id, parent_material_id
-        )
-        result = _edit_image(
-            prompt=prompt.strip(), image=image, image_format=image_format,
-            aspect_ratio=aspect_ratio, seed=seed, profile=profile, opener=opener,
-        )
-    else:
-        result = _generate_image(
-            prompt=prompt, size=size, seed=seed, params=params,
-            profile=profile, opener=opener,
-        )
+    handle = CancelHandle()
+    with _INFLIGHT_LOCK:
+        _INFLIGHT[rid] = {"handle": handle, "op": op_name, "started_at": _now_iso()}
+    try:
+        if op_name == "edit":
+            image, image_format, root_preview_id = _read_edit_source(
+                parent_preview_id, parent_material_id
+            )
+            handle.raise_if_cancelled()
+            result = _call_with_cancel_handle(
+                _edit_image,
+                handle,
+                prompt=prompt.strip(), image=image, image_format=image_format,
+                aspect_ratio=aspect_ratio, seed=seed, profile=profile, opener=opener,
+            )
+        else:
+            handle.raise_if_cancelled()
+            result = _call_with_cancel_handle(
+                _generate_image,
+                handle,
+                prompt=prompt, size=size, seed=seed, params=params,
+                profile=profile, opener=opener,
+            )
+        # 被取消时绝不写预览文件、绝不增加 stats.previewed（A1.4 Q4）
+        handle.raise_if_cancelled()
+    finally:
+        with _INFLIGHT_LOCK:
+            _INFLIGHT.pop(rid, None)
     data = result["data"]
     info = media_store.inspect_image(data)  # 8MiB 门/魔数/Pillow verify 复检
     preview_id = secrets.token_hex(8)
@@ -233,6 +351,17 @@ def preview(
     # 修图不计（§7.3：prompt_id/values 在修图里只作溯源，指令不是该记录渲染出来的）。
     if values is not None and op_name != "edit":
         _bump_prompt_stat(prompt_id, "previewed", version=prompt_version)
+    _publish_event(
+        "media.tree_updated",
+        {
+            "root_preview_id": root_preview_id or preview_id,
+            "preview_id": preview_id,
+            "parent_preview_id": parent_preview_id,
+            "material_id": "",
+            "op": op_name,
+            "action": "edit" if op_name == "edit" else "generate",
+        },
+    )
     out = {
         "preview_id": preview_id,
         "url": f"/api/media/preview?id={preview_id}",
@@ -439,17 +568,164 @@ def _png_bytes_with_text(data: bytes, meta: dict[str, str]) -> bytes:
 _ADOPT_LOCK = threading.Lock()
 _ADOPTED_MAX = 64
 _adopted: "collections.OrderedDict[str, dict[str, Any]]" = collections.OrderedDict()
-# 已采纳节点的树位置（闭环收口 C2 §7.3）：采纳即删旁车（§2.2-2），已采纳节点要在
-# 版本树里以 adopted=true + material_id 呈现，只能靠进程内记下 {根, 父, 旁车 mtime}
-# （与 _adopted 同锁、同上限）。不变量：_ADOPTED_TREE 的每个键都在 _adopted 里——
-# 树位置在 adopt **落库成功之后**才登记（评审修正 2026-12-01：落库失败/旁车孤立时
-# 预览同样被删，先登记会留下没有采纳对应的孤儿，查树即崩）。版本树是会话便利不是
-# 资产：进程重启后已采纳节点从树里消失，未采纳节点仍在（旁车在盘上）。
+# 已采纳节点的树位置（A1.3 磁盘持久化）：唯一权威为 `preview_dir()/tree_index.json`
+# （30 天 TTL、512 LRU），内存 `_ADOPTED_TREE` 为其受 `_ADOPT_LOCK` 保护的同步镜像，
+# 路径变化自动重载（兼容测试 monkeypatch MUSESPIRAL_HOME）。
 _ADOPTED_TREE: "collections.OrderedDict[str, dict[str, Any]]" = collections.OrderedDict()
+_TREE_CACHE_PATH: Path | None = None
+
+
+def _tree_index_path() -> Path:
+    """已采纳版本树索引路径 `~/.musespiral/media_preview/tree_index.json`。"""
+    return Path(preview_dir()) / TREE_INDEX_FILENAME
+
+
+def _quarantine_corrupt_tree_index(target: Path) -> None:
+    """坏文件宽容（A1.3）：JSON 损坏时重命名为 `.corrupt.<ts>` 并以空索引继续。"""
+    corrupt = target.parent / f"{TREE_INDEX_FILENAME}.corrupt.{int(time.time())}"
+    try:
+        os.replace(target, corrupt)
+    except OSError:
+        pass
+
+
+def _normalize_tree_node(preview_id: str, raw: dict[str, Any]) -> dict[str, Any] | None:
+    """将磁盘或内存节点归一为完整内部表示（同时保留 root_preview_id 与 root 别名）。"""
+    root_pid = str(raw.get("root_preview_id") or raw.get("root") or preview_id)
+    if not _PREVIEW_ID_RE.match(root_pid):
+        root_pid = preview_id
+    try:
+        mtime = float(raw.get("mtime") or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if mtime <= 0.0:
+        return None
+    return {
+        "preview_id": preview_id,
+        "root_preview_id": root_pid,
+        "root": root_pid,
+        "parent_preview_id": str(raw.get("parent_preview_id") or ""),
+        "parent_material_id": str(raw.get("parent_material_id") or ""),
+        "op": "edit" if raw.get("op") == "edit" else "generate",
+        "edit_instruction": str(raw.get("edit_instruction") or ""),
+        "material_id": str(raw.get("material_id") or ""),
+        "mtime": mtime,
+        "adopted_at": str(raw.get("adopted_at") or ""),
+        "w": int(raw.get("w") or 0),
+        "h": int(raw.get("h") or 0),
+        "bytes": int(raw.get("bytes") or 0),
+        "created_at": str(raw.get("created_at") or ""),
+    }
+
+
+def _serialize_tree_node(node: dict[str, Any]) -> dict[str, Any]:
+    """内部树节点 → tree_index.json 落盘 Schema（不含内部 root 别名）。"""
+    return {
+        "preview_id": node["preview_id"],
+        "root_preview_id": node["root_preview_id"],
+        "parent_preview_id": node["parent_preview_id"],
+        "parent_material_id": node["parent_material_id"],
+        "op": node["op"],
+        "edit_instruction": node["edit_instruction"],
+        "material_id": node["material_id"],
+        "mtime": node["mtime"],
+        "adopted_at": node["adopted_at"],
+        "w": node["w"],
+        "h": node["h"],
+        "bytes": node["bytes"],
+        "created_at": node["created_at"],
+    }
+
+
+def _ensure_tree_loaded_locked() -> None:
+    """路径感知懒加载（调用方须已持 `_ADOPT_LOCK`）：路径变化或首次访问时从盘加载。"""
+    global _TREE_CACHE_PATH
+    target = _tree_index_path()
+    if _TREE_CACHE_PATH == target:
+        return
+    _ADOPTED_TREE.clear()
+    _TREE_CACHE_PATH = target
+    if not target.is_file():
+        return
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or not isinstance(payload.get("nodes"), dict):
+            raise ValueError("tree_index schema invalid")
+    except (OSError, json.JSONDecodeError, ValueError):
+        _quarantine_corrupt_tree_index(target)
+        return
+    cutoff = time.time() - ADOPTED_TREE_TTL_DAYS * 86400
+    items: list[tuple[str, dict[str, Any]]] = []
+    for pid, raw in payload["nodes"].items():
+        if not isinstance(pid, str) or not _PREVIEW_ID_RE.match(pid) or not isinstance(raw, dict):
+            continue
+        norm = _normalize_tree_node(pid, raw)
+        if norm is None or norm["mtime"] < cutoff:
+            continue
+        items.append((pid, norm))
+    items.sort(key=lambda kv: (kv[1]["adopted_at"], kv[1]["mtime"], kv[0]))
+    if len(items) > ADOPTED_TREE_MAX:
+        items = items[-ADOPTED_TREE_MAX:]
+    for pid, norm in items:
+        _ADOPTED_TREE[pid] = norm
+
+
+def _flush_tree_index_locked() -> None:
+    """原子落盘 `tree_index.json`（mkstemp → flush → fsync → os.replace；须持 `_ADOPT_LOCK`）。
+
+    关键不变量：落盘失败（如磁盘满）仅记 warning，绝不回滚已成功入库的素材。
+    """
+    target = _tree_index_path()
+    directory = target.parent
+    tmp_path: str | None = None
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        cutoff = time.time() - ADOPTED_TREE_TTL_DAYS * 86400
+        nodes_out: dict[str, dict[str, Any]] = {}
+        for pid, node in _ADOPTED_TREE.items():
+            if node.get("mtime", 0.0) >= cutoff:
+                nodes_out[pid] = _serialize_tree_node(node)
+        doc = {
+            "schema_version": TREE_INDEX_SCHEMA_VERSION,
+            "updated_at": _now_iso(),
+            "nodes": nodes_out,
+        }
+        fd, tmp_path = tempfile.mkstemp(
+            dir=str(directory), prefix=".tree_index.", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(doc, fh, ensure_ascii=False, indent=2)
+                fh.flush()
+                os.fsync(fh.fileno())
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+        os.replace(tmp_path, target)
+        tmp_path = None
+    except OSError as err:
+        logger.warning("tree_index.json 落盘失败（不回滚素材）: %s", err)
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def reset_tree_cache() -> None:
+    """清空内存树缓存与路径标记（用于测试模拟进程重启）。"""
+    global _TREE_CACHE_PATH
+    with _ADOPT_LOCK:
+        _adopted.clear()
+        _ADOPTED_TREE.clear()
+        _TREE_CACHE_PATH = None
 
 
 def _tree_position(preview_id: str) -> dict[str, Any] | None:
-    """读一个预览在版本树里的位置 {root, parent_*, mtime}（旁车不在/损坏 → None）。
+    """读一个预览在版本树里的位置 {root_preview_id, parent_*, op, ...}（旁车不在/损坏 → None）。
 
     旁车随采纳删除，所以 adopt 在落库**之前**读、成功**之后**才登记。"""
     path = preview_dir() / f"{preview_id}.json"
@@ -460,19 +736,51 @@ def _tree_position(preview_id: str) -> dict[str, Any] | None:
         return None
     if not isinstance(sidecar, dict):
         return None
+    root_pid = str(sidecar.get("root_preview_id") or preview_id)
     return {
-        "root": str(sidecar.get("root_preview_id") or preview_id),
+        "preview_id": preview_id,
+        "root_preview_id": root_pid,
+        "root": root_pid,
         "parent_preview_id": str(sidecar.get("parent_preview_id") or ""),
         "parent_material_id": str(sidecar.get("parent_material_id") or ""),
+        "op": "edit" if sidecar.get("op") == "edit" else "generate",
+        "edit_instruction": str(sidecar.get("edit_instruction") or ""),
         "mtime": mtime,
+        "w": int(sidecar.get("width") or 0),
+        "h": int(sidecar.get("height") or 0),
+        "created_at": str(sidecar.get("generated_at") or ""),
     }
 
 
-def _remember_tree_node(preview_id: str, position: dict[str, Any]) -> None:
-    """登记树位置（调用方 adopt 已持锁，且该预览已落库成功、进了 _adopted）。"""
-    _ADOPTED_TREE[preview_id] = position
-    while len(_ADOPTED_TREE) > _ADOPTED_MAX:
+def _remember_tree_node(
+    preview_id: str, position: dict[str, Any], adopted_base: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """登记树位置并原子落盘（调用方 adopt 已持锁，且该预览已落库成功）。"""
+    row = (adopted_base or {}).get("material") or {}
+    meta = (row.get("payload") or {}).get("meta") or {}
+    root_pid = str(position.get("root_preview_id") or position.get("root") or preview_id)
+    node = {
+        "preview_id": preview_id,
+        "root_preview_id": root_pid,
+        "root": root_pid,
+        "parent_preview_id": str(position.get("parent_preview_id") or ""),
+        "parent_material_id": str(position.get("parent_material_id") or ""),
+        "op": "edit" if position.get("op") == "edit" else "generate",
+        "edit_instruction": str(position.get("edit_instruction") or meta.get("edit_instruction") or ""),
+        "material_id": str((adopted_base or {}).get("id") or row.get("id") or ""),
+        "mtime": float(position.get("mtime") or time.time()),
+        "adopted_at": _now_iso(),
+        "w": int(meta.get("width") or position.get("w") or 0),
+        "h": int(meta.get("height") or position.get("h") or 0),
+        "bytes": int(meta.get("bytes") or 0),
+        "created_at": str(meta.get("generated_at") or position.get("created_at") or ""),
+    }
+    _ADOPTED_TREE.pop(preview_id, None)
+    _ADOPTED_TREE[preview_id] = node
+    while len(_ADOPTED_TREE) > ADOPTED_TREE_MAX:
         _ADOPTED_TREE.popitem(last=False)
+    _flush_tree_index_locked()
+    return node
 
 
 def adopt(
@@ -488,7 +796,7 @@ def adopt(
 ) -> dict[str, Any]:
     """采纳预览为正式素材：tEXt 标注 → 搬正 materials/files → 落库（对同一预览幂等）。
 
-    同一 `preview_id` 的重复请求（双击、重放）回首次结果：`{ok, id, material,
+    同一 `preview_id` 的重复请求（双击、重放、跨重启重放）回首次结果：`{ok, id, material,
     dedup:True, replayed:True}`——不另落素材、不再计数。形状/存在性错误与单次
     采纳同口径（`MediaGenServiceError`）。
 
@@ -505,18 +813,31 @@ def adopt(
     """
     if not isinstance(preview_id, str) or not _PREVIEW_ID_RE.match(preview_id):
         raise MediaGenServiceError(f"preview_id 形状非法（16 位 hex）: {preview_id!r}")
+    event_node: dict[str, Any] | None = None
     with _ADOPT_LOCK:
+        _ensure_tree_loaded_locked()
         base = _adopted.get(preview_id)
+        if base is None:
+            # A1.3 跨重启幂等重放：临时预览文件已删且 tree_index 命中 + 素材仍在库
+            sidecar_exists = (preview_dir() / f"{preview_id}.json").is_file()
+            persisted = _ADOPTED_TREE.get(preview_id) if not sidecar_exists else None
+            if persisted is not None:
+                mid = str(persisted.get("material_id") or "")
+                row = materials_service.get_material(mid) if _MATERIAL_ID_RE.match(mid) else None
+                if row is not None:
+                    base = {"ok": True, "id": row["id"], "material": row, "dedup": True}
+                    _adopted[preview_id] = base
+                    while len(_adopted) > _ADOPTED_MAX:
+                        _adopted.popitem(last=False)
         if base is None:
             position = _tree_position(preview_id)  # 旁车随采纳删除：落库前先读出树位置
             base = _adopt_once(preview_id, title=title, fetched_at=fetched_at)
             _adopted[preview_id] = base  # 缓存的是落素材结果本体，不含任何副作用产物
             while len(_adopted) > _ADOPTED_MAX:
                 _adopted.popitem(last=False)
-            # 落库成功才登记树位置：_adopt_once 抛错（落库失败/旁车孤立）时预览同样
-            # 被删，先登记会留下没有采纳对应的孤儿条目，此后查这棵树即崩（评审修正）
+            # 落库成功才登记树位置并原子落盘 tree_index.json
             if position is not None:
-                _remember_tree_node(preview_id, position)
+                event_node = _remember_tree_node(preview_id, position, base)
             result = dict(base)
             replayed = False
         else:
@@ -530,6 +851,19 @@ def adopt(
                 collection_id=collection_id, collection_name=collection_name,
                 collection_color=collection_color,
             )
+        )
+    # Q4：在原子 os.replace 落盘与释锁之后发布 SSE 事件
+    if event_node is not None:
+        _publish_event(
+            "media.tree_updated",
+            {
+                "root_preview_id": event_node["root_preview_id"],
+                "preview_id": preview_id,
+                "parent_preview_id": event_node["parent_preview_id"],
+                "material_id": event_node["material_id"],
+                "op": event_node["op"],
+                "action": "adopt",
+            },
         )
     return result
 
@@ -822,6 +1156,12 @@ def _edit_history(preview_id: str, sidecar: dict[str, Any]) -> list[dict[str, An
             current = parent
             continue
         ancestor = (_adopted.get(parent_id) or {}).get("material") if fresh else None
+        if ancestor is None and fresh:
+            persisted = _ADOPTED_TREE.get(parent_id)
+            if persisted is not None:
+                persisted_mid = str(persisted.get("material_id") or "")
+                if _MATERIAL_ID_RE.match(persisted_mid):
+                    ancestor = materials_service.get_material(persisted_mid)
         parent_mid = str(current.get("parent_material_id") or "")
         if ancestor is None and _MATERIAL_ID_RE.match(parent_mid):
             ancestor = materials_service.get_material(parent_mid)
@@ -830,29 +1170,30 @@ def _edit_history(preview_id: str, sidecar: dict[str, Any]) -> list[dict[str, An
         return list(reversed(steps))
 
 
-# ── 预览版本树（闭环收口 C2 §7.3：GET /api/media/preview/tree）────────────
+# ── 预览版本树（闭环收口 C2 §7.3 + A1.3 磁盘持久化：GET /api/media/preview/tree）────
 
 
 def preview_tree(ref: str) -> dict[str, Any]:
     """版本树查询 → `{ok, root, nodes}`（节点按生成先后；节点形状见 `_adopted_node`）。
 
     `ref` = 任一预览 id（16 hex）或素材 id（12 hex）。按根（旁车 `root_preview_id`；
-    老旁车无此键即自己是根）汇总 `media_preview/*.json` 里**未过期**的节点；已采纳
-    节点旁车已删，由进程内记下的树位置补回，以 `adopted=true` + `material_id` 呈现，
-    字段读素材 meta 反推。素材 id 反查：它是从哪个预览采纳来的 → 那棵树；查不到
-    （重启后 / 非采纳素材）→ 看以它为父再修的节点；都没有 → `{root: None, nodes: []}`。
-    版本树是会话便利不是资产（裁决⑤）：随预览 24h GC 消失，不单独延长。
+    老旁车无此键即自己是根）汇总 `media_preview/*.json` 里**未过期（24h）**的节点；
+    已采纳节点旁车已删，由持久化索引 `tree_index.json`（30d TTL / 512 LRU）补回，
+    以 `adopted=true` + `material_id` 呈现。素材若仍在库则优先以素材当前元数据补全，
+    若素材已被删则降级用索引快照字段呈现并标记 `material_deleted: true`。
     """
     if not isinstance(ref, str) or not (_PREVIEW_ID_RE.match(ref) or _MATERIAL_ID_RE.match(ref)):
         raise MediaGenServiceError(
             f"id 必须是 16 位 hex 预览 id 或 12 位 hex 素材 id: {ref!r}"
         )
-    cutoff = time.time() - PREVIEW_TTL_HOURS * 3600
+    adopted_cutoff = time.time() - ADOPTED_TREE_TTL_DAYS * 86400
     with _ADOPT_LOCK:  # 快照：与采纳的写入互斥（OrderedDict 迭代中被改会炸）
-        # 已采纳节点与盘上节点同一 TTL（裁决⑤「版本树随预览 24h GC 消失」）：记时=采纳前
-        # 旁车的 mtime（_tree_position），过期的进不了快照——此前不过 TTL，留到重启/挤出
-        remembered = [(pid, tree) for pid, tree in _ADOPTED_TREE.items() if tree["mtime"] >= cutoff]
-        # 只带**有采纳对应**的树位置（读侧兜底：登记表若出现孤儿——任何原因——跳过而不是崩）
+        _ensure_tree_loaded_locked()
+        remembered = [
+            (pid, dict(tree))
+            for pid, tree in _ADOPTED_TREE.items()
+            if float(tree.get("mtime") or 0.0) >= adopted_cutoff
+        ]
         adopted = {pid: _adopted[pid] for pid, _tree in remembered if pid in _adopted}
     live = _live_sidecars()
     root = _tree_root(ref, live, dict(remembered), adopted)
@@ -882,26 +1223,26 @@ def preview_tree(ref: str) -> dict[str, Any]:
         _attach_parent(node, sidecar.get("parent_preview_id"), sidecar.get("parent_material_id"))
         nodes.append((mtime, node))
     for pid, tree in remembered:
-        if tree["root"] == root and pid not in live and pid in adopted:
-            nodes.append((tree["mtime"], _adopted_node(pid, tree, adopted[pid])))
+        node_root = str(tree.get("root_preview_id") or tree.get("root") or pid)
+        if node_root == root and pid not in live:
+            rendered = _adopted_node(pid, tree, adopted.get(pid))
+            if rendered is not None:
+                nodes.append((float(tree["mtime"]), rendered))
     nodes.sort(key=lambda item: (item[0], item[1]["preview_id"]))
     return {"ok": True, "root": root, "nodes": [node for _mtime, node in nodes]}
 
 
 def _adopted_node_locked(preview_id: str) -> dict[str, Any] | None:
-    """锁内取一个已采纳节点的树呈现（未登记树位置 / 无采纳对应 / 已过预览 TTL → None）。
-
-    与 `preview_tree` 的 `remembered` 同一道 TTL 过滤（裁决⑤「版本树随预览 24h GC
-    消失」）：此前这条兜底路径不看 TTL，过期节点在「快照后 stat 失败」的分支里仍会被
-    呈现出来（验收加固 2026-12-02）。
-    """
-    cutoff = time.time() - PREVIEW_TTL_HOURS * 3600
+    """锁内取一个已采纳节点的树呈现（未登记树位置 / 已过 30d TTL → None）。"""
+    cutoff = time.time() - ADOPTED_TREE_TTL_DAYS * 86400
     with _ADOPT_LOCK:
+        _ensure_tree_loaded_locked()
         tree = _ADOPTED_TREE.get(preview_id)
+        tree_copy = dict(tree) if tree is not None else None
         entry = _adopted.get(preview_id)
-    if tree is None or entry is None or tree["mtime"] < cutoff:
+    if tree_copy is None or float(tree_copy.get("mtime") or 0.0) < cutoff:
         return None
-    return _adopted_node(preview_id, tree, entry)
+    return _adopted_node(preview_id, tree_copy, entry)
 
 
 def _live_sidecars() -> dict[str, tuple[dict[str, Any], Any, float]]:
@@ -941,21 +1282,22 @@ def _tree_root(
     remembered: dict[str, dict[str, Any]],
     adopted: dict[str, dict[str, Any] | None],
 ) -> str | None:
-    """tree?id= 的 id → 树根（预览 id：自己旁车 / 进程内记下的根 / 子节点的父指针反查；
+    """tree?id= 的 id → 树根（预览 id：自己旁车 / 持久化树根 / 子节点的父指针反查；
     素材 id：它由哪个预览采纳来 / 以它为父再修的节点）；查不到 → None。"""
     if _PREVIEW_ID_RE.match(ref):
         if ref in live:
             return _sidecar_root(ref, live[ref][0])
         if ref in remembered:
-            return str(remembered[ref]["root"])
+            return str(remembered[ref].get("root_preview_id") or remembered[ref].get("root") or ref)
         for pid, (sidecar, _image, _mtime) in live.items():
-            if sidecar.get("parent_preview_id") == ref:  # 重启后已采纳的根：靠子节点的父指针反查
+            if sidecar.get("parent_preview_id") == ref:  # 已采纳或缺失的根：靠子节点的父指针反查
                 return _sidecar_root(pid, sidecar)
         return ref
     # 素材是内容寻址的：同图多次采纳（去重命中）会对应多个预览——取最近一次采纳的那棵树
     for pid in reversed(remembered):
         entry = adopted.get(pid)
-        if entry and entry.get("id") == ref:
+        mid = (entry.get("id") if entry else None) or remembered[pid].get("material_id")
+        if mid == ref:
             return _tree_root(pid, live, remembered, adopted)
     for pid, (sidecar, _image, _mtime) in live.items():
         if sidecar.get("parent_material_id") == ref:
@@ -964,23 +1306,52 @@ def _tree_root(
 
 
 def _adopted_node(
-    preview_id: str, tree: dict[str, Any], entry: dict[str, Any]
-) -> dict[str, Any]:
-    """已采纳节点：旁车已不在，字段读素材 meta 反推（§7.3）；父指针取进程内记下的。"""
-    row = entry.get("material") or {}
-    meta = (row.get("payload") or {}).get("meta") or {}
-    chain = (row.get("provenance") or {}).get("chain") or [{}]
-    node = {
-        "preview_id": preview_id,
-        "op": "edit" if (chain[0] or {}).get("op") == "edit" else "generate",
-        "edit_instruction": str(meta.get("edit_instruction") or ""),
-        "w": meta.get("width") or 0,
-        "h": meta.get("height") or 0,
-        "bytes": meta.get("bytes") or 0,
-        "created_at": str(meta.get("generated_at") or ""),
-        "adopted": True,
-        "material_id": entry.get("id"),
-    }
+    preview_id: str, tree: dict[str, Any], entry: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """已采纳节点：优先以 materials_service 当前素材元数据补全；素材已删则降级快照字段并标 material_deleted。"""
+    mid = str((entry.get("id") if entry else None) or tree.get("material_id") or "")
+    if not mid:
+        return None
+    row: dict[str, Any] | None = None
+    if _MATERIAL_ID_RE.match(mid):
+        row = materials_service.get_material(mid)
+    material_deleted = False
+    if row is None and entry is not None:
+        # 进程内缓存有素材行但磁盘未查到（极罕见/测试夹具）：按已删处理还是用缓存？
+        # 若库里确实已删（非首次），标 material_deleted 并回退快照/缓存字段
+        material_deleted = True
+        row = entry.get("material") or {}
+    elif row is None:
+        material_deleted = True
+
+    if row:
+        meta = (row.get("payload") or {}).get("meta") or {}
+        chain = (row.get("provenance") or {}).get("chain") or [{}]
+        node: dict[str, Any] = {
+            "preview_id": preview_id,
+            "op": "edit" if (chain[0] or {}).get("op") == "edit" else "generate",
+            "edit_instruction": str(meta.get("edit_instruction") or tree.get("edit_instruction") or ""),
+            "w": meta.get("width") or tree.get("w") or 0,
+            "h": meta.get("height") or tree.get("h") or 0,
+            "bytes": meta.get("bytes") or tree.get("bytes") or 0,
+            "created_at": str(meta.get("generated_at") or tree.get("created_at") or ""),
+            "adopted": True,
+            "material_id": mid,
+        }
+    else:
+        node = {
+            "preview_id": preview_id,
+            "op": "edit" if tree.get("op") == "edit" else "generate",
+            "edit_instruction": str(tree.get("edit_instruction") or ""),
+            "w": int(tree.get("w") or 0),
+            "h": int(tree.get("h") or 0),
+            "bytes": int(tree.get("bytes") or 0),
+            "created_at": str(tree.get("created_at") or ""),
+            "adopted": True,
+            "material_id": mid,
+        }
+    if material_deleted:
+        node["material_deleted"] = True
     _attach_parent(node, tree.get("parent_preview_id"), tree.get("parent_material_id"))
     return node
 

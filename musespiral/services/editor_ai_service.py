@@ -34,8 +34,11 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
+from ..core.habits import load_habits
+from ..core.style.voice import load_voice_directives
 from ..infra.ai import AIError, ai_configured
 from ..infra.ai.gateway import chat_policed
+from ..infra.ai.habits_inject import load_style_samples, style_block
 from ..infra.ai.prompts import load_override
 from .rewrite_service import _strip_code_fence
 
@@ -198,6 +201,7 @@ def run_action(
     text: str,
     context: str | None = None,
     *,
+    persona: str | None = None,
     chat_fn: ChatFn | None = None,
 ) -> dict[str, Any]:
     """执行一次 AI 微操作 → `{action, task, gen}`（gen 已剥围栏、去首尾空白）。
@@ -224,8 +228,17 @@ def run_action(
             "AI 未配置。请先运行: musespiral ai config --profile <名> --base-url <URL> --api-key <KEY> --model <MODEL>"
         )
     prompt, effective_template = build_prompt(action, text, context)
+    messages: list[dict[str, str]] = []
+    style_section = style_block(
+        load_habits(),
+        load_style_samples(),
+        voice_directives=load_voice_directives(persona),
+    )
+    if style_section:
+        messages.append({"role": "system", "content": style_section})
+    messages.append({"role": "user", "content": prompt})
     res = chat_policed(
-        [{"role": "user", "content": prompt}],
+        messages,
         task=task,
         temperature=ACTION_TEMPERATURE[action],
         cache=False,  # 生成类恒不缓存（F79 §八-3）
@@ -282,6 +295,7 @@ def run_ghost(
     title: str | None = None,
     tags: list[str] | str | None = None,
     *,
+    persona: str | None = None,
     chat_fn: ChatFn | None = None,
 ) -> dict[str, Any]:
     """执行一次 ghost 续写 → `{task, ghost}`（ghost 已剥围栏、去首尾、帽 200 字）。
@@ -302,8 +316,18 @@ def run_ghost(
             "AI 未配置。请先运行: musespiral ai config --profile <名> --base-url <URL> --api-key <KEY> --model <MODEL>"
         )
     prompt, effective_template = build_ghost_prompt(context, title, tags)
+    messages: list[dict[str, str]] = []
+    style_section = style_block(
+        load_habits(),
+        load_style_samples(),
+        voice_directives=load_voice_directives(persona),
+        compact=True,
+    )
+    if style_section:
+        messages.append({"role": "system", "content": style_section})
+    messages.append({"role": "user", "content": prompt})
     res = chat_policed(
-        [{"role": "user", "content": prompt}],
+        messages,
         task=GHOST_TASK,
         temperature=GHOST_TEMPERATURE,
         cache=False,  # 生成类恒不缓存（F79 §八-3）

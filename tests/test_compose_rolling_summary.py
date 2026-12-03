@@ -279,7 +279,7 @@ def test_rolling_summary_task_key_is_chat_whitelisted() -> None:
     assert "rolling_summary" in TASKS
     # 21（G-T4 批）→ 22：G-T1 Ghost Text 扩 ghost_write → 23：E-5 扩 novel_summary
     # → 24：PL-5 扩 plugin_key_segment → 25：PL-6 扩 plugin_article_writer
-    assert len(TASKS) == 29  # N-2 25→26；插件 v2 验证批 26→27（plugin_refine_segment，refine-segments 插件）；提示词中心 W3 27→29（prompt_compose/prompt_refine）
+    assert len(TASKS) == 34  # Wave4 B5 29→32（editorial_*）；Wave5 B6 32→34（xhs_deck_outline/feedback_cluster）
 
 
 # ── d) 用户手改 + 手动刷新（服务层两函数）──────────────────────────

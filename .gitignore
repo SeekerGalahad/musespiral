@@ -9,8 +9,11 @@ __pycache__/
 *$py.class
 *.so
 .Python
-build/
-dist/
+/build/
+/dist/
+# B1-1：Vite 预编译产物必须入库随 wheel 分发（覆盖根 .gitignore 的 dist/）
+!musespiral/studio/assets/dist/
+!musespiral/studio/assets/dist/**
 *.egg-info/
 .venv/
 venv/
@@ -26,6 +29,9 @@ htmlcov/
 *.pack/
 *.poster.html
 .cards/
+*.editorial.json
+*.xhs_deck/
+*.video/
 
 # IDE / 系统
 .vscode/

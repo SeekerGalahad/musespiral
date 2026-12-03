@@ -30,6 +30,7 @@ from ..core.habits import load_habits
 from ..core.quality.checks import CheckResult, has_failures, run_checks
 from ..infra.ai import AIError, ai_configured, load_ai_config
 from ..infra.ai.gateway import chat_policed
+from ..core.style.voice import load_voice_directives
 from ..infra.ai.habits_inject import load_style_samples, style_block
 from .annotate_service import _read_article_text, _split_head_body
 from .rewrite_service import _strip_code_fence
@@ -113,8 +114,14 @@ def _ai_fix(
     """按 FAIL 清单 AI 修复正文 → 写预览件（frontmatter 沿袭原文 + 记模型）。"""
     fails = "\n".join(f"- [{lvl}] {msg}" for lvl, msg in results if lvl == "FAIL")
     _, body = _split_head_body(_read_article_text(source))
+    post = frontmatter.load(source)  # frontmatter 沿袭来源（首轮=原文，之后=预览件自身）
+    voice_persona = str(post.metadata.get("voice_persona") or "").strip() or None
     messages: list[dict[str, str]] = []
-    style_section = style_block(load_habits(), load_style_samples())
+    style_section = style_block(
+        load_habits(),
+        load_style_samples(),
+        voice_directives=load_voice_directives(voice_persona),
+    )
     if style_section:
         messages.append({"role": "system", "content": style_section})
     messages.append({"role": "user", "content": _PROMPT.format(fails=fails, body=body)})
@@ -128,7 +135,6 @@ def _ai_fix(
     content = _strip_code_fence(str(res.get("text") or "")).strip()
     if not content:
         raise AIError("AI 不可用：修复调用返回空响应")
-    post = frontmatter.load(source)  # frontmatter 沿袭来源（首轮=原文，之后=预览件自身）
     post.content = content
     post.metadata["ai_model"] = load_ai_config("rewrite").get("model", "")
     preview.write_text(

@@ -86,6 +86,10 @@ from .plugin_actions import (  # PL-3 接驳批（2026-11-20 复核修复）：�
     _plugin_check_payload,
     _plugins_payload,
 )
+from .quality_actions import (  # Wave 4 B5：类型化引用图谱 + 编审批注只读面
+    _article_citations_payload,
+    _editorial_latest_payload,
+)
 from .security import (
     _HTML_CTYPE,
     _JSON_CTYPE,
@@ -100,11 +104,13 @@ from .topic_radar_payload import (
 )
 from .tts_actions import _tts_file_response  # G-T5 朗读：MP3 字节流（内嵌 <audio> 播放面）
 from .version_actions import _article_diff_payload  # E-6 §3.7：版本池清单 + 两版 diff（纯读）
+from .video_actions import _video_status_payload  # Wave 5 B6-2：讲解视频状态与分镜读面
 from .visual_payload import (  # Phase C F70-F74：/api/visual 族 GET 载荷
     _visual_design_payload,
     _visual_presets_payload,
     _visual_templates_payload,
 )
+from .xhs_deck_actions import _xhs_deck_payload  # Wave 5 B6-1：小红书 3:4 多页图卡 Deck 读面
 
 
 class _RouteSet:
@@ -146,6 +152,11 @@ GET_DYNAMIC_PREFIXES: tuple[str, ...] = (
     "/api/plugins/",  # §3.19：/api/plugins/<id>/check
     "/api/pipelines/",  # §3.19：/api/pipelines/<id> 与 /api/pipelines/runs/<run_id>
 )
+
+# B2 SSE 长连接 GET 旁路路由（2026-12-03，正典=musespiral-AB演进-02 §2.4）：
+# 流式 text/event-stream 由 server.py 直接分派（不经 _get_response 整包 bytes 返回，
+# 严禁 gzip）；与 _BINARY_POST_ROUTES 同构，由 test_architecture 与 _GET_ROUTES 取并集对拍。
+_SSE_GET_ROUTES: frozenset[str] = frozenset({"/api/events"})
 
 _GET_ROUTES = _RouteSet(
     frozenset(
@@ -258,6 +269,14 @@ _GET_ROUTES = _RouteSet(
             # 全库或 ?ids= 指定的记录 → {schema, exported_at, items}（与导入同一种
             # JSON）。精确路由（ids 走 query）。GET 58→59。
             "/api/prompts/export",
+            # Wave 4 B5（2026-12-03，正典=musespiral-AB演进-03 §3/§6.4）：类型化引用解析与
+            # 编审批注最新快照读面（纯读，article 走 query）。GET 61→63。
+            "/api/article/citations",
+            "/api/editorial/latest",
+            # Wave 5 B6（2026-12-03，正典=musespiral-AB演进-03 §4/§6.4）：小红书 3:4 多页图卡 Deck
+            # 与确定性讲解视频状态读面（纯读，article 走 query）。GET 63→65。
+            "/api/xhs_deck",
+            "/api/video/status",
             "/asset",  # 预览图片（§15.1 预览所需；仅图片白名单 + root 内）
         }
     ),
@@ -283,6 +302,14 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_article_diff_payload(ctx, query))
     if path == "/api/article/pack":  # N-5 §3.22：物料包清单（+ 单平台 payload/diff，纯读）
         return 200, _JSON_CTYPE, _json_bytes(_article_pack_payload(ctx, query))
+    if path == "/api/article/citations":  # Wave 4 B5：类型化引用令牌解析（纯读）
+        return 200, _JSON_CTYPE, _json_bytes(_article_citations_payload(ctx, query))
+    if path == "/api/editorial/latest":  # Wave 4 B5：最新编审批注与过期校验（纯读）
+        return 200, _JSON_CTYPE, _json_bytes(_editorial_latest_payload(ctx, query))
+    if path == "/api/xhs_deck":  # Wave 5 B6-1：小红书 3:4 多页图卡 Deck 读面（纯读）
+        return 200, _JSON_CTYPE, _json_bytes(_xhs_deck_payload(ctx, query))
+    if path == "/api/video/status":  # Wave 5 B6-2：确定性讲解视频状态与分镜读面（纯读）
+        return 200, _JSON_CTYPE, _json_bytes(_video_status_payload(ctx, query))
     if path == "/api/annotations":
         return 200, _JSON_CTYPE, _json_bytes(_annotations_payload(ctx, query))
     if path == "/api/platforms":

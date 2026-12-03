@@ -85,5 +85,12 @@ document.getElementById('view-material').innerHTML=`
 <div class="modal-actions"><button class="btn btn-secondary" id="mcp-x">取消</button><button class="btn btn-primary" id="mcp-ok">加入</button></div>
 </div>
 </div>
+<div class="modal-overlay" id="mat-art-pick" hidden>
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="map-title">
+<h3 class="modal-title" id="map-title">选择目标文章</h3>
+<label class="field">文章 <select id="map-sel" class="input"></select></label>
+<div class="modal-actions"><button class="btn btn-secondary" id="map-x">取消</button><button class="btn btn-primary" id="map-ok">确认</button></div>
+</div>
+</div>
 <datalist id="tag-dl"></datalist>
 `;

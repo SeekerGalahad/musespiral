@@ -41,8 +41,12 @@ negative_prompt——本层保留通用透传能力，W2 方言表在此之上�
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import re
+import socket
+import ssl
+import threading
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -256,6 +260,122 @@ class MediaGenError(RuntimeError):
     """媒体生成业务错误（可读消息；Studio 转 {ok:false} 降级面）。"""
 
 
+# 取消阶段 → (billing_status, 用户可读中文说明)（A1.4 计费边界单一事实源）
+BILLING_BY_STAGE: dict[str, tuple[str, str]] = {
+    "connecting": ("not_billed", "已在发往服务商前取消，未产生计费"),
+    "generating": (
+        "provider_dependent",
+        "已断开连接并停止等待；请求已送达服务商，是否扣费取决于服务商侧中断策略",
+    ),
+    "downloading": (
+        "likely_billed",
+        "服务商已出图，已中止本地下载与预览落盘；本次调用大概率已计费",
+    ),
+}
+
+
+def billing_for_stage(stage: str) -> tuple[str, str]:
+    """根据中断阶段返回 (billing_status, 可读中文说明)。"""
+    return BILLING_BY_STAGE.get(
+        stage,
+        ("provider_dependent", "已断开连接并停止等待；计费状态取决于服务商侧处理结果"),
+    )
+
+
+class MediaGenCancelledError(MediaGenError):
+    """在途生图/修图被用户显式取消（A1.4；携带中断阶段与计费语义）。"""
+
+    def __init__(
+        self,
+        stage: str = "connecting",
+        billing_status: str | None = None,
+        message: str | None = None,
+    ) -> None:
+        default_status, default_msg = billing_for_stage(stage)
+        self.stage = stage
+        self.billing_status = billing_status or default_status
+        super().__init__(message or default_msg)
+
+
+def _safe_close_conn(conn: Any) -> None:
+    """尽最大努力关闭底层 socket 与 HTTPConnection，确保阻塞 recv 立即返回。"""
+    try:
+        sock = getattr(conn, "sock", None)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+    except Exception:  # noqa: BLE001 - 清理路径永不抛错
+        pass
+    try:
+        conn.close()
+    except Exception:  # noqa: BLE001 - 清理路径永不抛错
+        pass
+
+
+class CancelHandle:
+    """线程安全的生图/修图取消句柄（A1.4，纯标准库 Event + Lock）。
+
+    生命周期：connecting → generating → downloading → done（任一阶段可转 cancelled）。
+    Q5 并发边界：`_lock` 保护 `bind_conn()` 与 `cancel()` 竞态——若取消早于 `bind_conn`，
+    新连接立即被关闭。重复调用 `cancel()` 幂等。
+    """
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self._lock = threading.Lock()
+        self._conn: http.client.HTTPConnection | None = None
+        self.stage: str = "connecting"
+        self._cancelled_stage: str | None = None
+
+    def is_cancelled(self) -> bool:
+        return self.event.is_set()
+
+    def bind_conn(self, conn: http.client.HTTPConnection | None) -> None:
+        close_now = False
+        with self._lock:
+            self._conn = conn
+            if conn is not None and self.event.is_set():
+                close_now = True
+                self._conn = None
+        if close_now and conn is not None:
+            _safe_close_conn(conn)
+
+    def unbind_conn(self, conn: http.client.HTTPConnection | None = None) -> None:
+        with self._lock:
+            if conn is None or self._conn is conn:
+                self._conn = None
+
+    def set_stage(self, stage: str) -> None:
+        with self._lock:
+            if not self.event.is_set():
+                self.stage = stage
+
+    def current_stage(self) -> str:
+        with self._lock:
+            return self._cancelled_stage or self.stage
+
+    def cancel(self) -> tuple[bool, str]:
+        """置取消信号并主动关闭活跃连接；返回 (是否首次触发, 中断时阶段)。"""
+        conn_to_close = None
+        with self._lock:
+            already = self.event.is_set()
+            stage = self._cancelled_stage or self.stage
+            if not already:
+                self._cancelled_stage = stage
+                self.event.set()
+            conn_to_close = self._conn
+            self._conn = None
+        if conn_to_close is not None:
+            _safe_close_conn(conn_to_close)
+        return (not already), stage
+
+    def raise_if_cancelled(self) -> None:
+        if self.event.is_set():
+            raise MediaGenCancelledError(stage=self.current_stage())
+
+
 def assert_media_endpoint(url: str) -> None:
     """生成端点白名单门（调研红线：https 且 host ∈ ALLOWED_HOSTS）。
 
@@ -310,39 +430,123 @@ def _http_json(
     body: bytes | None = None,
     timeout: int = TIMEOUT_SECONDS,
     opener: Any = None,
+    cancel_handle: CancelHandle | None = None,
 ) -> tuple[int, bytes]:
-    """HTTP 收发底座（urllib，零新 pip 依赖）——测试的接缝点（opener 注入）。
+    """HTTP 收发底座（零新 pip 依赖）——测试接缝点（opener 注入）+ 生产可中断 HTTPSConnection。
+
+    - `opener is not None`：走既有 urllib 兼容路径（确保既有 mock opener 单测零回归），
+      在调用前后检查 `cancel_handle`。
+    - `opener is None`：走标准库 `http.client.HTTPSConnection`（可由 `CancelHandle.cancel()`
+      主动 close/shutdown 打断阻塞 socket 读取）并分块 `read(65536)`。
 
     返回 (status, body_bytes)；网络层异常 → MediaGenError（文本含状态码或
-    异常类摘要，**永不携带请求头/URL 查询串**——api_key 只进 Authorization）。
+    异常类摘要，**永不携带请求头/URL 查询串**——api_key 只进 Authorization）；
+    用户取消 → MediaGenCancelledError。
     """
-    import urllib.error
-    import urllib.request
+    if cancel_handle is not None:
+        cancel_handle.raise_if_cancelled()
 
-    req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    try:
-        resp = (opener or urllib.request).urlopen(req, timeout=timeout)
-        with resp:
-            return int(resp.status), resp.read()
-    except urllib.error.HTTPError as e:
-        detail = b""
+    if opener is not None:
+        import urllib.error
+        import urllib.request
+
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        if cancel_handle is not None and method.upper() == "POST":
+            cancel_handle.set_stage("generating")
         try:
-            detail = e.read()[:300]
-        except Exception:  # noqa: BLE001 - 读错误体失败不影响状态码呈现
-            pass
-        text = detail.decode("utf-8", "replace").strip()
-        raise MediaGenError(f"生成服务返回 {e.code}: {text}") from None
-    except (urllib.error.URLError, OSError, TimeoutError) as e:
+            resp = opener.urlopen(req, timeout=timeout)
+            with resp:
+                data = resp.read()
+                if cancel_handle is not None:
+                    cancel_handle.raise_if_cancelled()
+                return int(resp.status), data
+        except MediaGenCancelledError:
+            raise
+        except urllib.error.HTTPError as e:
+            if cancel_handle is not None and cancel_handle.is_cancelled():
+                raise MediaGenCancelledError(stage=cancel_handle.current_stage()) from None
+            detail = b""
+            try:
+                detail = e.read()[:300]
+            except Exception:  # noqa: BLE001 - 读错误体失败不影响状态码呈现
+                pass
+            text = detail.decode("utf-8", "replace").strip()
+            raise MediaGenError(f"生成服务返回 {e.code}: {text}") from None
+        except (urllib.error.URLError, OSError, TimeoutError) as e:
+            if cancel_handle is not None and cancel_handle.is_cancelled():
+                raise MediaGenCancelledError(stage=cancel_handle.current_stage()) from None
+            raise MediaGenError(f"调用生成服务失败: {e.__class__.__name__}") from None
+
+    # 生产出网路径：可中断 http.client.HTTPSConnection
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    port = parsed.port
+    target = parsed.path or "/"
+    if parsed.query:
+        target = f"{target}?{parsed.query}"
+    if parsed.scheme == "https":
+        conn: http.client.HTTPConnection = http.client.HTTPSConnection(
+            host, port, timeout=timeout, context=ssl.create_default_context()
+        )
+    else:
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+
+    try:
+        if cancel_handle is not None:
+            cancel_handle.raise_if_cancelled()
+            cancel_handle.bind_conn(conn)
+        conn.connect()
+        if cancel_handle is not None:
+            cancel_handle.raise_if_cancelled()
+        conn.request(method, target, body=body, headers=headers)
+        if cancel_handle is not None:
+            if method.upper() == "POST":
+                cancel_handle.set_stage("generating")
+            cancel_handle.raise_if_cancelled()
+        resp = conn.getresponse()
+        chunks: list[bytes] = []
+        while True:
+            if cancel_handle is not None:
+                cancel_handle.raise_if_cancelled()
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        data = b"".join(chunks)
+        status = int(resp.status)
+        if status >= 400:
+            text = data[:300].decode("utf-8", "replace").strip()
+            raise MediaGenError(f"生成服务返回 {status}: {text}")
+        return status, data
+    except MediaGenCancelledError:
+        raise
+    except MediaGenError:
+        raise
+    except (http.client.HTTPException, OSError, TimeoutError) as e:
+        if cancel_handle is not None and cancel_handle.is_cancelled():
+            raise MediaGenCancelledError(stage=cancel_handle.current_stage()) from None
         raise MediaGenError(f"调用生成服务失败: {e.__class__.__name__}") from None
+    finally:
+        if cancel_handle is not None:
+            cancel_handle.unbind_conn(conn)
+        _safe_close_conn(conn)
 
 
-def _download_image(url: str, *, opener: Any = None) -> bytes:
+def _download_image(
+    url: str,
+    *,
+    opener: Any = None,
+    cancel_handle: CancelHandle | None = None,
+) -> bytes:
     """URL 形态下载兜底（A-1）：SSRF 门 + https + 8MiB 字节门 + 魔数复核。
 
     不信任 Content-Type（以字节魔数为准）；超限/白名单外/非图片一律
     MediaGenError。下载域 = 任意公共 CDN（生成服务的文件域不固定），
     门 = fetcher.assert_public_url（与采集取数同一道 SSRF 纪律）+ https。
     """
+    if cancel_handle is not None:
+        cancel_handle.set_stage("downloading")
+        cancel_handle.raise_if_cancelled()
     try:
         fetcher.assert_public_url(url)
     except fetcher.RefusedError as exc:
@@ -350,8 +554,15 @@ def _download_image(url: str, *, opener: Any = None) -> bytes:
     if urlsplit(url).scheme != "https":
         raise MediaGenError("生成结果 URL 必须 https")
     status, data = _http_json(
-        url, method="GET", headers={}, timeout=TIMEOUT_SECONDS, opener=opener
+        url,
+        method="GET",
+        headers={},
+        timeout=TIMEOUT_SECONDS,
+        opener=opener,
+        cancel_handle=cancel_handle,
     )
+    if cancel_handle is not None:
+        cancel_handle.raise_if_cancelled()
     if status != 200:
         raise MediaGenError(f"生成结果下载失败: HTTP {status}")
     if len(data) > MAX_UPLOAD_BYTES:
@@ -371,6 +582,7 @@ def generate_image(
     params: dict[str, Any] | None = None,
     profile: str | None = None,
     opener: Any = None,
+    cancel_handle: CancelHandle | None = None,
 ) -> dict[str, Any]:
     """一次文生图调用 → `{data, format, provider, model, size}`。
 
@@ -446,10 +658,13 @@ def generate_image(
         body=json.dumps(body, ensure_ascii=False).encode("utf-8"),
         timeout=TIMEOUT_SECONDS,
         opener=opener,
+        cancel_handle=cancel_handle,
     )
     if status != 200:
         raise MediaGenError(f"生成服务返回 {status}")
-    data, fmt = _decode_image_response(raw, opener=opener)
+    data, fmt = _decode_image_response(raw, opener=opener, cancel_handle=cancel_handle)
+    if cancel_handle is not None:
+        cancel_handle.set_stage("done")
     return {
         "data": data,
         "format": fmt,
@@ -460,7 +675,12 @@ def generate_image(
     }
 
 
-def _decode_image_response(raw: bytes, *, opener: Any = None) -> tuple[bytes, str]:
+def _decode_image_response(
+    raw: bytes,
+    *,
+    opener: Any = None,
+    cancel_handle: CancelHandle | None = None,
+) -> tuple[bytes, str]:
     """生成/修图响应体 → (图片字节, 魔数 ext)；生成与修图共用（同一接口同一响应形状）。
 
     两种形状都认：硅基流动 images[].url / OpenAI data[].b64_json|url；URL-only 走
@@ -484,7 +704,7 @@ def _decode_image_response(raw: bytes, *, opener: Any = None) -> tuple[bytes, st
         except (ValueError, TypeError) as exc:
             raise MediaGenError(f"生成结果 b64 解码失败: {exc.__class__.__name__}") from None
     elif isinstance(link, str) and link.strip():  # URL-only 模型兜底（A-1）
-        data = _download_image(link.strip(), opener=opener)
+        data = _download_image(link.strip(), opener=opener, cancel_handle=cancel_handle)
     else:
         raise MediaGenError("生成响应缺 b64_json/url（双形态都不在）")
     fmt = sniff_format(data)
@@ -502,6 +722,7 @@ def edit_image(
     seed: int | None = None,
     profile: str | None = None,
     opener: Any = None,
+    cancel_handle: CancelHandle | None = None,
 ) -> dict[str, Any]:
     """一次指令修图调用 → `{data, format, provider, model, aspect_ratio}`（闭环收口 §7.2）。
 
@@ -558,10 +779,13 @@ def edit_image(
         body=json.dumps(body, ensure_ascii=False).encode("utf-8"),
         timeout=TIMEOUT_SECONDS,
         opener=opener,
+        cancel_handle=cancel_handle,
     )
     if status != 200:
         raise MediaGenError(f"生成服务返回 {status}")
-    data, fmt = _decode_image_response(raw, opener=opener)
+    data, fmt = _decode_image_response(raw, opener=opener, cancel_handle=cancel_handle)
+    if cancel_handle is not None:
+        cancel_handle.set_stage("done")
     return {
         "data": data,
         "format": fmt,

@@ -37,7 +37,7 @@ def _build_studio_ui() -> None:
     assert spec is not None and spec.loader is not None, f"加载失败: {script}"
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.build()
+    module.build(rebuild_frontend=False)
 
 
 def pytest_configure(config: pytest.Config) -> None:

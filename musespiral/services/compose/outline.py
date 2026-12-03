@@ -24,6 +24,7 @@ from ...core.composition import (
     validate_sections,
 )
 from ...infra.ai import chat as _chat
+from ...core.style.voice import load_voice_directives
 from ...infra.ai.habits_inject import load_style_samples, style_block
 from .characters import _session_characters, characters_block, scan_conflicts
 from .foreshadowing import foreshadowing_block, open_foreshadowing
@@ -288,7 +289,11 @@ def expand_section(
             # 恰恰常埋在逐节展开的长文里）
             "foreshadowing": foreshadowing_block(session.foreshadowing),
             "prior": prior,
-            "style": style_block(_load_habits_for_style(), load_style_samples()),
+            "style": style_block(
+                _load_habits_for_style(),
+                load_style_samples(),
+                voice_directives=load_voice_directives(),
+            ),
         },
     )
     messages = [{"role": "user", "content": prompt}]

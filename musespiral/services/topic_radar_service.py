@@ -154,6 +154,32 @@ def _star_items() -> list[dict[str, Any]]:
     return items
 
 
+def _feedback_items() -> list[dict[str, Any]]:
+    """feedback 腿（B6-3 第四源）：受众反馈洞察素材（sub_type=audience_feedback, enabled=True）。"""
+    items: list[dict[str, Any]] = []
+    for m in materials_service.query(sub_type="audience_feedback", enabled=True):
+        meta = (m.get("payload") or {}).get("meta") or {}
+        try:
+            score = int(meta.get("score") or 0)
+        except (TypeError, ValueError):
+            score = 0
+        try:
+            count = max(1, int(meta.get("count") or 1))
+        except (TypeError, ValueError):
+            count = 1
+        items.append({
+            "material_id": str(m.get("id") or ""),
+            "title": str((m.get("origin") or {}).get("title") or m.get("id") or ""),
+            "score": score,
+            "count": count,
+            "platform": str(meta.get("platform") or "generic"),
+            "sample_quotes": list(meta.get("sample_quotes") or []),
+            "high_intent": bool(meta.get("high_intent", False)),
+        })
+    items.sort(key=lambda it: it["material_id"])
+    return items
+
+
 def _down_sources() -> list[str]:
     """宕机源注记（灰灯语义）：radar_hub 类源 health.status=down 的 id 集合。
 
@@ -307,12 +333,20 @@ def run_snapshot(
     radar = _radar_items()
     kb = _kb_items(moment)
     stars = _star_items()
+    feedback = _feedback_items()
     published = _published_titles(root, moment)
-    rows = topic_radar.candidates(radar, kb, stars, published)
+    rows = topic_radar.candidates(radar, kb, stars, published, feedback_items=feedback or None)
     ai_enhanced_n = _ai_enhance(rows, use_ai=use_ai, chat_fn=chat_fn)
+    inputs_summary: dict[str, Any] = {
+        "radar_n": len(radar),
+        "kb_n": len(kb),
+        "down_sources": _down_sources(),
+    }
+    if feedback:
+        inputs_summary["feedback_n"] = len(feedback)
     snapshot: dict[str, Any] = {
         "generated_at": stamp,
-        "inputs": {"radar_n": len(radar), "kb_n": len(kb), "down_sources": _down_sources()},
+        "inputs": inputs_summary,
         "candidates": rows,
         "ai_enhanced_n": ai_enhanced_n,
     }

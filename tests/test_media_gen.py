@@ -3031,13 +3031,15 @@ def test_adopt_orphan_sidecar_raises_and_tree_still_answers(monkeypatch) -> None
 
 
 def test_preview_tree_skips_tree_entry_that_lost_its_adoption_record(monkeypatch) -> None:
-    """读侧兜底：登记表若出现没有采纳对应的条目（任何原因，如两表淘汰不同步），查树跳过它，
-    不抛 AttributeError；其余节点照常。"""
+    """读侧兜底：登记表若出现无 material_id 且无 _adopted 对应的孤儿条目，查树跳过它，
+    不抛 AttributeError；其余节点照常（A1.3 起有 material_id 的持久化条目跨重启仍可呈现）。"""
     ids = _tree_fixture(monkeypatch)
     gen_pid, e1_pid, e2_pid = (ids[k]["preview_id"] for k in ("gen", "e1", "e2"))
     media_gen_service.adopt(ids["gen"]["preview_id"])
     assert len(media_gen_service.preview_tree(e2_pid)["nodes"]) == 3  # 对照：对应还在时三节点齐
-    saved = media_gen_service._adopted.pop(gen_pid)  # 人为制造孤儿
+    saved = media_gen_service._adopted.pop(gen_pid)  # 人为移除内存采纳记录
+    saved_mid = media_gen_service._ADOPTED_TREE[gen_pid].get("material_id", "")
+    media_gen_service._ADOPTED_TREE[gen_pid]["material_id"] = ""  # 人为制造无素材指针的孤儿
     try:
         assert gen_pid in media_gen_service._ADOPTED_TREE and gen_pid not in media_gen_service._adopted
         out = media_gen_service.preview_tree(e2_pid)
@@ -3046,6 +3048,7 @@ def test_preview_tree_skips_tree_entry_that_lost_its_adoption_record(monkeypatch
         assert media_gen_service.preview_tree(gen_pid)["nodes"] == out["nodes"]
         assert media_gen_service.preview_tree(ids["gen"]["preview_id"]) == out
     finally:
+        media_gen_service._ADOPTED_TREE[gen_pid]["material_id"] = saved_mid
         media_gen_service._adopted[gen_pid] = saved
 
 
@@ -3220,16 +3223,16 @@ def test_preview_tree_presents_node_adopted_after_snapshot(monkeypatch) -> None:
 
 
 def test_preview_tree_drops_adopted_nodes_after_ttl(monkeypatch) -> None:
-    """加固 c（裁决⑤）：已采纳节点按同一 24h TTL 过滤——盘上节点过期消失时，进程内记下的
-    已采纳节点同样从树里消失（此前留到重启/挤出）。"""
+    """加固 c（A1.3 解耦 TTL）：未采纳预览按 24h TTL 过期，已采纳节点按 ADOPTED_TREE_TTL_DAYS（30 天）过滤。"""
     ids = _tree_fixture(monkeypatch)
     gen_pid, e1_pid, e2_pid = (ids[k]["preview_id"] for k in ("gen", "e1", "e2"))
     adopted = media_gen_service.adopt(ids["gen"]["preview_id"])
     assert len(media_gen_service.preview_tree(e2_pid)["nodes"]) == 3  # TTL 内：已采纳根照常在树里
     stamp = time.time() - 25 * 3600
-    for path in media_gen_service.preview_dir().iterdir():  # 盘上节点全部过期
+    for path in media_gen_service.preview_dir().iterdir():  # 盘上未采纳节点全部过期
         os.utime(path, (stamp, stamp))
-    media_gen_service._ADOPTED_TREE[gen_pid]["mtime"] = stamp  # 已采纳节点的记时同样过期
+    expired_adopted = time.time() - (media_gen_service.ADOPTED_TREE_TTL_DAYS * 86400 + 60)
+    media_gen_service._ADOPTED_TREE[gen_pid]["mtime"] = expired_adopted  # 已采纳节点的记时超出 30 天 TTL
     assert media_gen_service.preview_tree(gen_pid) == {"ok": True, "root": gen_pid, "nodes": []}
     assert media_gen_service.preview_tree(e2_pid)["nodes"] == []
     assert media_gen_service.preview_tree(adopted["id"]) == {"ok": True, "root": None, "nodes": []}
@@ -3325,16 +3328,15 @@ def test_edit_preview_and_adopt_never_bump_prompt_stats(monkeypatch) -> None:
 
 
 def test_adopted_node_locked_applies_preview_ttl(monkeypatch) -> None:
-    """验收加固 ⑩（2026-12-02）：`_adopted_node_locked` 取树位置时套用与 preview_tree 的
-    remembered 相同的 TTL——此前这条兜底路径不看 TTL，过期的已采纳节点在「快照后 stat 失败」
-    的分支里仍会被呈现出来。"""
+    """验收加固 ⑩（A1.3 对齐 30d TTL）：`_adopted_node_locked` 取树位置时套用与 preview_tree 的
+    remembered 相同的 ADOPTED_TREE_TTL_DAYS（30 天）TTL。"""
     ids = _tree_fixture(monkeypatch)
     gen_pid = ids["gen"]["preview_id"]
     media_gen_service.adopt(gen_pid)
     node = media_gen_service._adopted_node_locked(gen_pid)
     assert node is not None and node["adopted"] is True and node["op"] == "generate"
     media_gen_service._ADOPTED_TREE[gen_pid]["mtime"] = (
-        time.time() - media_gen_service.PREVIEW_TTL_HOURS * 3600 - 1
-    )  # 采纳前旁车的 mtime 早于 TTL 窗口（= 该预览若未被采纳也早已 GC）
+        time.time() - media_gen_service.ADOPTED_TREE_TTL_DAYS * 86400 - 1
+    )  # 采纳前旁车的 mtime 早于 30d TTL 窗口
     assert media_gen_service._adopted_node_locked(gen_pid) is None
 

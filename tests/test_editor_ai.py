@@ -330,7 +330,7 @@ def test_tasks_contains_five_editor_keys():
     assert expected <= set(TASKS)
     # 21→22：G-T1 Ghost Text 扩 ghost_write（2026-11-19，调研吸收 §二）——
     # 本断言是 TASKS 全量的计数锁，扩键必须在此显式登记新总数。
-    assert len(TASKS) == 29, (
+    assert len(TASKS) == 34, (
         "15 → 20（E-3 批 +5）→ 21（G-T4 +1 rolling_summary）→ 22（G-T1 +1 ghost_write）"
         " → 23（E-5 +1 novel_summary）→ 24（PL-5 +1 plugin_key_segment，key-segment 插件）"
         " → 25（PL-6 +1 plugin_article_writer，article-writer 插件）"

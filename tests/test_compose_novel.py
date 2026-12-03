@@ -273,7 +273,7 @@ def test_novel_summary_task_key_is_chat_whitelisted() -> None:
     """TASKS 含 novel_summary（22→23）：routing/覆盖/ai check 自动继承。"""
     from musespiral.infra.ai.profiles import TASKS
 
-    assert "novel_summary" in TASKS and len(TASKS) == 29  # PL-6 24→25；N-2 25→26；插件 v2 验证批 26→27（plugin_refine_segment）；提示词中心 W3 27→29（prompt_compose/prompt_refine）
+    assert "novel_summary" in TASKS and len(TASKS) == 34  # Wave4 B5 29→32（editorial_*）；Wave5 B6 32→34（xhs_deck_outline/feedback_cluster）
 
 
 def test_prompt_slots_include_novel_and_characters() -> None:
@@ -691,8 +691,9 @@ def test_contract_lock_membership() -> None:
     # 闭环收口 C2（2026-12-01，闭环收口功能与后端设计 §10.1）：POST 99→100
     # （/api/action/edit_image）；GET 59→60（/api/media/preview/tree）
     # 闭环收口 C3（2026-12-01，同上 §10.1）：POST 100→101（/api/article/apply 应用改写稿）
-    assert len(CONTRACT_POST_EXACT) == 101  # W14b+4 / W6+2 / W2 +probe / B1 +4 / B3 +2 / W1 +4 / 提示词中心 W2 +1 / W3 +1 / W4 +2 / 闭环收口 C2 +1 / C3 +1
-    assert len(CONTRACT_GET_EXACT) == 60  # W2/W3 +chapter；B1 +4 localbook；+render；W1 +2（prompts/prompt）；W4 +1（prompts/export）；闭环收口 C2 +1（preview/tree）
+    # Wave 1（2026-12-03）：B2 GET 60→61（/api/events SSE）；A1.4 POST 101→102（/api/action/media_cancel）
+    assert len(CONTRACT_POST_EXACT) == 110  # Wave4 B5 +2（104）；Wave5 B6 +6（xhs_deck*3 / video*2 / feedback_import）
+    assert len(CONTRACT_GET_EXACT) == 65  # Wave4 B5 +2（63）；Wave5 B6 +2（xhs_deck / video/status）
 
 
 def test_kind_field_backward_compatible_with_legacy_session(root: Path) -> None:

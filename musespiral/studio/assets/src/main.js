@@ -18,6 +18,8 @@ function boot() {
   bridge.ready = true;
   window.__ms = bridge;
   window.dispatchEvent(new CustomEvent('ms:esm-ready', { detail: bridge }));
+  // B1-3: 生产入口动态接管预编译 Vite ESM 壳（零外链、不增首屏 <script> 数量）
+  import('../dist/app.js').catch(() => {});
 }
 
 if (document.readyState === 'loading') {

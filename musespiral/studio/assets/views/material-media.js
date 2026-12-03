@@ -138,4 +138,73 @@ else if(e.key==='ArrowLeft')lbGo(-1);
 else if(e.key==='ArrowRight')lbGo(1);
 },true);
 }
+var __ccP=null;
+function matLoadCropper(){
+if(!__ccP)__ccP=__loadCss('assets/cover-cropper.css').then(function(){return __loadScript('assets/cover-cropper.js');}).catch(function(err){__ccP=null;throw new Error('裁切组件装载失败（'+err.message+'）');});
+return __ccP;
+}
+function matSafeAlt(s){return String(s||'插图').replace(/[\[\]\r\n]/g,' ').trim().slice(0,60)||'插图';}
+var __matArtPend=null;
+async function matPickArticleFor(mid,mode,btn){
+await loadArticles();
+var arts=state.articles||[];
+if(!arts.length){toast('暂无文章，先去创作工坊或发布中心新建',WN);return;}
+__matArtPend={mid:mid,mode:mode,btn:btn||null};
+var sel=$('map-sel');
+sel.innerHTML=arts.map(function(a){return '<option value="'+esc(a.path)+'">'+esc(a.title||a.path)+'</option>';}).join('');
+if(state.detailPath&&arts.some(function(a){return a.path===state.detailPath;}))sel.value=state.detailPath;
+$('map-title').textContent=mode==='cover'?'设为封面 · 选择目标文章':'插入文章 · 选择目标文章';
+openDlg('mat-art-pick','#map-sel');
+}
+async function matDoInsertArticle(mid,targetPath,btn){
+if(btn)btn.disabled=true;
+try{
+var d=await postJSON('/api/action/insert_media',{id:mid,path:targetPath,confirm:true});
+var m=matById(mid)||((state.mdrawerData||{}).material)||{};
+var art=(state.articles||[]).find(function(a){return a.path===targetPath;});
+var artName=(art&&art.title)||targetPath;
+var md='\n!['+matSafeAlt(m.title)+']('+(d.rel||'')+')\n';
+if(state.editLoaded&&state.editPath===targetPath&&window.__mdpubEditor&&typeof window.__mdpubEditor.insertText==='function'){
+window.__mdpubEditor.insertText(md);
+toast('已插入《'+artName+'》',OK,{label:'去编辑',fn:function(){location.hash='#article?path='+encodeURIComponent(targetPath)+'&tab=edit';}});
+}else{
+state.pendInsert={path:targetPath,md:md};
+location.hash='#article?path='+encodeURIComponent(targetPath)+'&tab=edit';
+toast('正在打开《'+artName+'》并插入图片…',OK);
+}
+}catch(err){toast('插入文章失败：'+err.message,ER);}
+finally{if(btn)btn.disabled=false;}
+}
+async function matDoSetCover(mid,targetPath,btn){
+if(btn)btn.disabled=true;
+try{
+await matLoadCropper();
+var m=matById(mid)||((state.mdrawerData||{}).material)||{};
+var full='/api/materials/file?id='+encodeURIComponent(mid)+'&variant=full';
+window.CoverCropper.open({
+imageUrl:full,
+platform:'mp',
+title:m.title||mid,
+onConfirm:async function(crop){
+try{
+var ins=await postJSON('/api/action/insert_media',{id:mid,path:targetPath,confirm:true});
+var cov=await postJSON('/api/action/cover',{path:targetPath,route:'from-image',image:ins.rel,crop:crop,write_back:true,confirm:true});
+if(cov&&cov.ok===false)throw new Error(cov.error||'封面生成失败');
+if(state.detailPath===targetPath&&typeof AS!=='undefined'&&AS){AS.bust=Date.now();if(typeof viewRepaint==='function')viewRepaint('article');}
+toast('封面已更新（900×383）',OK,{label:'查看文章',fn:function(){location.hash='#article?path='+encodeURIComponent(targetPath);}});
+}catch(err){toast('设为封面失败：'+err.message,ER);throw err;}
+}
+});
+}catch(err){toast('打开封面裁切失败：'+err.message,ER);}
+finally{if(btn)btn.disabled=false;}
+}
+$('map-ok')&&$('map-ok').addEventListener('click',function(){
+var p=__matArtPend,v=$('map-sel').value;
+__matArtPend=null;closeDlg('mat-art-pick');
+if(!p||!v)return;
+if(p.mode==='cover')matDoSetCover(p.mid,v,p.btn);
+else matDoInsertArticle(p.mid,v,p.btn);
+});
+$('map-x')&&$('map-x').addEventListener('click',function(){__matArtPend=null;closeDlg('mat-art-pick');});
+$('map-sel')&&$('map-sel').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();$('map-ok').click();}});
 bindMatMedia();

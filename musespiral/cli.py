@@ -22,6 +22,7 @@ from .commands.doctor_cmd import doctor
 from .commands.fetch_cmds import fetch
 from .commands.imagehost_cmds import imagehost_cmd
 from .commands.jobs_cmds import jobs
+from .commands.mcp import mcp
 from .commands.media_cmds import media
 from .commands.new_cmds import new
 from .commands.notes_cmds import notes
@@ -97,6 +98,7 @@ cli.add_command(bookengine)  # 引擎管理（2026-11-23）：status/demo/check
 cli.add_command(plugin)  # W14b（2026-11-24）：插件生命周期 list/install/uninstall/enable/disable/export
 cli.add_command(site)  # G-T6 静态站导出（2026-11-19）：build（CLI-only，零端点）
 cli.add_command(tts)  # G-T5 TTS 朗读（调研吸收 §六）：<stem>.mp3 落文章目录
+cli.add_command(mcp)  # Tier B-1 B3：MCP 本地工作台枢纽（stdio JSON-RPC 2.0）
 
 
 if __name__ == "__main__":

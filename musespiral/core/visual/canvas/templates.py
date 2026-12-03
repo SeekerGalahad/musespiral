@@ -267,9 +267,9 @@ _COVER_SCHEMA: dict[str, dict[str, Any]] = {
     "background_slot": {"type": "color_slot", "default": "background"},
 }
 _SLOTS = {s: s for s in SEMANTIC_COLOR_SLOTS}
-# B2 前的规格全集（article-long 加入 SPECS 后，旧四模板 specs **钉死原五档**
-# ——封面/社媒卡宣称长图规格属语义漂移，非本批意图）
-_COVER_SPECS = ("mp", "xhs-3x4", "xhs-4x5", "square", "wide16x9")
+# A2.1 画幅规格补齐：封面模板增 bili16x10（16:10）/ vertical9x16（9:16），
+# 仍排除 article-long（封面/社媒卡不宣称长图规格）
+_COVER_SPECS = ("mp", "xhs-3x4", "xhs-4x5", "square", "wide16x9", "bili16x10", "vertical9x16")
 _ALL_BG = ("solid", "linear", "radial", "pattern", "image")
 
 
@@ -539,7 +539,7 @@ REGISTRY: dict[str, TemplateMeta] = {
             slot_colors=_SLOTS, build=_build_xhs_card,
         ),
         TemplateMeta(
-            id="points-three", kind="infographic", specs=("wide16x9", "square", "xhs-3x4"),
+            id="points-three", kind="infographic", specs=("wide16x9", "bili16x10", "square", "xhs-3x4"),
             params_schema={
                 "title": {"type": "str", "default": ""},
                 "points": {"type": "list", "default": []},
@@ -556,7 +556,7 @@ REGISTRY: dict[str, TemplateMeta] = {
         ),
         TemplateMeta(
             id="xhs-cover-pro", kind="social",
-            specs=("xhs-3x4", "xhs-4x5", "square"),
+            specs=("xhs-3x4", "xhs-4x5", "square", "vertical9x16"),
             params_schema={**_COVER_SCHEMA, "tag": {"type": "str", "default": ""}},
             slot_colors=_SLOTS, build=_build_xhs_cover_pro, backgrounds=_ALL_BG,
         ),
@@ -567,12 +567,12 @@ REGISTRY: dict[str, TemplateMeta] = {
         ),
         TemplateMeta(
             id="list-three", kind="infographic",
-            specs=("wide16x9", "square", "xhs-3x4"),
+            specs=("wide16x9", "bili16x10", "square", "xhs-3x4"),
             params_schema=_LIST_THREE_SCHEMA, slot_colors=_SLOTS,
             build=_build_list_three, backgrounds=_ALL_BG,
         ),
         TemplateMeta(
-            id="quote-poster", kind="social", specs=("square", "xhs-3x4"),
+            id="quote-poster", kind="social", specs=("square", "xhs-3x4", "vertical9x16"),
             params_schema=_QUOTE_SCHEMA, slot_colors=_SLOTS,
             build=_build_quote_poster, backgrounds=("solid", "linear", "radial", "pattern"),
         ),

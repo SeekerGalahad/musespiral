@@ -1,0 +1,63 @@
+{
+  "_editor-cm6-mLkjOGwX.js": {
+    "file": "chunks/editor-cm6-mLkjOGwX.js",
+    "name": "editor-cm6"
+  },
+  "src/editor/annotations.ts": {
+    "file": "chunks/annotations-_zNa1ckU.js",
+    "name": "annotations",
+    "src": "src/editor/annotations.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "_editor-cm6-mLkjOGwX.js"
+    ]
+  },
+  "src/editor/cm6_shell.ts": {
+    "file": "chunks/cm6_shell-DJnaSKqq.js",
+    "name": "cm6_shell",
+    "src": "src/editor/cm6_shell.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "_editor-cm6-mLkjOGwX.js",
+      "src/editor/annotations.ts",
+      "src/editor/outline.ts"
+    ]
+  },
+  "src/editor/outline.ts": {
+    "file": "chunks/outline-B2E3Ii70.js",
+    "name": "outline",
+    "src": "src/editor/outline.ts",
+    "isDynamicEntry": true
+  },
+  "src/main.ts": {
+    "file": "app.js",
+    "name": "app",
+    "src": "src/main.ts",
+    "isEntry": true,
+    "dynamicImports": [
+      "src/editor/cm6_shell.ts",
+      "src/editor/outline.ts",
+      "src/editor/annotations.ts",
+      "src/views/multimodal_panel.ts",
+      "src/views/feedback_panel.ts"
+    ]
+  },
+  "src/views/feedback_panel.ts": {
+    "file": "chunks/feedback_panel-Dx0eK755.js",
+    "name": "feedback_panel",
+    "src": "src/views/feedback_panel.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/main.ts"
+    ]
+  },
+  "src/views/multimodal_panel.ts": {
+    "file": "chunks/multimodal_panel-DmWGA1uS.js",
+    "name": "multimodal_panel",
+    "src": "src/views/multimodal_panel.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/main.ts"
+    ]
+  }
+}

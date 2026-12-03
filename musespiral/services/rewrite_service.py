@@ -14,6 +14,7 @@ from pathlib import Path
 import frontmatter
 
 from ..core.habits import load_habits
+from ..core.style.voice import load_voice_directives
 from ..infra.ai.habits_inject import load_style_samples, style_block
 from ..infra.ai import chat, load_ai_config
 from ..infra.sources.markdown_dir import _auto_digest, _first_line_title
@@ -52,8 +53,13 @@ def rewrite(
     body = post.content.strip()
     prompt = _PROMPT.format(words=words, body=body)
     messages: list[dict[str, str]] = []
-    # F44 style 块（habits+范文现读现拼；两资产全无 → 空串不注入），沿 v1 注入形态
-    style_section = style_block(load_habits(), load_style_samples())
+    # F44 + B4 style 块（优先 VOICE.md，缺失回退 habits+范文；全无 → 空串不注入）
+    voice_persona = str(post.metadata.get("voice_persona") or "").strip() or None
+    style_section = style_block(
+        load_habits(),
+        load_style_samples(),
+        voice_directives=load_voice_directives(voice_persona),
+    )
     if style_section:
         messages.append({"role": "system", "content": style_section})
     messages.append({"role": "user", "content": prompt})

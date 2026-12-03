@@ -234,6 +234,12 @@ DIALECT_SCAN_FILES: tuple[str, ...] = (
                                      # §6.4）：起草 / 打磨两任务键的内置模板
                                      # DEFAULT_PROMPTS——模板里不得出现任何模型或厂商名，
                                      # 模型差异只以数据形式拼进用户消息
+    "services/editorial_service.py",  # Wave 4 B5（2026-12-03，正典=musespiral-AB演进-03 §6.2）：
+                                     # 三角色对抗式编审提示词模板，严禁模型/供应商方言
+    "services/xhs_deck_service.py",   # Wave 5 B6-1（2026-12-03，正典=musespiral-AB演进-03 §6.2）：
+                                     # 小红书多页图卡 AI 拆解提示词模板，严禁模型/供应商方言
+    "services/feedback_service.py",   # Wave 5 B6-3（2026-12-03，正典=musespiral-AB演进-03 §6.2）：
+                                     # 受众评论/弹幕聚类提示词模板，严禁模型/供应商方言
 )
 
 
@@ -456,6 +462,17 @@ CONTRACT_GET_EXACT = {
     # 本批后端先行：前端入口随 C4/C5 前端批接线时再登记进 test_studio_ui.CONTRACT_PATHS
     # （该集=前端字面量集合，等值断言）。GET 59→60。
     "/api/media/preview/tree",
+    # Wave 1 / B2（2026-12-03，正典=musespiral-AB演进-02 §2.4）：SSE 实时事件流端点
+    # （_SSE_GET_ROUTES 旁路承载，严禁 gzip；GET 60→61）。
+    "/api/events",
+    # Wave 4 / B5（2026-12-03，正典=musespiral-AB演进-03 §3/§6.4）：类型化引用解析与
+    # 编审批注最新快照读面（GET 61→63）。
+    "/api/article/citations",
+    "/api/editorial/latest",
+    # Wave 5 / B6（2026-12-03，正典=musespiral-AB演进-03 §4/§6.4）：小红书 3:4 多页图卡 Deck
+    # 与确定性讲解视频状态读面（GET 63→65）。
+    "/api/xhs_deck",
+    "/api/video/status",
 }
 CONTRACT_POST_EXACT = {
     # §3.1 既有 27 条
@@ -655,6 +672,21 @@ CONTRACT_POST_EXACT = {
     # scope?, selected?}；同步文件操作、不建 job（jobs/store.KINDS 零新增）；形参错 /
     # 选段找不到或不唯一 400，文章或产物不存在 404。POST 100→101。
     "/api/article/apply",
+    # Wave 1 / A1.4（2026-12-03，正典=musespiral-AB演进-01 §1.4）：取消在途生图/修图请求
+    # （同步动作、返回 {ok, cancelled, stage, billing_status}，POST 101→102）。
+    "/api/action/media_cancel",
+    # Wave 4 / B5（2026-12-03，正典=musespiral-AB演进-03 §3/§6.4）：三角色并行对抗式编审
+    # （job editorial_review）+ 单条批注人工裁决落盘（同步）。POST 102→104。
+    "/api/action/editorial_review",
+    "/api/editorial/resolve",
+    # Wave 5 / B6（2026-12-03，正典=musespiral-AB演进-03 §4/§6.4）：小红书图卡大纲/批产/单卡重绘、
+    # 确定性讲解视频合成/显式绑定、受众评论弹幕导入反哺 #insight。POST 104→110。
+    "/api/xhs_deck/build",
+    "/api/xhs_deck/render",
+    "/api/xhs_deck/render_slide",
+    "/api/action/video_render",
+    "/api/video/attach",
+    "/api/feedback/import",
 }
 
 
@@ -670,10 +702,10 @@ def test_route_surface_matches_api_contract() -> None:
     的思路）。"""
     from musespiral.studio.actions import _ACTION_ROUTES
     from musespiral.studio.plugin_actions import POST_DYNAMIC_SURFACE
-    from musespiral.studio.routing import _GET_ROUTES
+    from musespiral.studio.routing import _GET_ROUTES, _SSE_GET_ROUTES
     from musespiral.studio.server import _BINARY_POST_ROUTES
 
-    actual_get = set(_GET_ROUTES)
+    actual_get = set(_GET_ROUTES) | set(_SSE_GET_ROUTES)
     assert actual_get == CONTRACT_GET_EXACT, (
         f"GET 面漂移 缺失={sorted(CONTRACT_GET_EXACT - actual_get)} "
         f"多余={sorted(actual_get - CONTRACT_GET_EXACT)}"
@@ -700,7 +732,7 @@ def test_frontend_api_literals_covered_by_backend_surface() -> None:
     import re as _re
 
     from musespiral.studio.actions import _ACTION_ROUTES
-    from musespiral.studio.routing import GET_DYNAMIC_PREFIXES, _GET_ROUTES
+    from musespiral.studio.routing import GET_DYNAMIC_PREFIXES, _GET_ROUTES, _SSE_GET_ROUTES
     from musespiral.studio.server import _BINARY_POST_ROUTES
 
     src = (MUSESPIRAL_ROOT / "studio" / "ui.js").read_text(encoding="utf-8")
@@ -715,9 +747,11 @@ def test_frontend_api_literals_covered_by_backend_surface() -> None:
         base = lit.rstrip("/")
         return (
             lit in _GET_ROUTES
+            or lit in _SSE_GET_ROUTES
             or lit in _ACTION_ROUTES
             or lit in _BINARY_POST_ROUTES  # F59 二进制旁路（upload）
             or base in _GET_ROUTES
+            or base in _SSE_GET_ROUTES
             or base in _ACTION_ROUTES
             or base in _BINARY_POST_ROUTES
             or any(lit.startswith(p) and len(lit) > len(p) for p in GET_DYNAMIC_PREFIXES)
@@ -749,7 +783,7 @@ def test_contract_paths_frontend_literals_have_backend_routes() -> None:
     import ast as _ast
 
     from musespiral.studio.actions import _ACTION_ROUTES
-    from musespiral.studio.routing import _GET_ROUTES
+    from musespiral.studio.routing import _GET_ROUTES, _SSE_GET_ROUTES
     from musespiral.studio.server import _BINARY_POST_ROUTES
 
     # 从 test_studio_ui 源码 AST 取常量：不 import 该模块（它依赖构建产物与
@@ -767,7 +801,10 @@ def test_contract_paths_frontend_literals_have_backend_routes() -> None:
 
     orphans = sorted(
         p for p in paths
-        if p not in _GET_ROUTES and p not in _ACTION_ROUTES and p not in _BINARY_POST_ROUTES
+        if p not in _GET_ROUTES
+        and p not in _SSE_GET_ROUTES
+        and p not in _ACTION_ROUTES
+        and p not in _BINARY_POST_ROUTES
     )
     assert not orphans, (
         f"CONTRACT_PATHS 中的路径后端无路由接住（前端将永远 404）: {orphans}"

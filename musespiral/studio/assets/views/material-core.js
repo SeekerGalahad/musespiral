@@ -183,9 +183,10 @@ $('mat-search').value='';$('mat-search-x').hidden=true;fillMatType();
 syncMatHash();renderCollRail();renderMaterials();loadMaterials().then(renderMaterials);
 });
 function matActsClick(e){
-var el=e.target.closest('[data-mrelated],[data-mstar],[data-mdraft],[data-mread],[data-moff],[data-mai],[data-mdel],[data-mdetail],[data-mdrow],[data-mlight],[data-mcolladd],[data-mcm],[data-mtagdel],[data-mtagf],[data-mmore],[data-tsg],[data-tso],[data-miit],[data-morig]');
+var el=e.target.closest('[data-mrelated],[data-mstar],[data-mdraft],[data-mread],[data-moff],[data-mai],[data-mdel],[data-mdetail],[data-mdrow],[data-mlight],[data-minsert-art],[data-mcover-art],[data-mcolladd],[data-mcm],[data-mtagdel],[data-mtagf],[data-mmore],[data-tsg],[data-tso],[data-miit],[data-morig]');
 if(!el)return;
 e.preventDefault();
+var ma=el.dataset.minsertArt||el.dataset.mcoverArt;if(ma)return matPart('media').then(function(){matPickArticleFor(ma,el.dataset.mcoverArt?'cover':'insert',el);});
 if(el.hasAttribute('data-mrelated'))return openMatDrawer(el.getAttribute('data-mrelated'));
 if(el.hasAttribute('data-morig'))return bkOrigToggle();
 if(el.hasAttribute('data-miit'))return window.__mdpubMatIter&&__mdpubMatIter.tab(el.getAttribute('data-miit')==='1',state.mdrawer);

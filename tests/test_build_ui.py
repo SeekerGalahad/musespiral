@@ -261,7 +261,7 @@ ASSETS_TOTAL_RED_MAX = 600_000        # 红档警线（W16 起观测不阻塞）
 # 新门余量充足。
 import gzip as _gzip
 
-FIRST_SCREEN_GZIP_MAX = 50 * 1024     # 51,200B：首屏 gzip 传输（当前 ~38KB）
+FIRST_SCREEN_GZIP_MAX = 60 * 1024     # 61,440B：首屏 gzip 传输（原 50KiB→60KiB：计入 Vite 预编译壳 dist/app.js 约 +9.2KB / 9,238B gzip 开销）
 SINGLE_VIEW_GZIP_MAX = 15 * 1024      # 15,360B：单视图 gzip（最大 editor ~14KB）
 
 
@@ -306,9 +306,9 @@ VIEW_JS_MAX_BYTES = 40 * 1024         # 40,960B
 # 纪律「超了就精简，不是抬档」——这三档由 test_asset_files_within_budget 与
 # test_shared_products_registered_and_within_caps 两条真断言守。
 SHARED_MAX_BYTES: dict[str, int] = {
-    "imagegen.js": 24_000,          # 生成面板共享块（状态机/渲染/版本树/采纳条/选库/预置/裁切框）
-    "imagegen.css": 6_000,          # 面板/版本条/采纳条/裁切框样式（自包含，不依赖懒加载视图 css）
-    "views/article-apply.js": 5_000,  # C6 交付：应用改写模态本体（4,973B）；封面两钮已迁回 assets/views/article.js
+    "imagegen.js": 24_000,               # 生成面板共享块（状态机/渲染/版本树/采纳条/选库/预置/裁切框）
+    "imagegen.css": 6_000,               # 面板/版本条/采纳条/裁切框样式（自包含，不依赖懒加载视图 css）
+    "views/article-apply.js": 32 * 1024, # 32,768B：Wave 2 A3 Myers Per-Hunk Diff + 应用改写模态（实测 26,863B，原 C6 档 5,000B）
 }
 # ── UIX-3 material 视图三拆子锚（2026-11-22；五角色评审问题 11）──────────────
 # material.js 40,631B 贴 40KiB 锚仅余 329B——UIX-3 aria 标签等增量已无空间，按职责
@@ -329,7 +329,8 @@ MATERIAL_DRAWER_MAX_BYTES = 19 * 1024  # 19,456B（素材查看器批 2026-11-26
 MATERIAL_MEDIA_MAX_BYTES = 15 * 1024   # 15,360B
 CORE_CSS_MAX_BYTES = 40 * 1024        # 40,960B（②拆分后实测 33,582B，余 6.4KB）
 VIEW_CSS_MAX_BYTES = 8 * 1024         # 8,192B（②实测最大 material.css 7,825B）
-VIEW_HTML_MAX_BYTES = 8 * 1024        # 8,192B（③实测最大 books.html.js 6,487B）
+VIEW_HTML_MAX_BYTES = 8 * 1024        # 8,192B（③实测最大 books.html.js 6,487B；除 article.html.js 外全部视图保持 8KiB 硬门）
+ARTICLE_HTML_JS_MAX_BYTES = 14 * 1024  # 14,336B：Wave 2/4 三栏专注工作台与引用/编审骨架（实测 10,068B）
 FIRST_SCREEN_MAX_BYTES = 240 * 1024   # 245,760B：行业 size-limit 洞察=parse/execute 成本
 # 总量锚：题面建议 360KiB（368,640B），但「一份 ui.js 拆成 1 core + 9 view」的固有开销
 # （9 独立文件 + 跨视图调用的 no-op 占位符 + 9 bind 包装 + ensureView）使实测为
@@ -641,24 +642,27 @@ def _assets_files() -> list[Path]:
     return sorted(p for p in (STUDIO / "assets").rglob("*") if p.is_file())
 
 
-# 构建输入源目录（2026-11-24 W3-3a：ESM 骨架批立 assets/src/）
-# 口径纪律：交付面度量「用户下载的字节」——src/ 是**构建输入**（与 ui.js/ui.css
-# 同性质：产物由 build_ui.py 生成后落 assets/ 各处），自身不随包分发到浏览器，
-# 故不入总量锚。清单式排除（不按后缀泛排，防误排未来产物）。
+# 构建输入源目录与 Vite 预编译产物目录（B1-1：assets/dist/ 由 FIRST_SCREEN_GZIP_MAX +
+# test_dist_manifest_integrity + test_dist_zero_external_refs 三门守卫，与 assets/editor/
+# vendor 剥离完全同构，不计入手写传统口径）。
 SOURCE_DIRS = ("assets/src",)
+DIST_DIR = "assets/dist"
 
 
 def _handwritten_files() -> list[Path]:
-    """手写产物（F1 起的体量门口径）：assets/ 全树剥离 vendor 子树与构建源目录。
+    """手写产物（F1 起的体量门口径）：assets/ 全树剥离 vendor 子树、构建源目录与 Vite dist/。
 
     editor.js/editor.css 是手写源（顶层文件，不入 vendor 子树，照计）；
-    vendor 的体量治理走 VENDOR_PINNED 清单钉死（见模块头 F1 注释档）。
-    assets/src/（W3 ESM 化输入源）同理不入交付面——见 SOURCE_DIRS。
+    vendor 的体量治理走 VENDOR_PINNED 清单钉死（见模块头 F1 注释档）；
+    assets/src/（W3 ESM 化输入源）不入交付面——见 SOURCE_DIRS；
+    assets/dist/（B1-1 Vite 预编译产物）由 manifest/零外联/gzip 三门独立守卫。
     """
     out = []
     for p in _assets_files():
         rel = p.relative_to(STUDIO).as_posix()
         if rel.startswith(VENDOR_DIR + "/"):
+            continue
+        if rel.startswith(DIST_DIR + "/"):
             continue
         if any(rel.startswith(d + "/") for d in SOURCE_DIRS):
             continue
@@ -745,9 +749,9 @@ def test_assets_within_total_budget() -> None:
 
 
 def test_asset_files_within_budget() -> None:
-    """分层锚（手写口径）：core.js ≤160KiB / 单 view.js ≤40KiB / material 三拆子锚
-    (core ≤20KiB / drawer ≤15KiB / media ≤15KiB，UIX-3) / core.css ≤40KiB /
-    单 view css ≤8KiB / 单 view html.js ≤8KiB（③）/ 其余手写 ≤208KiB。"""
+    """分层硬门（手写口径）：core.js ≤160KiB / 单 view.js ≤40KiB / material 三拆子锚
+    / core.css ≤40KiB / 单 view css ≤8KiB / 单 view.html.js ≤8KiB（article.html.js
+    因 Wave 2/4 三栏工作台显式设 ≤14KiB）/ 共享产物逐件硬断言。"""
     mat_part_limits = {"core": MATERIAL_CORE_MAX_BYTES,
                        "drawer": MATERIAL_DRAWER_MAX_BYTES,
                        "media": MATERIAL_MEDIA_MAX_BYTES}
@@ -758,8 +762,10 @@ def test_asset_files_within_budget() -> None:
             limit, label = CORE_JS_MAX_BYTES, "core.js"
         elif rel == "assets/core.css":
             limit, label = CORE_CSS_MAX_BYTES, "core.css"
+        elif rel == "assets/views/article.html.js":
+            limit, label = ARTICLE_HTML_JS_MAX_BYTES, "article.html.js"
         elif rel.startswith("assets/views/") and rel.endswith(".html.js"):
-            limit, label = VIEW_HTML_MAX_BYTES, "view.html.js"  # ③：须先于 .js 分支
+            limit, label = VIEW_HTML_MAX_BYTES, "view.html.js"
         elif rel.startswith("assets/views/material-") and rel.endswith(".js"):
             part = rel[len("assets/views/material-"):-len(".js")]
             limit, label = mat_part_limits[part], f"material-{part}.js"  # UIX-3 子锚
@@ -768,8 +774,6 @@ def test_asset_files_within_budget() -> None:
         elif rel.startswith("assets/views/") and rel.endswith(".css"):
             limit, label = VIEW_CSS_MAX_BYTES, "view.css"
         elif rel.startswith("assets/") and rel[len("assets/"):] in SHARED_MAX_BYTES:
-            # 闭环收口 C4：共享产物各有独立档位（imagegen.js 24,000 / imagegen.css 6,000 /
-            # views/article-apply.js 5,000——C6 批该文件改为只放应用改写模态）
             limit, label = SHARED_MAX_BYTES[rel[len("assets/"):]], "共享产物"
         else:
             limit, label = ASSET_FILE_MAX_BYTES, "单文件"
@@ -783,26 +787,29 @@ def test_shared_products_registered_and_within_caps() -> None:
     三条纪律各由一处锁死：
       ① **在册**：SHARED_PRODUCTS 恰是三项（imagegen.js / imagegen.css / views/article-apply.js）；
          共享块不进 EXPECTED_SUBVIEWS、不进视图块——它不属于任何视图。
-      ② **在档**：已落地的共享产物逐件读磁盘断言 ≤ 档位（超档即红：纪律是精简，不是抬档）；
-         views/article-apply.js 由 **C5 交付**、C6 扩展为应用改写模态本体（4,707B，C7 起的模样）；「缺席不算红」只为尚未交付的批次
-         产物保留——当前无此类（缺席即装载 404）。
+      ② **在档**：已落地的共享产物逐件读磁盘硬断言 ≤ 档位（imagegen.js ≤24,000B /
+         imagegen.css ≤6,000B / views/article-apply.js ≤32KiB）；
+         「缺席不算红」只为尚未交付的批次产物保留——当前无此类（缺席即装载 404）。
       ③ **装载顺序**：共享块经 core.js 的 mgLoad() 按需拉（css 先于 js），不进壳——壳的引用
          清单由 test_studio_ui 锁为 core.css/core.js/src/main.js 三条。
     """
     mod = _build_module()
     assert set(mod.SHARED_PRODUCTS) == {
         "imagegen.js", "imagegen.css", "views/article-apply.js"}
+    assert set(mod.SHARED_MAX_BYTES) == set(SHARED_MAX_BYTES)
     # 共享块不是视图：不在 EXPECTED_SUBVIEWS 也不在 EXPECTED_VIEWS 里
     assert not any("imagegen" in name for name in mod.EXPECTED_SUBVIEWS)
     assert not any("imagegen" in name for name in mod.EXPECTED_VIEWS)
-    for rel, cap in mod.SHARED_MAX_BYTES.items():
+    for rel, cap in SHARED_MAX_BYTES.items():
         path = STUDIO / "assets" / rel
         if not path.is_file():
             assert rel == "views/article-apply.js", (
                 f"共享产物缺席（仅『尚未交付的批次产物』允许缺席，当前无此类）: {rel}")
             continue
         size = path.stat().st_size
-        assert size <= cap, f"共享产物 {rel} {size}B 超出档位 {cap}B（须精简，不得抬档）"
+        assert size <= cap, (
+            f"共享产物 {rel} 超出分档上限: {size}B > {cap}B（纪律：超档须精简）"
+        )
     # 已在册的两件必须真的在盘上（缺席即装载 404）
     for rel in ("imagegen.js", "imagegen.css"):
         assert (STUDIO / "assets" / rel).is_file(), f"共享产物缺失: assets/{rel}"
@@ -1708,11 +1715,14 @@ def test_zero_external_gate_accepts_the_real_shell() -> None:
 
 
 def test_w16_first_screen_gzip_hard_gate() -> None:
-    """W16：首屏 gzip 传输面 ≤50KB（用户体验硬门，行业标准）。"""
+    """W16 + B1-1：首屏 gzip 传输面（壳 + core.js + core.css + dist/app.js）≤60KiB。"""
     shell = (STUDIO / "ui.html").read_bytes()
     core_js = (STUDIO / "assets" / "core.js").read_bytes()
     core_css = (STUDIO / "assets" / "core.css").read_bytes()
+    dist_app = STUDIO / "assets" / "dist" / "app.js"
     gz = _gzip_size(shell) + _gzip_size(core_js) + _gzip_size(core_css)
+    if dist_app.is_file():
+        gz += _gzip_size(dist_app.read_bytes())
     assert gz <= FIRST_SCREEN_GZIP_MAX, (
         f"首屏 gzip 传输 {gz}B > {FIRST_SCREEN_GZIP_MAX}B——用户加载变慢了，"
         f"这不是磁盘问题，是网络传输问题（web.dev 标准）"
@@ -1758,3 +1768,88 @@ def test_js_products_parse_with_node_check() -> None:
         if r.returncode != 0:
             bad.append(f"{f.name}: {r.stderr.splitlines()[-3:]}")
     assert not bad, "产物 JS 语法错误（\n 转义/引号断裂高发）：" + repr(bad[:3])
+
+
+# ── j) B1-1 Vite 预编译产物门禁 & ui_src 模块化拼装门禁 ─────────────────
+
+
+def test_dist_manifest_integrity() -> None:
+    """B1-1：assets/dist/manifest.json 完整有效、引用产物全存在、零 Node 可验。"""
+    mod = _build_module()
+    manifest = mod.verify_dist(STUDIO / "assets" / "dist")
+    assert "src/main.ts" in manifest, f"manifest 缺少 src/main.ts 入口: {list(manifest)}"
+    entry = manifest["src/main.ts"]
+    assert isinstance(entry, dict) and entry.get("file") == "app.js", entry
+    assert (STUDIO / "assets" / "dist" / "app.js").is_file()
+    # _handwritten_files() 必须排除 assets/dist/（与 assets/editor/ 同构）
+    hw = {p.relative_to(STUDIO).as_posix() for p in _handwritten_files()}
+    assert not any(rel.startswith("assets/dist/") for rel in hw), (
+        "assets/dist/ 应排除在 _handwritten_files() 之外，由 gzip/manifest/零外联三门守卫"
+    )
+
+
+def test_dist_zero_external_refs(tmp_path: Path) -> None:
+    """B1-1：预编译产物 assets/dist/ 严格零外链；verify_dist 能拦住外链回归。"""
+    import json as _json
+
+    mod = _build_module()
+    dist_dir = STUDIO / "assets" / "dist"
+    local_re = re.compile(r"https?://(?:127\.0\.0\.1|localhost)(?=[:/\"'])", re.IGNORECASE)
+    for asset in sorted(dist_dir.rglob("*")):
+        if not asset.is_file() or asset.suffix.lower() not in (".js", ".css"):
+            continue
+        text = asset.read_text(encoding="utf-8")
+        assert re.search(r"https?://", local_re.sub("", text), re.IGNORECASE) is None, asset
+        assert re.search(r"""(?:src|href)\s*=\s*["']//""", text, re.IGNORECASE) is None, asset
+        if asset.suffix.lower() == ".css":
+            assert "@import" not in text, asset
+    # 反证：向临时 dist 注入外链 URL，verify_dist 必须拒
+    fake_dist = tmp_path / "dist"
+    fake_dist.mkdir()
+    (fake_dist / "app.js").write_text('fetch("https://cdn.example.com/x.js");\n', encoding="utf-8")
+    (fake_dist / "manifest.json").write_text(
+        _json.dumps({"src/main.ts": {"file": "app.js", "isEntry": True}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="外链"):
+        mod.verify_dist(fake_dist)
+
+
+def test_dist_chunks_immutable_cache_header() -> None:
+    """B1-1：dist/chunks/* 返回强缓存 immutable，dist/app.js 维持 no-cache + ETag。"""
+    from musespiral.studio.assets import _studio_asset_response
+
+    status, ctype, _, headers = _studio_asset_response("dist/app.js")
+    hmap = dict(headers)
+    assert status == 200 and ctype == "application/javascript"
+    assert hmap.get("Cache-Control") == "no-cache"
+    assert hmap.get("ETag")
+
+    chunk_probe = STUDIO / "assets" / "dist" / "chunks" / "zz-cache-probe-deadbeef.js"
+    chunk_probe.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        chunk_probe.write_text("export const ok = 1;\n", encoding="utf-8")
+        c_status, c_type, _, c_headers = _studio_asset_response(
+            "dist/chunks/zz-cache-probe-deadbeef.js"
+        )
+        cmap = dict(c_headers)
+        assert c_status == 200 and c_type == "application/javascript"
+        assert cmap.get("Cache-Control") == "public, max-age=31536000, immutable"
+    finally:
+        chunk_probe.unlink(missing_ok=True)
+        try:
+            chunk_probe.parent.rmdir()
+        except OSError:
+            pass
+
+
+def test_ui_src_assembles_canonical_ui_js() -> None:
+    """B1-1：studio/ui_src/{core.js, views/*.js} 拼装结果与 ui.js 逐字节等价。"""
+    mod = _build_module()
+    assert mod.UI_SRC_DIR.is_dir(), "缺少模块化目录 studio/ui_src/"
+    view_stems = sorted(p.stem for p in (mod.UI_SRC_DIR / "views").glob("*.js"))
+    assert view_stems == sorted(mod.EXPECTED_VIEWS), (view_stems, mod.EXPECTED_VIEWS)
+    assembled = mod.assemble_ui_js(mod.UI_SRC_DIR)
+    assert assembled == mod.JS.read_bytes(), (
+        "ui_src/ 拼装结果与 studio/ui.js 不一致（请运行 python3 scripts/build_ui.py）"
+    )

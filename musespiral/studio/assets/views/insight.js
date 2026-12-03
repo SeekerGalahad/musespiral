@@ -208,6 +208,12 @@ renderStatsTrend();
 });
 function radarHint(){toast('请运行 musespiral topic-radar --refresh，或等周一 08:20 自动生成',OK);}
 $('radar-refresh').addEventListener('click',radarHint);
+if($('radar-feedback-btn'))$('radar-feedback-btn').addEventListener('click',function(){
+var p=$('radar-feedback-panel'),d=window.__msDist;
+if(!p||!d||!d.loadFeedbackPanel)return toast('反馈导入模块尚未就绪',ER);
+p.hidden=!p.hidden;
+if(!p.hidden)d.loadFeedbackPanel().then(function(m){m.mountFeedbackPanel(p,{onImported:function(){loadRadar(true).then(renderRadar);}});}).catch(function(e){toast('加载失败：'+e.message,ER);});
+});
 $('radar-body').addEventListener('click',function(e){if(e.target.closest('#radar-gen'))radarHint();});
 }
 bindInsight();

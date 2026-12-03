@@ -23,6 +23,7 @@ Microsoft Edge 的**语音合成服务端点**（`speech.platform.bing.com` 一�
 """
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,10 @@ from typing import Any
 from ...core.content.parser import parse_article
 from ...core.tts.script import speech_text
 from ...core.tts.voice import looks_like_mp3, normalize_rate, validate_voice
+
+# 字幕 Cue 聚合中文/英文断句标点（B6-2：每条字幕 ≤22 字）
+_CUE_BREAK_PUNCT = frozenset("。！？!?；;，,、：:")
+_TICKS_PER_SECOND = 10_000_000.0
 
 # 合成超时（秒）：TTS 是逐字流式返回，长文（万字级）实测分钟级；给 300s
 # 足够覆盖且不让 UI 无限等待。edge_tts.Communicate 的 receive_timeout 是
@@ -126,6 +131,172 @@ def _assert_mp3(path: Path) -> None:
         )
 
 
+def _collect_stream_chunks(communicate: Any) -> list[dict[str, Any]]:
+    """收集 edge_tts.Communicate 流式分片（优先 stream_sync，兼容仅实现 async stream 的假件）。"""
+    if hasattr(communicate, "stream_sync"):
+        return list(communicate.stream_sync())
+
+    async def _drain() -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        async for chunk in communicate.stream():
+            items.append(chunk)
+        return items
+
+    return asyncio.run(_drain())
+
+
+def _aggregate_word_cues(
+    words: list[dict[str, Any]],
+    *,
+    max_cue_chars: int = 22,
+) -> list[dict[str, Any]]:
+    """将 WordBoundary 词级时间戳按中文/英文标点与字数上限聚合成字幕 Cue 列表。"""
+    cues: list[dict[str, Any]] = []
+    buf_text = ""
+    buf_start: float | None = None
+    buf_end: float = 0.0
+
+    def _flush() -> None:
+        nonlocal buf_text, buf_start, buf_end
+        cleaned = buf_text.strip()
+        if cleaned and buf_start is not None:
+            cues.append(
+                {
+                    "index": len(cues) + 1,
+                    "start_s": round(buf_start, 3),
+                    "end_s": round(max(buf_end, buf_start + 0.05), 3),
+                    "text": cleaned,
+                }
+            )
+        buf_text = ""
+        buf_start = None
+        buf_end = 0.0
+
+    limit = max(6, int(max_cue_chars))
+    for w in words:
+        piece = str(w.get("text") or "").strip()
+        if not piece:
+            continue
+        start_s = float(w.get("start_s", 0.0))
+        end_s = float(w.get("end_s", start_s))
+
+        # 两个英文词之间补空格；中文直接拼接
+        sep = " " if (buf_text and buf_text[-1].isascii() and piece[0].isascii() and buf_text[-1].isalnum() and piece[0].isalnum()) else ""
+        if buf_text and len(buf_text) + len(sep) + len(piece) > limit:
+            _flush()
+            sep = ""
+        if buf_start is None:
+            buf_start = start_s
+        buf_text += sep + piece
+        buf_end = max(buf_end, end_s)
+
+        if piece[-1] in _CUE_BREAK_PUNCT and len(buf_text) >= max(4, limit // 3):
+            _flush()
+
+    _flush()
+    return cues
+
+
+def synthesize_timed(
+    article_text: str,
+    voice: str | None = None,
+    rate: str | None = None,
+    *,
+    out_path: str | Path,
+    max_cue_chars: int = 22,
+) -> dict[str, Any]:
+    """B6-2 带时间戳 TTS 合成（全仓唯一 `import edge_tts` 出口）。
+
+    使用 `Communicate(text, voice, rate=rate, boundary="WordBoundary")` 流式采集
+    音频帧与词级时间戳，按中文标点聚合为每条 ≤22 字的字幕 `cues`，原子写盘
+    `out_path` 并复核 MP3 魔数。
+    """
+    text = (article_text or "").strip()
+    if not text:
+        raise TTSServiceError("朗读文本为空（整篇只有代码块/表格/图片时无话可读）")
+    voice_name = validate_voice(voice)
+    rate_str = normalize_rate(rate)
+
+    edge_tts = _import_edge_tts()
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+
+    audio_buf = bytearray()
+    words: list[dict[str, Any]] = []
+    sentences: list[dict[str, Any]] = []
+
+    try:
+        try:
+            communicate = edge_tts.Communicate(
+                text, voice_name, rate=rate_str, boundary="WordBoundary"
+            )
+        except TypeError:
+            # 兼容不接受 boundary 参数的旧假件/老版本
+            communicate = edge_tts.Communicate(text, voice_name, rate=rate_str)
+
+        if hasattr(communicate, "stream_sync") or hasattr(communicate, "stream"):
+            for chunk in _collect_stream_chunks(communicate):
+                ctype = chunk.get("type")
+                if ctype == "audio":
+                    data = chunk.get("data") or b""
+                    if isinstance(data, (bytes, bytearray)):
+                        audio_buf.extend(data)
+                elif ctype in ("WordBoundary", "SentenceBoundary"):
+                    offset_s = float(chunk.get("offset", 0)) / _TICKS_PER_SECOND
+                    dur_s = float(chunk.get("duration", 0)) / _TICKS_PER_SECOND
+                    entry = {
+                        "text": str(chunk.get("text") or ""),
+                        "start_s": round(offset_s, 3),
+                        "end_s": round(offset_s + max(0.0, dur_s), 3),
+                    }
+                    if ctype == "WordBoundary":
+                        words.append(entry)
+                    else:
+                        sentences.append(entry)
+            tmp.write_bytes(bytes(audio_buf))
+        else:
+            communicate.save_sync(str(tmp))
+
+        _assert_mp3(tmp)
+        os.replace(tmp, target)
+    except TTSSynthesisError:
+        tmp.unlink(missing_ok=True)
+        raise
+    except BaseException as exc:
+        tmp.unlink(missing_ok=True)
+        raise TTSSynthesisError(
+            f"带时间戳语音合成失败（voice={voice_name} rate={rate_str}）：{exc}"
+        ) from exc
+
+    timing_source = words if words else sentences
+    cues = _aggregate_word_cues(timing_source, max_cue_chars=max_cue_chars)
+    if cues:
+        duration_s = round(max(c["end_s"] for c in cues), 3)
+    else:
+        # 若远端或测试假件未产出任何 Boundary 事件，按语速保守估时并产出整段字幕
+        duration_s = round(max(1.0, len(text) / 4.5), 3)
+        cues = [
+            {
+                "index": 1,
+                "start_s": 0.0,
+                "end_s": duration_s,
+                "text": text[:max_cue_chars],
+            }
+        ]
+
+    return {
+        "output": str(target),
+        "voice": voice_name,
+        "rate": rate_str,
+        "bytes": target.stat().st_size,
+        "chars": len(text),
+        "duration_s": duration_s,
+        "words": words,
+        "cues": cues,
+    }
+
+
 def synthesize_article(
     article_path: str | Path,
     voice: str | None = None,
@@ -151,4 +322,5 @@ __all__ = [
     "mp3_path_for",
     "synthesize",
     "synthesize_article",
+    "synthesize_timed",
 ]

@@ -85,18 +85,20 @@ def candidates(
     star_items: list[dict],
     published_titles: list[str] | None = None,
     *,
+    feedback_items: list[dict] | None = None,
     threshold: float = EXCLUDE_SIMILARITY,
 ) -> list[dict]:
-    """三源聚合 → 候选行列表（保留行在前按确定性序，被剔行追加尾部）。
+    """三源（可选扩展四源 feedback_items）聚合 → 候选行列表（保留行在前按确定性序，被剔行追加尾部）。
 
     每腿输入行形状（service 装配，宽容缺键）：
-      radar_items  {material_id, title, score, grade?, url?}
-      kb_items     {path, title, score}
-      star_items   {material_id, title, url?}
+      radar_items     {material_id, title, score, grade?, url?}
+      kb_items        {path, title, score}
+      star_items      {material_id, title, url?}
+      feedback_items  {material_id, title, score?, count?, platform?, sample_quotes?, high_intent?}
 
     输出行：{kind, title, refs, score, reasons[]}，被剔行另带
-    excluded={matched_title, similarity}。同输入两次调用输出逐字节一致
-    （json.dumps 可复现——确定性验收线）。
+    excluded={matched_title, similarity}。不传 feedback_items 时输出与原三源版本逐字节一致；
+    同输入两次调用输出逐字节一致（json.dumps 可复现——确定性验收线）。
     """
     rows: list[dict] = []
     # 构造序钉死 radar→kb→star（同 (score,kind,title) 重复行时稳定序的兜底）
@@ -130,6 +132,22 @@ def candidates(
                           url=str(item.get("url") or "") or None),
             "score": STAR_SCORE,
             "reasons": ["人工星标"],
+        })
+    for item in feedback_items or []:
+        count = max(1, int(item.get("count") or 1))
+        platform = str(item.get("platform") or "generic")
+        raw_score = item.get("score")
+        if raw_score is not None and int(raw_score) > 0:
+            fb_score = min(95, int(raw_score))
+        else:
+            high_intent_bonus = 10 if item.get("high_intent") else 0
+            fb_score = min(95, 45 + count * 5 + high_intent_bonus)
+        rows.append({
+            "kind": "feedback",
+            "title": str(item.get("title") or ""),
+            "refs": _refs(material_id=str(item.get("material_id") or "") or None),
+            "score": fb_score,
+            "reasons": [f"受众高频追问 ({count} 条)", f"来源: {platform}"],
         })
     _mark_excluded(rows, list(published_titles or []), float(threshold))
     kept = [r for r in rows if "excluded" not in r]

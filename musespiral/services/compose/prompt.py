@@ -21,6 +21,7 @@ from ...core.composition import (
     select_sections as _select_sections,
 )
 from ...core.discovery import scanner
+from ...core.style.voice import load_voice_directives
 from ...infra.ai.habits_inject import load_style_samples, style_block
 from .characters import _CHARACTERS_HEADER, _session_characters, characters_block
 from .foreshadowing import FORESHADOWING_HEADER as _FORESHADOWING_HEADER
@@ -198,7 +199,11 @@ def build_prompt(session: CompositionSession, *, template: str | None = None) ->
         summary = _round_diff_summary(session.rounds, session.draft, ROUND_CONTEXT_K)
         if summary:
             decisions_text += f"\n\n近几轮块级变化：\n{summary}"
-    style_text = style_block(_load_habits_for_style(), load_style_samples())
+    style_text = style_block(
+        _load_habits_for_style(),
+        load_style_samples(),
+        voice_directives=load_voice_directives(),
+    )
     values = {
         "style": style_text,
         "sources": sources_text,

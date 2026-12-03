@@ -48,24 +48,22 @@ def _action_save(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _action_article_apply(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/article/apply {confirm:true, article, source, scope?, selected?}（闭环收口 C3 §6.1）。
+    """POST /api/article/apply {confirm:true, article, source, scope?, selected?, hunks?, base_sha256?}（A3.1 扩展）。
 
-    把 AI 产物应用到原文正文：source=annotated（按批注改写稿）/ quality_fix（质量环修复稿）。
-    scope=all（缺省）整篇替换；scope=selection 只换与选段相交的改动块——**仅 quality_fix**
-    （annotated 是整篇改写，只支持整篇，裁决②）。正文经 annotations._save_body 落盘：应用
-    前当前版自动入版本池 + frontmatter 字节不动 + 原子写（§6.2 回退保障）。同步文件操作，
-    不建 job。形状/入参错（含选段找不到 / 不唯一 / 无对应改动 / 修复稿早于原文）→ 400；
-    文章 / 产物不存在 → 404。返回 `{ok, backup: "<stem>.md.bak.<ts>", applied: N}`——`applied`
-    恒为改动的块数（整篇应用 = 全文改动块数；产物与正文一致 → 400，不写盘）。写回保持
-    原文的换行风格（CRLF / LF）。
+    把 AI 产物应用到原文正文：source=annotated（按批注改写稿）/ quality_fix（质量环修复稿）/
+    editorial（编审行级补丁，仅 scope=hunks）。scope=all（缺省）整篇替换；scope=selection 只换与
+    选段相交的改动块（仅 quality_fix）；scope=hunks 按 0-based 半开区间 [old_start, old_end)
+    逐块精确应用并校验 base_sha256 乐观锁（不匹配恒返 409 Conflict）。正文经 annotations._save_body
+    落盘：应用前当前版自动入版本池 + frontmatter 字节不动 + 原子写。
     """
     article_rel = _require_str(data, "article")
-    source = data.get("source")
-    if not isinstance(source, str) or source not in article_apply.SOURCE_SUFFIXES:
-        raise _HttpError(400, f"source 必须是 {'/'.join(article_apply.SOURCE_SUFFIXES)} 之一: {source!r}")
     scope = data.get("scope", "all")
-    if scope not in article_apply.SCOPES:
+    if not isinstance(scope, str) or scope not in article_apply.SCOPES:
         raise _HttpError(400, f"scope 必须是 {'|'.join(article_apply.SCOPES)} 之一: {scope!r}")
+    source = data.get("source")
+    allowed_sources = article_apply.HUNK_SOURCES if scope == "hunks" else tuple(article_apply.SOURCE_SUFFIXES)
+    if not isinstance(source, str) or source not in allowed_sources:
+        raise _HttpError(400, f"source 必须是 {'/'.join(allowed_sources)} 之一: {source!r}")
     if scope == "selection" and source != "quality_fix":
         raise _HttpError(400, article_apply.SELECTION_ONLY_HINT)
     selected = data.get("selected")
@@ -74,15 +72,24 @@ def _action_article_apply(ctx: _StudioContext, data: dict[str, Any]) -> dict[str
     selected = (selected or "").strip()
     if scope == "selection" and not selected:
         raise _HttpError(400, "scope=selection 时缺少必填字段 selected（选中的原文片段）")
+    hunks = data.get("hunks")
+    base_sha256 = data.get("base_sha256")
     article_path = _resolve_file(ctx.root, article_rel)
     try:
         new_body, applied = article_apply.new_body(
-            article_path, source=source, scope=scope, selected=selected or None,
+            article_path,
+            source=source,
+            scope=scope,
+            selected=selected or None,
+            hunks=hunks,
+            base_sha256=base_sha256,
         )
     except FileNotFoundError:
         product = article_apply.product_path(article_path, source)
         how = "按批注改写" if source == "annotated" else "质量环"
         raise _HttpError(404, f"产物不存在: {product.name}（先运行一次{how}生成）") from None
+    except article_apply.ConflictError as err:
+        raise _HttpError(409, str(err)) from None
     except ValueError as err:
         raise _HttpError(400, str(err)) from None
     except OSError as exc:

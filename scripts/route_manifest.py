@@ -29,6 +29,24 @@ def _get_routes() -> list[str]:
             if isinstance(right, ast.Constant) and isinstance(right.value, str):
                 if right.value.startswith("/api/") or right.value.startswith("/asset"):
                     out.append(right.value)
+        # B2 SSE 长连接旁路（routing._SSE_GET_ROUTES 的 frozenset 字面量，与 _BINARY_POST_ROUTES 同构）
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "_SSE_GET_ROUTES":
+            val = node.value
+            if isinstance(val, ast.Call):
+                for a in val.args:
+                    if isinstance(a, ast.Set):
+                        for e in a.elts:
+                            if isinstance(e, ast.Constant) and isinstance(e.value, str):
+                                out.append(e.value)
+        elif isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name) and tgt.id == "_SSE_GET_ROUTES":
+                    if isinstance(node.value, ast.Call):
+                        for a in node.value.args:
+                            if isinstance(a, ast.Set):
+                                for e in a.elts:
+                                    if isinstance(e, ast.Constant) and isinstance(e.value, str):
+                                        out.append(e.value)
     return sorted(set(out))
 
 

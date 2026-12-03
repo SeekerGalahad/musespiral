@@ -13,11 +13,14 @@
 from __future__ import annotations
 
 import json
+import queue
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from ..infra.events import default_bus
 from .actions import _ACTION_ROUTES
 from .assets import (
     _maybe_gzip,
@@ -30,14 +33,18 @@ from .plugin_actions import (  # 三态裁决动态 POST（AI-1 批）+ 节点�
     run_adjudicate,
     run_regenerate,
 )
-from .routing import _GET_ROUTES, _get_response
+from .routing import _GET_ROUTES, _SSE_GET_ROUTES, _get_response
 from .security import (
     _HTML_CTYPE,
     _HttpError,
     _JSON_CTYPE,
+    _SECRET_RE,
+    _SECRET_TOKEN_MASK,
+    _SECRET_TOKEN_RE,
     _StudioContext,
     _error_payload,
     _json_bytes,
+    _mask_paths,
     _require_confirm,
     _sanitize_error,
 )
@@ -47,6 +54,54 @@ from .security import (
 # 不经 _ACTION_ROUTES 的 JSON 动作分派；路由面锁（test_architecture
 # CONTRACT_POST_EXACT）与 _ACTION_ROUTES 取并集对拍。
 _BINARY_POST_ROUTES = frozenset({"/api/materials/upload"})
+
+# B2 SSE 连接治理常量（正典=musespiral-AB演进-02 §2.4）
+_SSE_CTYPE = "text/event-stream; charset=utf-8"
+MAX_SSE_CLIENTS = 16
+SSE_HEARTBEAT_SECONDS = 15.0
+_SSE_ACTIVE_LOCK = threading.Lock()
+_SSE_ACTIVE_COUNT = 0
+
+
+def _sanitize_sse_text(text: str, root: Path | None) -> str:
+    """SSE 载荷字符串脱敏：打码密钥与 root 外路径（不截断正常 JSON 内容）。"""
+    out = _SECRET_RE.sub(r"\1=***", text)
+    out = _SECRET_TOKEN_RE.sub(_SECRET_TOKEN_MASK, out)
+    return _mask_paths(out, root)
+
+
+def _sanitize_sse_value(val: Any, root: Path | None) -> Any:
+    if isinstance(val, str):
+        return _sanitize_sse_text(val, root)
+    if isinstance(val, dict):
+        return {k: _sanitize_sse_value(v, root) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_sanitize_sse_value(v, root) for v in val]
+    return val
+
+
+def _parse_last_event_id(raw: str | None) -> int | None:
+    if raw is None:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        val = int(text)
+    except ValueError:
+        return None
+    return val if val >= 0 else None
+
+
+def _parse_topics(query: dict[str, list[str]]) -> frozenset[str] | None:
+    raw_list = query.get("topics") or []
+    parts: list[str] = []
+    for item in raw_list:
+        for tok in item.split(","):
+            tok = tok.strip()
+            if tok:
+                parts.append(tok)
+    return frozenset(parts) if parts else None
 
 
 def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
@@ -154,6 +209,11 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
                         else:
                             self._send_json(200, run_adjudicate(ctx, data, rid, action))
                         return
+                if path in _SSE_GET_ROUTES:
+                    if method != "GET":
+                        raise _HttpError(405, "方法不允许（仅 GET/POST）")
+                    self._handle_sse(ctx, query)
+                    return
                 if path in _GET_ROUTES:
                     # 档A /api/discover/star 为 GET/POST 双态路径：方法不符时
                     # 让落到下方动作分支（其余 GET 路径维持 405 语义不变）
@@ -183,6 +243,61 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
                 self._send_json(err.code, _error_payload(err, ctx.root))
             except Exception as err:  # 兜底：JSON 可读错误，不吐 HTML traceback
                 self._send_json(500, _error_payload(err, ctx.root))
+
+        # ---- SSE 实时推送（B2，正典 §2.4）----
+
+        def _handle_sse(self, ctx: _StudioContext, query: dict[str, list[str]]) -> None:
+            """GET /api/events：Server-Sent Events 长连接流（严禁 gzip）。"""
+            global _SSE_ACTIVE_COUNT
+            with _SSE_ACTIVE_LOCK:
+                if _SSE_ACTIVE_COUNT >= MAX_SSE_CLIENTS:
+                    self._send(
+                        503,
+                        _JSON_CTYPE,
+                        _json_bytes({"ok": False, "error": "实时连接数已达上限，请降级轮询"}),
+                        (("Retry-After", "5"),),
+                    )
+                    return
+                _SSE_ACTIVE_COUNT += 1
+
+            raw_last_id = self.headers.get("Last-Event-ID")
+            if not raw_last_id:
+                raw_last_id = (query.get("last_event_id") or [""])[-1]
+            last_event_id = _parse_last_event_id(raw_last_id)
+            topics = _parse_topics(query)
+            bus = default_bus()
+            sub = bus.subscribe(topics=topics, last_event_id=last_event_id)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", _SSE_CTYPE)
+                self.send_header("Cache-Control", "no-cache, no-transform")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                self.wfile.write(b"retry: 3000\n\n")
+                self.wfile.flush()
+                while True:
+                    try:
+                        event = sub.queue.get(timeout=SSE_HEARTBEAT_SECONDS)
+                    except queue.Empty:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+                        continue
+                    if event is None:
+                        break
+                    safe_data = _sanitize_sse_value(event.data, ctx.root)
+                    payload = json.dumps(safe_data, ensure_ascii=False, default=str)
+                    frame = (
+                        f"id: {event.id}\nevent: {event.type}\ndata: {payload}\n\n"
+                    ).encode("utf-8")
+                    self.wfile.write(frame)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass  # 客户端主动断开不影响服务端
+            finally:
+                bus.unsubscribe(sub)
+                with _SSE_ACTIVE_LOCK:
+                    _SSE_ACTIVE_COUNT = max(0, _SSE_ACTIVE_COUNT - 1)
 
         # ---- 请求体 ----
 
@@ -303,6 +418,20 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class StudioHTTPServer(ThreadingHTTPServer):
+    """Studio HTTP 服务器：守护线程 + 关闭时唤醒全部 SSE 订阅者防死锁。"""
+
+    daemon_threads = True
+
+    def shutdown(self) -> None:
+        default_bus().close_all()
+        super().shutdown()
+
+    def server_close(self) -> None:
+        default_bus().close_all()
+        super().server_close()
+
+
 def make_server(root: str | Path, port: int = 0, db: str | Path | None = None) -> ThreadingHTTPServer:
     """构造 Studio HTTP 服务器（未启动，调用方 serve_forever/线程自起）。
 
@@ -314,4 +443,4 @@ def make_server(root: str | Path, port: int = 0, db: str | Path | None = None) -
     if not root_path.is_dir():
         raise FileNotFoundError(f"工作目录不存在: {root_path}")
     ctx = _StudioContext(root=root_path, db=db)
-    return ThreadingHTTPServer(("127.0.0.1", port), _make_handler(ctx))
+    return StudioHTTPServer(("127.0.0.1", port), _make_handler(ctx))

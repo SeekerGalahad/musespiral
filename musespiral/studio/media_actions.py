@@ -34,7 +34,7 @@ from typing import Any
 
 from ..core.materials.tags import normalize_tags
 from ..infra.ai import profiles as ai_profiles
-from ..infra.media_gen import MediaGenError
+from ..infra.media_gen import MediaGenCancelledError, MediaGenError
 from ..services import collections_service
 from ..services import media_gen_service
 from ..core.prompts.dialects import negative_policy
@@ -199,6 +199,32 @@ def _prompt_plan(
         raise _HttpError(400, _sanitize_error(err, None)) from None
 
 
+def _optional_request_id(data: dict[str, Any]) -> str | None:
+    """可选取消关联 ID（A1.4：16 位小写 hex，省略或空串视为未给）。"""
+    rid = data.get("request_id")
+    if rid is None:
+        return None
+    if not isinstance(rid, str):
+        raise _HttpError(400, "request_id 必须是 16 位 hex 字符串（可省略）")
+    rid = rid.strip()
+    if not rid:
+        return None
+    if not _PREVIEW_ID_RE.match(rid):
+        raise _HttpError(400, f"request_id 必须是 16 位 hex: {rid!r}")
+    return rid
+
+
+def _cancelled_payload(err: MediaGenCancelledError) -> dict[str, Any]:
+    """在途生图/修图被取消时的 200 业务降级响应体（A1.4）。"""
+    return {
+        "ok": False,
+        "cancelled": True,
+        "stage": err.stage,
+        "billing_status": err.billing_status,
+        "error": str(err),
+    }
+
+
 def _action_generate_image(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
     """POST /api/action/generate_image {prompt?, prompt_id?, values?, size?, seed?,
     params?, profile?}。
@@ -228,6 +254,7 @@ def _action_generate_image(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
     seed = _optional_seed(data)
     params = _optional_params(data)
     profile = _optional_profile(data)
+    request_id = _optional_request_id(data)
     negative_prompt = (params or {}).get("negative_prompt")
 
     plan = None
@@ -255,15 +282,22 @@ def _action_generate_image(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
     if plan is not None:
         effective_params = _negative_by_dialect(profile, negative_prompt or plan.negative)
     try:
-        result = media_gen_service.preview(
-            prompt_text,
-            size=size, seed=seed, params=effective_params, profile=profile,
-            prompt_id=prompt_id,
-            prompt_version=plan.prompt_version if plan is not None else None,
-            values=plan.values if plan is not None else None,
-        )
+        preview_kwargs: dict[str, Any] = {
+            "size": size,
+            "seed": seed,
+            "params": effective_params,
+            "profile": profile,
+            "prompt_id": prompt_id,
+            "prompt_version": plan.prompt_version if plan is not None else None,
+            "values": plan.values if plan is not None else None,
+        }
+        if request_id is not None:
+            preview_kwargs["request_id"] = request_id
+        result = media_gen_service.preview(prompt_text, **preview_kwargs)
     except media_gen_service.MediaGenServiceError as err:
         raise _HttpError(400, str(err)) from None
+    except MediaGenCancelledError as err:
+        return _cancelled_payload(err)
     except MediaGenError as err:
         return _error_payload(err, ctx.root)
     out = {"ok": True, **result}
@@ -330,18 +364,44 @@ def _action_edit_image(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, A
     values = data.get("values")
     if values is not None and not isinstance(values, dict):
         raise _HttpError(400, "values 必须是对象（变量名 → 文本，可省略）")
+    request_id = _optional_request_id(data)
     try:
-        result = media_gen_service.preview(
-            prompt,
-            size=size, seed=_optional_seed(data), profile=_optional_profile(data),
-            prompt_id=prompt_id.strip(), values=values,
-            op="edit", edit_instruction=prompt, aspect_ratio=aspect_ratio, **parent,
-        )
+        preview_kwargs: dict[str, Any] = {
+            "size": size,
+            "seed": _optional_seed(data),
+            "profile": _optional_profile(data),
+            "prompt_id": prompt_id.strip(),
+            "values": values,
+            "op": "edit",
+            "edit_instruction": prompt,
+            "aspect_ratio": aspect_ratio,
+            **parent,
+        }
+        if request_id is not None:
+            preview_kwargs["request_id"] = request_id
+        result = media_gen_service.preview(prompt, **preview_kwargs)
     except media_gen_service.MediaGenServiceError as err:
         raise _HttpError(400, str(err)) from None
+    except MediaGenCancelledError as err:
+        return _cancelled_payload(err)
     except MediaGenError as err:
         return _error_payload(err, ctx.root)
     return {"ok": True, **result}
+
+
+def _action_media_cancel(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/action/media_cancel {confirm: true, request_id: "<16-hex>"}（A1.4）。
+
+    中断在途生图/修图请求并明确返回计费状态（not_billed / provider_dependent /
+    likely_billed / unknown）。重复取消幂等；缺参或非 16 位 hex → 400。
+    """
+    rid = data.get("request_id")
+    if not isinstance(rid, str) or not _PREVIEW_ID_RE.match(rid.strip()):
+        raise _HttpError(400, f"request_id 必须是 16 位 hex: {rid!r}")
+    try:
+        return media_gen_service.cancel_inflight(rid.strip())
+    except media_gen_service.MediaGenServiceError as err:
+        raise _HttpError(400, str(err)) from None
 
 
 def _action_prompt_from_preview(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:

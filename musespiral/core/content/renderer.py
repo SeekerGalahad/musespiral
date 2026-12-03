@@ -20,6 +20,7 @@ from pygments import highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import get_lexer_by_name, TextLexer
 
+from .citations import compile_citations_html
 from .parser import ParsedArticle
 
 # 内置主题 YAML 数据目录（Phase C 自 musespiral/renderer/themes/ 随包迁入 themes_data/）
@@ -114,18 +115,31 @@ class Renderer:
         self.styles = _resolve_components(self.theme)
         self.code_theme = code_theme
 
-    def render(self, article: ParsedArticle) -> str:
+    def render(
+        self,
+        article: ParsedArticle,
+        citation_map: dict[str, dict[str, Any]] | None = None,
+    ) -> str:
         """Render parsed article to a complete HTML document string."""
         parts: list[str] = []
         for block in article.blocks:
             parts.append(self._render_block(block))
         body = "\n".join(parts)
 
+        footnotes: list[str] = []
         # frontmatter linkfoot: false disables link→footnote conversion entirely
         if article.metadata.get("linkfoot", True):
             body, footnotes = _convert_links_to_footnotes(body)
-            if footnotes:
-                body += self._render_footnotes(footnotes)
+
+        # B5 类型化引用令牌编译（零 I/O：citation_map 由上层服务预先装配）
+        if citation_map:
+            body, citation_notes = compile_citations_html(
+                body, citation_map, start_index=len(footnotes) + 1
+            )
+            footnotes.extend(citation_notes)
+
+        if footnotes:
+            body += self._render_footnotes(footnotes)
 
         title = article.metadata.get("title", "")
         return self._wrap_document(title, body)
@@ -203,12 +217,19 @@ class Renderer:
         return re.sub(r"<img\b[^>]*>", repl, text, flags=re.IGNORECASE)
 
     def _render_footnotes(self, links: list[str]) -> str:
-        items = "".join(
-            f'<li style="font-size: 13px; color: #9ca3af; margin: 4px 0;">'
-            f'<a href="{url}" style="color: #9ca3af; word-break: break-all;">[{i}] {url}</a></li>'
-            for i, url in enumerate(links, 1)
-        )
-        return f'<ol style="{_FOOTNOTES_OL_STYLE}">{items}</ol>'
+        rendered: list[str] = []
+        for i, entry in enumerate(links, 1):
+            if entry.startswith(("http://", "https://")):
+                rendered.append(
+                    f'<li style="font-size: 13px; color: #9ca3af; margin: 4px 0;">'
+                    f'<a href="{entry}" style="color: #9ca3af; word-break: break-all;">[{i}] {entry}</a></li>'
+                )
+            else:
+                rendered.append(
+                    f'<li style="font-size: 13px; color: #9ca3af; margin: 4px 0;">'
+                    f'<span style="color: #9ca3af; word-break: break-all;">[{i}] {entry}</span></li>'
+                )
+        return f'<ol style="{_FOOTNOTES_OL_STYLE}">{"".join(rendered)}</ol>'
 
     def _wrap_document(self, title: str, body: str) -> str:
         bg = self.theme.get("colors", {}).get("background", "#ffffff")

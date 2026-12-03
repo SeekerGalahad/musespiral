@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 # 风格资产文件名（~/.musespiral/ 下，纯本地：永不入 git、永不上云）
 STYLE_SAMPLES_FILE = "style_samples.md"
@@ -86,12 +86,108 @@ def _samples_section(samples: str) -> str:
     return head + "\n" + body
 
 
-def style_block(habits: Iterable[object], samples: str) -> str:
-    """组装 style 块：habits 摘要（≤12 条）+ 范文选段（≤3 段）。
+# compact 模式字符上限（专供 ghost_write：≤150 tokens ≈ ≤220 中英文混合字符）
+_COMPACT_MAX_CHARS = 220
 
-    恒定边界标记包裹；两资产全无（无 habits 且范文无有效段）返回空串，
-    调用方据此不注入不报错。
+
+def _voice_compact_section(voice_directives: dict[str, Any]) -> str:
+    """精简文风块（ghost_write 专用）：tone + Top 2 修辞规则 + 禁用词红线（严格控长）。"""
+    parts: list[str] = []
+    tone = str(voice_directives.get("tone") or "").strip()
+    if tone:
+        parts.append(f"语气：{tone[:40]}")
+    rules = [str(r).strip() for r in (voice_directives.get("rhetoric_rules") or []) if str(r).strip()]
+    if rules:
+        top_rules = "；".join(r[:36] for r in rules[:2])
+        parts.append(f"规则：{top_rules}")
+    blacklist = [str(w).strip() for w in (voice_directives.get("blacklist") or []) if str(w).strip()]
+    if blacklist:
+        bl_text = "、".join(blacklist[:12])
+        parts.append(f"禁用词：{bl_text}")
+    if not parts:
+        return ""
+    body = "\n".join(parts)
+    if len(body) > _COMPACT_MAX_CHARS:
+        body = body[: _COMPACT_MAX_CHARS - 1] + "…"
+    return body
+
+
+def _voice_full_section(voice_directives: dict[str, Any]) -> str:
+    """完整 VOICE.md 结构化指令节（零上探，仅消费纯 dict）。"""
+    lines: list[str] = []
+    label = str(voice_directives.get("label") or "").strip()
+    tone = str(voice_directives.get("tone") or "").strip()
+    if label or tone:
+        head = f"文风人设（{label}）：" if label else "文风人设："
+        lines.append(f"{head}{tone}" if tone else head.rstrip("："))
+
+    len_target = voice_directives.get("sentence_len_target")
+    burstiness = voice_directives.get("burstiness_min")
+    para_max = voice_directives.get("para_len_max")
+    rhythm_bits: list[str] = []
+    if isinstance(len_target, (list, tuple)) and len(len_target) >= 2:
+        rhythm_bits.append(f"推荐句长 {len_target[0]}–{len_target[1]} 字")
+    if isinstance(burstiness, (int, float)) and burstiness > 0:
+        rhythm_bits.append(f"长短句交替（CV ≥ {burstiness:.2f}）")
+    if isinstance(para_max, int) and para_max > 0:
+        rhythm_bits.append(f"单段 ≤ {para_max} 字")
+    if rhythm_bits:
+        lines.append("节奏目标：" + "；".join(rhythm_bits))
+
+    rules = [str(r).strip() for r in (voice_directives.get("rhetoric_rules") or []) if str(r).strip()]
+    if rules:
+        lines.append("修辞规则：")
+        lines.extend(f"- {r}" for r in rules[:8])
+
+    blacklist = [str(w).strip() for w in (voice_directives.get("blacklist") or []) if str(w).strip()]
+    if blacklist:
+        lines.append("禁用词红线（严禁出现）：" + "、".join(blacklist[:30]))
+
+    samples = [str(s).strip() for s in (voice_directives.get("samples") or []) if str(s).strip()]
+    if samples:
+        lines.append("代表范文（模仿节奏与体感，勿照抄内容）：")
+        lines.extend(f"【范文 {i}】{s}" for i, s in enumerate(samples[:2], 1))
+
+    return "\n".join(lines)
+
+
+def style_block(
+    habits: Iterable[object],
+    samples: str = "",
+    *,
+    voice_directives: dict[str, Any] | None = None,
+    compact: bool = False,
+) -> str:
+    """组装 style 块：优先渲染 VOICE.md 结构化指令，否则回退 habits（≤12）+ 范文（≤3）。
+
+    恒定边界标记包裹；全部资产为空时返回空串，调用方据此不注入不报错。
     """
+    if voice_directives:
+        if compact:
+            compact_part = _voice_compact_section(voice_directives)
+            if not compact_part:
+                return ""
+            return f"{STYLE_OPEN}\n{compact_part}\n{STYLE_CLOSE}"
+        voice_part = _voice_full_section(voice_directives)
+        habit_part = habits_prompt(list(habits)[:HABITS_MAX])
+        if not voice_part and not habit_part:
+            return ""
+        lines = [STYLE_OPEN, STYLE_HEADER]
+        if voice_part:
+            lines += ["", voice_part]
+        if habit_part:
+            lines += ["", habit_part]
+        lines.append(STYLE_CLOSE)
+        return "\n".join(lines)
+
+    if compact:
+        # 无 VOICE.md 时 compact 模式只做轻量回退（取前 2 条习惯，控长）
+        habit_list = list(habits)[:2]
+        if not habit_list:
+            return ""
+        compact_habits = "；".join(f"{h.rule}" for h in habit_list)[:_COMPACT_MAX_CHARS]
+        return f"{STYLE_OPEN}\n写作习惯：{compact_habits}\n{STYLE_CLOSE}"
+
     habit_part = habits_prompt(list(habits)[:HABITS_MAX])
     sample_part = _samples_section(samples)
     if not habit_part and not sample_part:

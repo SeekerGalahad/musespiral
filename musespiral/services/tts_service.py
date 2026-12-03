@@ -13,7 +13,11 @@ from .publish.tts_service import (  # noqa: F401
     TTSServiceError,
     TTSSynthesisError,
     TTSUnavailableError,
+    _CUE_BREAK_PUNCT,
+    _TICKS_PER_SECOND,
+    _aggregate_word_cues,
     _assert_mp3,
+    _collect_stream_chunks,
     _import_edge_tts,
     annotations,
     looks_like_mp3,
@@ -23,6 +27,7 @@ from .publish.tts_service import (  # noqa: F401
     speech_text,
     synthesize,
     synthesize_article,
+    synthesize_timed,
     validate_voice,
 )
 
@@ -33,7 +38,11 @@ __all__ = [
     "TTSServiceError",
     "TTSSynthesisError",
     "TTSUnavailableError",
+    "_CUE_BREAK_PUNCT",
+    "_TICKS_PER_SECOND",
+    "_aggregate_word_cues",
     "_assert_mp3",
+    "_collect_stream_chunks",
     "_import_edge_tts",
     "annotations",
     "looks_like_mp3",
@@ -43,5 +52,6 @@ __all__ = [
     "speech_text",
     "synthesize",
     "synthesize_article",
+    "synthesize_timed",
     "validate_voice",
 ]
