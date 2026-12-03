@@ -5,12 +5,20 @@
   - POST /api/xhs_deck/build        → _action_xhs_deck_build
   - POST /api/xhs_deck/render       → _action_xhs_deck_render (异步 job kind=xhs_deck_render)
   - POST /api/xhs_deck/render_slide → _action_xhs_deck_render_slide (同步单卡重绘)
+
+图卡 PNG 引用形态（2026-12-03 0.9.1 修复）：`/media/<root 内相对路径>?v=<版本>`
+——走 B3 媒体静态面（`assets._media_static_response`，双域白名单只读）。此前误拼
+`/api/file?path=`（该路由不存在）→ 界面缩略图与讲解视频全裂（旧测试只断言字符串
+形态、没真取）。`slide_count`/`slide_hard_max`/`slide_overflow` 三个读面字段供界面
+显式提示「候选张数超小红书单帖上限」——确定性拆卡**不截断**（设计明写「绝不丢弃
+任何 H2 标题」，见 `deck.build_deck_outline` 文档串），越限只提示、由人精选。
 """
 from __future__ import annotations
 
 from typing import Any
 from urllib.parse import quote
 
+from ..core.visual.cards.deck import XHS_HARD_MAX_SLIDES
 from ..services import xhs_deck_service
 from .security import (
     _HttpError,
@@ -25,6 +33,21 @@ from .security import (
 def _first(query: dict[str, list[str]], key: str) -> str:
     vals = query.get(key)
     return vals[0] if vals else ""
+
+
+def _deck_media_url(rel_png: str, version: int) -> str:
+    """图卡 PNG → `/media/<rel>?v=<版本>`（斜杠保留：/media/<rel> 是路径即身份的旁路面）。"""
+    return f"/media/{quote(rel_png, safe='/')}?v={version}"
+
+
+def _slide_shape_meta(deck_data: dict[str, Any] | None) -> dict[str, Any]:
+    """读面：候选张数 vs 单帖上限（供界面提示；不改写 deck 本体）。"""
+    n = len(deck_data.get("slides") or []) if deck_data else 0
+    return {
+        "slide_count": n,
+        "slide_hard_max": XHS_HARD_MAX_SLIDES,
+        "slide_overflow": n > XHS_HARD_MAX_SLIDES,
+    }
 
 
 def _enrich_slides_for_ui(
@@ -42,7 +65,7 @@ def _enrich_slides_for_ui(
             rel_png = _rel(ctx.root, png)
             item["png_exists"] = True
             item["png_path"] = rel_png
-            item["png_url"] = f"/api/file?path={quote(rel_png)}&v={version}"
+            item["png_url"] = _deck_media_url(rel_png, version)
         else:
             item["png_exists"] = False
             item["png_path"] = None
@@ -65,6 +88,7 @@ def _xhs_deck_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[
             "article": _rel(ctx.root, article_path),
             "deck": None,
             "slides": [],
+            **_slide_shape_meta(None),
         }
     return {
         "ok": True,
@@ -72,6 +96,7 @@ def _xhs_deck_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[
         "article": _rel(ctx.root, article_path),
         "deck": deck_data,
         "slides": _enrich_slides_for_ui(ctx, article_path, deck_data),
+        **_slide_shape_meta(deck_data),
     }
 
 
@@ -112,6 +137,7 @@ def _action_xhs_deck_build(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
         "mode": res["mode"],
         "deck": deck_data,
         "slides": _enrich_slides_for_ui(ctx, article_path, deck_data),
+        **_slide_shape_meta(deck_data),
     }
     if res.get("fallback_reason"):
         out["fallback_reason"] = res["fallback_reason"]
@@ -168,7 +194,7 @@ def _action_xhs_deck_render_slide(ctx: _StudioContext, data: dict[str, Any]) -> 
         "overflow_warn": res["overflow_warn"],
         "renderer": res["renderer"],
         "png_path": rel_png,
-        "png_url": f"/api/file?path={quote(rel_png)}&v={res['version']}",
+        "png_url": _deck_media_url(rel_png, res["version"]),
     }
 
 

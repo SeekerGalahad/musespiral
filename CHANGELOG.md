@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-03
+
+**接线上线后的缺陷修复（0.9.0 上线后真页面复核所得五条）+ CI 字体门 + 发布顺序纪律。** 背景：0.9.0 于 2026-12-03 上传 PyPI（latest），但其上游 CI/Release 双红、GitHub Release 未生成、生产仍停在 0.8.0——红点在 Python 3.10/ubuntu 的 Pillow 字体度量（runner 无中文字体），且发布顺序是先传 PyPI 再推上游，CI 红了包已下不去。本版逐条修复复核所得缺陷，并把「CI 矩阵同版本全量」前置到上传之前。
+
+### Fixed
+- **编审批注永远渲染不出来（最重一条）**：`GET /api/editorial/latest` 的批注 / Slop / 角色状态嵌在 `editorial` 子对象里（`editorial_service.load_latest` 形状），前端接口与渲染按顶层声明 → 批注恒 0 条、界面谎报「本轮编审未发现问题」（`[实测: 真实记录含 1 条 style_editor 批注，复刻前端读数得 0 条]`）。0.9.1 起前端 `normalizeEditorial()` 收口「嵌套 / 顶层」两形态。
+- **编审来源不披露**：无 AI 档案时三角色退规则检查（`role_status[role].source=deterministic`、`status=skipped_no_ai`），界面照旧弹「对抗编审已完成」。0.9.1 起编审面板显式写「编审来源：…」并在降级运行时改口径（`summarizeEditorialRun()`），不再冒充模型审校。
+- **图卡缩略图与讲解视频全裂**：`GET /api/xhs_deck` 的 `slides[].png_url` 与前端 `<video src>` 拼成不存在的 `GET /api/file?path=`（服务器答「未知路由」）。0.9.1 起统一走 B3 媒体静态面 `/media/<root 内相对路径>?v=<版本>`（`xhs_deck_actions._deck_media_url()` / 前端 `mediaUrl()`），并补「按 URL 真取一次字节」的回归——旧测试只断言 URL 含 `v=2`，测不出路由不存在。
+- **`signal is aborted without reason` 被当加载失败**：abortKey 注册表按 key 取消过期在途请求是**正常竞态**（面板挂载与 SSE `editorial.done` 各触发一次 refresh 即撞上）。新增 `api.isAbortError()`，编审 / 多模态两处 refresh 静默忽略 abort。
+- **确定性拆卡越限无声**：长文确定性拆卡可出 21–78 张，而小红书单帖上限 18 张此前只约束 AI 拆卡。按设计「绝不丢弃任何 H2 标题」**不截断**，改为在 `GET /api/xhs_deck` 与 `POST /api/xhs_deck/build` 增读面字段 `slide_count` / `slide_hard_max` / `slide_overflow`，界面显式提示「超小红书单帖上限，导出前请精选」。
+- **`scripts/build_ui.py` 共享产物档表滞留旧值**：`views/article-apply.js` 档仍写 5,000B（真硬门在 `tests/test_build_ui.py::SHARED_MAX_BYTES` = 32KiB），构建期因此发无谓 `[deprecated]` 告警。已对齐 32KiB 并更新注释。
+
+### 工程
+- **CI 两条 workflow 装 `fonts-noto-cjk`**（`ci.yml` / `release.yml`）：Pillow 溢出断言依赖可缩放 CJK 字体的字号度量，ubuntu runner 默认无中文字体会回退点阵字体并忽略字号。`tests/test_b6_xhs_feedback.py` 同时加前置门——CI 环境加载不到可缩放字体即 fail，本机无字体则 skip（不把「开发机缺字体」伪装成通过）。
+- **`scripts/release.sh` 加 CI 矩阵同版本硬门**：`--upload` 前先跑 3.13 与 3.10 全量（`.venv310` 缺席时拒绝上传，逃生门 `--skip-py310`）；不再把模块 tag 推本仓 origin——模块 tag / GitHub Release 属上游 musespiral 仓，由 `release.yml` 在 tag push 时生成。
+
+### 验证
+- Python 3.13 全量 `4,569 passed, 1 skipped`；Python 3.10 全量 `4,568 passed, 2 skipped`（`.venv310`，macOS）。
+- 前端 `vitest run` 21/21（新增 3 例：编审载荷嵌套形态 / 来源披露文案 / `/media` 地址形态）；`tsc --noEmit` 零错。
+- 浏览器复走查（隔离实例 + 真 chromium + 零出网）逐条验证：批注与 Slop 真渲染、来源披露可见、图卡缩略图与视频可播、越限提示出现、无 abort 误报。
+
 ## [0.9.0] - 2026-12-03
 
 **A/B 演进 Wave 1–6 + 接线收口：Tier A 战术止血与交互闭环 + Tier B 平台现代化、MCP 枢纽、多 Agent 对抗编审与多模态扇出。** 设计正典：`docs/项目方案/musespiral/musespiral-AB演进-00-总规划与实施路线图-2026-12-03.md`（00/01/02/03 四篇）。全量测试 4,559 passed / 1 skipped / 0 failed（HEAD `9bd7ed31a` 接线收口：挂载 Vite/CM6 与新端点界面入口 + MCP 守卫 + 恢复逐件字节硬门）。

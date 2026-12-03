@@ -27,6 +27,18 @@ export interface RequestOptions {
   fetchImpl?: typeof fetch;
 }
 
+/**
+ * 被 AbortController 打断的请求（0.9.1 判例）：abortKey 注册表按 key 取消「过期在途请求」
+ * 是**正常竞态**（面板挂载与 SSE `*.done` 各触发一次 refresh 即会撞上），不是失败——
+ * 调用方应静默忽略，别把「signal is aborted without reason」当错误往界面上贴。
+ */
+export function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  if ((err as { name?: unknown }).name === 'AbortError') return true;
+  const code = (err as { code?: unknown }).code;
+  return typeof code === 'number' && code === 20; // DOMException.ABORT_ERR（老引擎）
+}
+
 export class AbortRegistry {
   private readonly controllers = new Map<string, AbortController>();
 

@@ -21,6 +21,11 @@ jobs:
       - name: Install package with test extra
         run: pip install -e ".[test]"
 
+      # 0.9.1 判例：Pillow 溢出断言依赖可缩放 CJK 字体度量——ubuntu runner 默认无中文字体，
+      # Pillow 回退点阵字体且忽略字号 → 溢出恒不触发（0.9.0 CI 唯一红点，测试已加 CI 前置门）。
+      - name: Install CJK font (Pillow 文本度量前置)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+
       - name: Test suite (with coverage)
         run: python -m pytest -q --cov=musespiral --cov-report=term  # python -m 才把 CWD 入 sys.path（tests 互 import 需要）
 

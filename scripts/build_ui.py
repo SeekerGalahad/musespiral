@@ -555,16 +555,19 @@ def load_view_css() -> dict[str, bytes]:
 # 先例——不经 build 压缩，构建器只守「在册、在档、不越线」）。
 SHARED_PRODUCTS: tuple[str, ...] = ("imagegen.js", "imagegen.css", "views/article-apply.js")
 # 共享产物的注入顺序（文件名 → assets/ 相对路径）。views/article-apply.js **C5 批交付**、
-# **C6 批改为只放「应用改写模态」本体**（封面两钮/缩略图已于 C6 迁回 assets/views/article.js
-# ——设计 §7.1 的 5,000B 档只覆盖模态，见 CHANGELOG C6 条目）。缺席即装载 404——「跳过缺席」
-# 只为尚未交付的批次产物保留（当前无此类）。
+# **C6 批改为只放「应用改写模态」本体**（封面两钮/缩略图已于 C6 迁回 assets/views/article.js），
+# **Wave 2 A3 再并入 Myers Per-Hunk Diff 应用面**（0.9.1 起档位见下表）。缺席即装载 404
+# ——「跳过缺席」只为尚未交付的批次产物保留（当前无此类）。
 SHARED_ORDER: tuple[str, ...] = ("imagegen.css", "imagegen.js", "views/article-apply.js")
-# 共享产物的体积档（设计 §7.1；裁决⑥：imagegen.js 24,000B / imagegen.css 6,000B /
-# article-apply.js 5,000B——C6 起 article-apply.js = 应用改写模态本体，验收修复批后实测 4,707B 在档内）
+# 共享产物的体积档（设计 §7.1 立面「超档须精简，不是抬档」；本表须与
+# tests/test_build_ui.py::SHARED_MAX_BYTES 一致——两处不一致即为漂移，本表是构建期告警源）。
+# article-apply.js：C6 模态本体档 5,000B → Wave 2 A3 Per-Hunk Diff 并入后实测 26,890B，
+# 档位随批对齐 32KiB（2026-12-03 0.9.1 修复：此前本表滞留 5,000B，构建期无谓发
+# [deprecated] 告警，而真硬门在 test_build_ui 的 32KiB 断言）。
 SHARED_MAX_BYTES: dict[str, int] = {
     "imagegen.js": 24_000,
     "imagegen.css": 6_000,
-    "views/article-apply.js": 5_000,
+    "views/article-apply.js": 32 * 1024,
 }
 
 

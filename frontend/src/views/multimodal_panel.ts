@@ -3,9 +3,17 @@
  *
  * 按需动态导入，绝不进入首屏 `dist/app.js`；所有写端点均显式携带 `confirm: true`
  * （遵循 API 契约 §1.2 全局人审闸门）。
+ *
+ * 0.9.1 修复（三处与真实后端对齐）：
+ *  ① `/api/editorial/latest` 的批注/Slop **嵌在 `editorial` 子对象**里（后端
+ *     `editorial_service.load_latest` 形状）——此前面板按顶层读，导致批注永远渲染 0 条、
+ *     界面谎报「本轮编审未发现问题」。`normalizeEditorial` 收口两种形态。
+ *  ② 编审来源披露：`role_status[role].source ∈ {deterministic, none}`（无 AI 档案时退
+ *     规则检查）必须显式写出，「对抗编审已完成」不能覆盖「其实没走模型」。
+ *  ③ 静态媒体地址走 `/media/<rel>`（`/api/file` 这个路由从来不存在）。
  */
 
-import { getJSON, postJSON, waitForJob, type RequestOptions } from '../core/api';
+import { getJSON, isAbortError, postJSON, waitForJob, type RequestOptions } from '../core/api';
 import { escHtml, showToast } from '../core/dom';
 import { on as sseOn } from '../core/sse';
 import type { EditorialAnnotation } from '../editor/annotations';
@@ -24,14 +32,102 @@ export interface CitationsPayload {
   unresolved?: string[];
 }
 
+/** 单角色编审结果（后端 `editorial_service` 记录形状）。 */
+export interface RoleStatus {
+  status: string;
+  source: string;
+  count?: number;
+  error?: string | null;
+}
+
+/** `<stem>.editorial.json` 本体（后端 `load_latest` 的 `editorial` 字段）。 */
+export interface EditorialRecord {
+  schema_version?: number;
+  article?: string;
+  body_sha256?: string;
+  created_at?: string;
+  persona?: string;
+  slop_score?: number | null;
+  role_status?: Record<string, RoleStatus>;
+  annotations?: EditorialAnnotation[];
+}
+
 export interface EditorialLatestPayload {
   ok: boolean;
   exists?: boolean;
   stale?: boolean;
-  run_id?: string;
-  article?: string;
+  current_body_sha256?: string;
+  /** 记录本体（后端现行形态）；缺席时回落到顶层字段（旧形态兼容）。 */
+  editorial?: EditorialRecord | null;
   annotations?: EditorialAnnotation[];
   slop_score?: number | null;
+  role_status?: Record<string, RoleStatus>;
+}
+
+/** 编审记录规范读数：收口 `editorial` 子对象 / 顶层两种形态（0.9.1 D0 修复）。 */
+export function normalizeEditorial(payload: EditorialLatestPayload | null | undefined): {
+  annotations: EditorialAnnotation[];
+  slopScore: number | null;
+  roleStatus: Record<string, RoleStatus>;
+} {
+  const flat = payload ?? null;
+  const rec: EditorialRecord | null = flat?.editorial ?? flat;
+  const annotations = Array.isArray(rec?.annotations)
+    ? rec.annotations
+    : Array.isArray(flat?.annotations)
+      ? flat.annotations
+      : [];
+  const rawScore = rec?.slop_score ?? flat?.slop_score;
+  return {
+    annotations,
+    slopScore: typeof rawScore === 'number' ? rawScore : null,
+    roleStatus: rec?.role_status ?? flat?.role_status ?? {},
+  };
+}
+
+export interface EditorialRunSummary {
+  /** true = 至少有角色没走对抗模型（规则检查 / 未配置 / 失败）。 */
+  degraded: boolean;
+  /** 逐角色来源中文清单（如「fact_checker 规则检查 · devils_advocate 未走 AI」）。 */
+  label: string;
+  /** 可直接显示的一行结论（含降级披露）。 */
+  text: string;
+}
+
+/** 编审来源披露（0.9.1 D2 修复）：无 AI 档案时后端照实记 `deterministic`/`skipped_no_ai`，界面必须说出来。 */
+export function summarizeEditorialRun(
+  roleStatus: Record<string, RoleStatus> | undefined,
+): EditorialRunSummary {
+  const entries = Object.entries(roleStatus ?? {});
+  if (entries.length === 0) return { degraded: false, label: '', text: '对抗编审已完成。' };
+  const parts = entries.map(([role, st]) => {
+    if (st.status === 'failed') return `${role} 失败`;
+    if (st.status === 'skipped_no_ai' || st.source === 'none') return `${role} 未走 AI`;
+    if (st.source === 'deterministic') return `${role} 规则检查`;
+    if (st.source === 'hybrid') return `${role} 混合`;
+    return `${role} 模型`;
+  });
+  const degraded = entries.some(
+    ([, st]) =>
+      st.status === 'failed' ||
+      st.status === 'skipped_no_ai' ||
+      st.source === 'none' ||
+      st.source === 'deterministic',
+  );
+  const label = parts.join(' · ');
+  return {
+    degraded,
+    label,
+    text: degraded ? `编审完成（未做对抗模型审校：${label}）。` : `对抗编审已完成（${label}）。`,
+  };
+}
+
+/** root 内相对路径 → `/media/<rel>`（斜杠保留；逐段编码，避免 %2F 争议）。 */
+export function mediaUrl(rel: string): string {
+  const parts = String(rel)
+    .split('/')
+    .filter((p) => p.length > 0);
+  return `/media/${parts.map((p) => encodeURIComponent(p)).join('/')}`;
 }
 
 export interface XhsDeckPayload {
@@ -40,6 +136,10 @@ export interface XhsDeckPayload {
   article: string;
   deck: Record<string, unknown> | null;
   slides: Array<Record<string, unknown>>;
+  /** 读面：候选张数 / 单帖上限 / 是否越限（确定性拆卡不截断，越限只提示）。 */
+  slide_count?: number;
+  slide_hard_max?: number;
+  slide_overflow?: boolean;
 }
 
 export interface VideoStatusPayload {
@@ -272,23 +372,33 @@ export function mountEditorialPanel(
 
   const renderAnnotations = (payload: EditorialLatestPayload) => {
     if (disposed || !listEl || !slopEl || !statusEl) return;
-    const anns = Array.isArray(payload.annotations) ? payload.annotations : [];
+    const { annotations: anns, slopScore, roleStatus } = normalizeEditorial(payload);
     latestAnnotations = anns;
-    if (typeof payload.slop_score === 'number') {
+    if (slopScore !== null) {
       slopEl.hidden = false;
-      slopEl.textContent = `Slop ${payload.slop_score}`;
-      slopEl.className = `badge ${payload.slop_score >= 60 ? 'fail' : payload.slop_score >= 30 ? 'warn' : 'pass'}`;
+      slopEl.textContent = `Slop ${slopScore}`;
+      slopEl.className = `badge ${slopScore >= 60 ? 'fail' : slopScore >= 30 ? 'warn' : 'pass'}`;
     } else {
       slopEl.hidden = true;
     }
+    const provenance = summarizeEditorialRun(roleStatus);
+    const provHtml =
+      Object.keys(roleStatus).length > 0
+        ? `<p class="${provenance.degraded ? 'badge warn' : 'action-hint'}" role="status">编审来源：${escHtml(provenance.label)}</p>`
+        : '';
     if (!payload.exists && anns.length === 0) {
-      listEl.innerHTML = '<p class="action-hint">暂无编审记录，点击「发起对抗编审」开始。</p>';
+      listEl.innerHTML =
+        provHtml + '<p class="action-hint">暂无编审记录，点击「发起对抗编审」开始。</p>';
       return;
     }
     const staleHtml = payload.stale
       ? '<p class="badge warn" role="status">正文已修改，当前编审结果可能过期</p>'
       : '';
+    const emptyHtml = provenance.degraded
+      ? '<p class="action-hint">本轮未产出批注（未做对抗模型审校——来源见上）。</p>'
+      : '<p class="action-hint">本轮编审未发现问题。</p>';
     listEl.innerHTML =
+      provHtml +
       staleHtml +
       (anns.length
         ? anns
@@ -319,7 +429,7 @@ export function mountEditorialPanel(
               </div>`;
             })
             .join('')
-        : '<p class="action-hint">本轮编审未发现问题。</p>');
+        : emptyHtml);
   };
 
   const renderCitations = (payload: CitationsPayload) => {
@@ -350,7 +460,7 @@ export function mountEditorialPanel(
         : '<p class="action-hint">正文暂无 [@src_id] / [@vid_id#mm:ss] 引用。</p>');
   };
 
-  const refresh = async () => {
+  const refresh = async (): Promise<EditorialLatestPayload | null> => {
     try {
       const [ed, cites] = await Promise.all([
         fetchEditorialLatest(articlePath),
@@ -358,10 +468,13 @@ export function mountEditorialPanel(
       ]);
       renderAnnotations(ed);
       renderCitations(cites);
+      return ed;
     } catch (err) {
+      if (isAbortError(err)) return null; // 竞态：已被更新的请求取代，不是失败
       if (!disposed && statusEl) {
         statusEl.textContent = `加载失败：${err instanceof Error ? err.message : String(err)}`;
       }
+      return null;
     }
   };
 
@@ -372,9 +485,12 @@ export function mountEditorialPanel(
       try {
         await startEditorialReview(articlePath, { wait: true });
         if (!disposed) {
-          if (statusEl) statusEl.textContent = '编审完成。';
-          showToast('对抗编审已完成', 'ok');
-          await refresh();
+          const ed = await refresh();
+          // 结论随来源走：无 AI 档案时后端退规则检查（source=deterministic /
+          // skipped_no_ai），界面不许把它说成「对抗编审已完成」。
+          const summary = summarizeEditorialRun(normalizeEditorial(ed).roleStatus);
+          if (statusEl) statusEl.textContent = summary.text;
+          showToast(summary.text, summary.degraded ? 'info' : 'ok');
         }
       } catch (err) {
         if (!disposed) {
@@ -531,7 +647,15 @@ export function mountMultimodalPanel(
       return;
     }
     const slides = Array.isArray(payload.slides) ? payload.slides : [];
-    xhsStatus.textContent = `共 ${slides.length} 张图卡（比例 3:4）`;
+    const capped =
+      payload.slide_overflow === true ||
+      (typeof payload.slide_hard_max === 'number' && slides.length > payload.slide_hard_max);
+    const capHint = capped
+      ? ` · ⚠ 超小红书单帖上限（${payload.slide_hard_max ?? 18} 张），导出前请精选`
+      : '';
+    xhsStatus.textContent = `共 ${slides.length} 张图卡（比例 3:4）${capHint}`;
+    xhsStatus.classList.toggle('badge', capped);
+    xhsStatus.classList.toggle('warn', capped);
     xhsSlides.innerHTML = slides
       .map((s) => {
         const sid = String(s.slide_id ?? '');
@@ -564,7 +688,7 @@ export function mountMultimodalPanel(
       ? `视频已生成 ${dur ? `· 时长 ${dur}` : ''}`
       : '已存在分镜，尚未合成 MP4。';
     if (mp4Exists && payload.mp4_path) {
-      const url = `/api/file?path=${encodeURIComponent(payload.mp4_path)}`;
+      const url = mediaUrl(payload.mp4_path);
       vidPreview.innerHTML = `<video controls preload="metadata" src="${escHtml(url)}" style="width:100%;max-width:420px;border-radius:8px;margin-top:8px"></video>`;
     } else {
       vidPreview.innerHTML = '';
@@ -580,6 +704,7 @@ export function mountMultimodalPanel(
       renderXhs(deck);
       renderVideo(vid);
     } catch (err) {
+      if (isAbortError(err)) return; // 竞态：被更新的请求取代，不是失败
       const msg = err instanceof Error ? err.message : String(err);
       if (!disposed && xhsStatus) xhsStatus.textContent = `加载失败：${msg}`;
     }
@@ -599,6 +724,9 @@ export function mountMultimodalPanel(
           article: articlePath,
           deck: (res.deck as Record<string, unknown>) ?? null,
           slides: Array.isArray(res.slides) ? (res.slides as Array<Record<string, unknown>>) : [],
+          slide_count: typeof res.slide_count === 'number' ? res.slide_count : undefined,
+          slide_hard_max: typeof res.slide_hard_max === 'number' ? res.slide_hard_max : undefined,
+          slide_overflow: res.slide_overflow === true,
         });
         showToast('图卡大纲已生成', 'ok');
       } catch (err) {

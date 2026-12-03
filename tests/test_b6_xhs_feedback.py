@@ -4,15 +4,18 @@ Zero source-string anchors (strictly behavioral per tests/test_anchor_budget.py)
 """
 from __future__ import annotations
 
+import http.client
 import io
 import json
+import os
 import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageFont
 
+from musespiral import studio
 from musespiral.core.discovery import feedback as fb_core
 from musespiral.core.discovery import topic_radar
 from musespiral.core.materials import model as mat_model
@@ -30,6 +33,26 @@ from musespiral.studio.security import _HttpError, _StudioContext
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────
+
+
+def _require_scalable_cjk_font() -> None:
+    """Pillow 溢出断言依赖**真实可缩放 CJK 字体**的字号度量。
+
+    无中文字体的 Linux（ubuntu CI 默认镜像）会退 Pillow 点阵字体、字号被忽略 →
+    文本度量失真、溢出恒不触发（0.9.0 上游 CI 唯一的红点即此，见 0.9.1 修复）。
+    CI 必须装 fonts-noto-cjk（.github/workflows/ci.yml）；本机无字体则跳过，
+    不该让「开发机缺字体」伪装成通过。
+    """
+    from musespiral.core.visual.canvas import layout as layout_mod
+
+    if isinstance(layout_mod.load_font(30), ImageFont.FreeTypeFont):
+        return
+    if os.environ.get("CI"):
+        pytest.fail(
+            "CI 环境加载不到可缩放中文字体（Pillow 已回退点阵字体）——"
+            "请确认 workflow 装了 fonts-noto-cjk"
+        )
+    pytest.skip("本机无可缩放中文字体：Pillow 回退点阵字体，溢出度量不成立")
 
 
 def _write_long_article(root: Path, name: str = "long-guide.md", n_sections: int = 16) -> Path:
@@ -93,6 +116,7 @@ class TestXhsDeckCore:
             assert len(s["bullets"]) <= deck_core.MAX_BULLETS_PER_SLIDE
 
     def test_pillow_fallback_produces_valid_3x4_png_and_overflow_flag(self, tmp_path: Path) -> None:
+        _require_scalable_cjk_font()
         art = _write_long_article(tmp_path, n_sections=3)
         deck_data = deck_core.build_deck_outline(art, article_rel=art.name)
 
@@ -249,6 +273,72 @@ class TestXhsDeckServiceAndActions:
         loaded = xhs_deck_actions._xhs_deck_payload(ctx, {"article": [art.name]})
         assert loaded["exists"] is True
         assert loaded["slides"][0]["png_exists"] is True
+        assert loaded["slide_count"] == len(loaded["slides"])
+        assert loaded["slide_hard_max"] == deck_core.XHS_HARD_MAX_SLIDES
+        assert loaded["slide_overflow"] is False  # 2 节短文：不越限
+
+    def test_deterministic_deck_reports_slide_overflow_without_truncating(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """D3 回归：确定性拆卡**不截断**（设计「绝不丢弃任何 H2 标题」），越限只报读面字段。"""
+        art = _write_long_article(tmp_path, n_sections=16)
+        ctx = _make_ctx(tmp_path)
+        monkeypatch.setattr(
+            xhs_deck_service, "_try_render_slides_playwright", lambda *a, **kw: None
+        )
+        built = xhs_deck_actions._action_xhs_deck_build(ctx, {"article": art.name})
+        assert built["slide_count"] == len(built["slides"])
+        assert built["slide_count"] > built["slide_hard_max"]
+        assert built["slide_hard_max"] == deck_core.XHS_HARD_MAX_SLIDES
+        assert built["slide_overflow"] is True
+        titles = " ".join(str(s.get("title") or "") for s in built["slides"])
+        for i in range(1, 17):  # 16 个 H2 一个不少
+            assert f"第{i:02d}节：核心主题{i:02d}" in titles
+
+    def test_slide_png_url_is_served_by_media_route(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """D1 回归：载荷里的 `png_url` 必须真能取到字节。
+
+        0.9.0 把它拼成不存在的 `/api/file?path=`（界面缩略图/讲解视频全裂），
+        而旧测试只断言「URL 里含 v=2」——字符串形态对不上真实路由。这里按前端
+        拿到的 URL 起回环服务器真取一次。
+        """
+        monkeypatch.setenv("MUSESPIRAL_HOME", str(tmp_path / "home"))
+        art = _write_long_article(tmp_path, n_sections=2)
+        ctx = _make_ctx(tmp_path)
+        monkeypatch.setattr(
+            xhs_deck_service, "_try_render_slides_playwright", lambda *a, **kw: None
+        )
+        xhs_deck_actions._action_xhs_deck_build(ctx, {"article": art.name})
+        one = xhs_deck_actions._action_xhs_deck_render_slide(
+            ctx, {"article": art.name, "slide_id": "s01"}
+        )
+        assert one["png_url"].startswith("/media/")
+        assert "v=2" in one["png_url"]
+        loaded = xhs_deck_actions._xhs_deck_payload(ctx, {"article": [art.name]})
+        urls = [s["png_url"] for s in loaded["slides"] if s["png_exists"]]
+        assert urls and all(u.startswith("/media/") for u in urls)
+
+        httpd = studio.make_server(tmp_path, port=0)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for url in (one["png_url"], urls[0]):
+                host, port = httpd.server_address[:2]
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+                conn.request("GET", url)
+                resp = conn.getresponse()
+                body = resp.read()
+                ctype = resp.getheader("Content-Type") or ""
+                conn.close()
+                assert resp.status == 200, f"{url} → HTTP {resp.status}"
+                assert ctype.startswith("image/png"), f"{url} → Content-Type {ctype}"
+                assert body.startswith(b"\x89PNG\r\n\x1a\n"), f"{url} 不是 PNG 字节流"
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=2)
 
 
 # ── B6-3: Audience Feedback Importer & Topic Radar Feedback Loop ──────────

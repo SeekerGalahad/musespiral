@@ -432,6 +432,17 @@ def test_studio_video_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         assert code == 200
         assert st1["mp4_exists"] is True
         assert st1["attached"] is False
+        # D5 回归：`mp4_path` 必须给出（前端讲解视频面板渲染 <video> 的条件是 mp4_exists && mp4_path；
+        # 0.9.0 服务层从不回该字段 → 视频合成成功也不显示），且该路径真能被 /media 取到。
+        assert st1["mp4_path"] == "post.video/post.mp4"
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        conn.request("GET", f"/media/{st1['mp4_path']}")
+        resp = conn.getresponse()
+        raw = resp.read()
+        ctype = resp.getheader("Content-Type") or ""
+        conn.close()
+        assert resp.status == 200 and ctype.startswith("video/mp4"), (resp.status, ctype)
+        assert len(raw) > 1000
 
         # 显式绑定
         code, att = _req("POST", "/api/video/attach", {"confirm": True, "article": "post.md"})

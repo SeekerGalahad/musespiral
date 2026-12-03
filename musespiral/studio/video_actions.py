@@ -49,7 +49,12 @@ def _optional_rate(data: dict[str, Any]) -> str | None:
 
 
 def _video_status_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    """GET /api/video/status?article=<rel>：读取 `<slug>.video/storyboard.json` 与产物状态。"""
+    """GET /api/video/status?article=<rel>：读取 `<slug>.video/storyboard.json` 与产物状态。
+
+    0.9.1（D5）：补 `mp4_path`（root 内相对路径）——前端讲解视频面板渲染 `<video>` 的条件是
+    `mp4_exists && mp4_path`，而服务层 `video_status()` 只回 `mp4_exists`/`mp4_bytes`/`storyboard`，
+    从未给过 `mp4_path` → 视频合成成功也永远不显示（同族缺陷：引用了不存在的字段）。
+    """
     article_rel = (_first(query, "article") or _first(query, "path") or "").strip()
     if not article_rel:
         raise _HttpError(400, "缺少必填查询参数 article")
@@ -59,6 +64,8 @@ def _video_status_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> d
     except video_service.VideoServiceError as exc:
         raise _HttpError(400, str(exc)) from None
     payload["article"] = _rel(ctx.root, article_path)
+    mp4 = video_service.mp4_path_for(article_path)
+    payload["mp4_path"] = _rel(ctx.root, mp4) if mp4.is_file() else None
     return payload
 
 

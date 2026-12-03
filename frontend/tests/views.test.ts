@@ -115,3 +115,62 @@ describe('B1-3 views registry & Wave 4/5 lazy triggers', () => {
     });
   });
 });
+
+describe('0.9.1 编审载荷 / 来源披露 / 媒体地址修复', () => {
+  it('normalizeEditorial 读后端嵌套形态（editorial 子对象）', async () => {
+    const mod = await loadMultimodalPanel();
+    // 真实记录形态：annotations / slop_score / role_status 都在 editorial 里。
+    // 0.9.0 按顶层读 → 批注恒为空、界面谎报「本轮编审未发现问题」。
+    const payload = {
+      ok: true,
+      exists: true,
+      stale: false,
+      current_body_sha256: 'abc',
+      editorial: {
+        annotations: [
+          { id: 'a1', role: 'style_editor', line_start: 3, line_end: 3, comment: '口语化' },
+        ],
+        slop_score: 42,
+        role_status: { style_editor: { status: 'done', source: 'deterministic', count: 1 } },
+      },
+    };
+    const ed = mod.normalizeEditorial(payload);
+    expect(ed.annotations.map((a) => a.id)).toEqual(['a1']);
+    expect(ed.slopScore).toBe(42);
+    expect(Object.keys(ed.roleStatus)).toEqual(['style_editor']);
+    // 顶层平铺形态仍兼容；空载荷不炸
+    expect(mod.normalizeEditorial({ ok: true, annotations: [], slop_score: null }).slopScore).toBeNull();
+    expect(mod.normalizeEditorial(null).annotations).toEqual([]);
+  });
+
+  it('summarizeEditorialRun 披露规则检查 / 未走 AI', async () => {
+    const mod = await loadMultimodalPanel();
+    const degraded = mod.summarizeEditorialRun({
+      fact_checker: { status: 'done', source: 'deterministic', count: 0 },
+      devils_advocate: { status: 'skipped_no_ai', source: 'none', count: 0 },
+      style_editor: { status: 'done', source: 'deterministic', count: 1 },
+    });
+    expect(degraded.degraded).toBe(true);
+    expect(degraded.label).toContain('规则检查');
+    expect(degraded.label).toContain('未走 AI');
+    expect(degraded.text).not.toContain('对抗编审已完成');
+
+    const real = mod.summarizeEditorialRun({
+      style_editor: { status: 'done', source: 'llm', count: 2 },
+    });
+    expect(real.degraded).toBe(false);
+    expect(real.text).toContain('对抗编审已完成');
+    expect(mod.summarizeEditorialRun({}).degraded).toBe(false);
+  });
+
+  it('mediaUrl 走 /media/<rel>（含中文与子目录）', async () => {
+    const mod = await loadMultimodalPanel();
+    expect(mod.mediaUrl('2026-12/demo.xhs_deck/slides/s01.png')).toBe(
+      '/media/2026-12/demo.xhs_deck/slides/s01.png',
+    );
+    expect(mod.mediaUrl('素材/讲解视频.mp4')).toBe(
+      `/media/${encodeURIComponent('素材')}/${encodeURIComponent('讲解视频.mp4')}`,
+    );
+    expect(mod.mediaUrl('/leading/slash.mp4')).toBe('/media/leading/slash.mp4');
+  });
+});
