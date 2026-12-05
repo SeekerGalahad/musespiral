@@ -31,6 +31,17 @@ class VideoEncodeError(RuntimeError):
     """FFmpeg/ffprobe 合成或校验失败（可读中文消息）。"""
 
 
+class MissingToolError(VideoEncodeError):
+    """缺外部可执行文件（ffmpeg / ffprobe）。`code=MISSING_TOOL`（TierC-03 §4.3）。
+
+    沿 `doc-extract` 判例：缺工具是可读的**前置缺失**，不是编码失败——调用方
+    据此给「安装 ffmpeg」指引，且不影响不依赖该工具的能力（如有声书行级合成
+    与缓存）。
+    """
+
+    code = "MISSING_TOOL"
+
+
 class VideoCancelledError(RuntimeError):
     """渲染任务被用户协作式取消。"""
 
@@ -50,7 +61,7 @@ def find_binary(name: str) -> str | None:
 def _require_binary(name: str) -> str:
     path = find_binary(name)
     if not path:
-        raise VideoEncodeError(f"未找到 {name} 可执行文件（请先安装 ffmpeg）")
+        raise MissingToolError(f"未找到 {name} 可执行文件（请先安装 ffmpeg）")
     return path
 
 
@@ -352,13 +363,149 @@ def encode_video(
     return probe
 
 
+# ---- 有声书封装（Tier C C5，TierC-03 §4.3）------------------------------
+#
+# 裁决 ③-4：M4B 走纯 ffmpeg；不引 `mutagen`（GPL-2.0-or-later）。全部音频
+# subprocess 收口仍在本模块（00 §3.8「唯一视频 subprocess 出口」）。
+
+
+def probe_duration(path: str | Path, *, cancel_event: threading.Event | None = None) -> float:
+    """ffprobe 探测媒体总时长（秒）；拿不到时长抛 VideoEncodeError。"""
+    info = probe_media(path)
+    dur = info.get("duration_s")
+    if dur is None:
+        dur = info.get("audio_duration_s")
+    if dur is None:
+        raise VideoEncodeError(f"ffprobe 未回读到时长: {path}")
+    return float(dur)
+
+
+def _transcode_audio(
+    src: Path,
+    target: Path,
+    *,
+    codec: str,
+    cancel_event: threading.Event | None = None,
+) -> None:
+    """把中间音频转码为目标编码器并原子落盘（M4B 前的 AAC 转换用）。"""
+    ffmpeg = _require_binary("ffmpeg")
+    tmp = target.parent / f".{target.stem}.{os.getpid()}.{uuid4().hex[:8]}.tmp{target.suffix}"
+    try:
+        proc = _run_cmd(
+            [
+                ffmpeg, "-y", "-i", str(src),
+                "-c:a", codec, "-b:a", "96k", "-ar", "24000", "-ac", "1",
+                str(tmp),
+            ],
+            cancel_event=cancel_event,
+        )
+        if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+            err = (proc.stderr or "").strip()[-300:]
+            raise VideoEncodeError(f"音频转码失败: {err}")
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def concat_audio_with_gaps(
+    items: list[tuple[Path, float]],
+    out_path: str | Path,
+    *,
+    cancel_event: threading.Event | None = None,
+) -> Path:
+    """按序拼接多段音频，各段后插入指定秒数的静音（有声书章节拼接）。
+
+    `items` 每项为 `(音频路径, 该段之后的静音秒数)`（0 = 不插静音）。产物
+    后缀为 `.m4a` 时转 AAC，否则出 MP3。中间文件落临时目录，完成后清理。
+    """
+    if not items:
+        raise VideoEncodeError("拼接列表为空")
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = target.parent / f".{target.stem}.gaps.{os.getpid()}.{uuid4().hex[:8]}"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        seq: list[Path] = []
+        for i, (path, gap) in enumerate(items):
+            seq.append(Path(path))
+            if gap and float(gap) > 0:
+                sil = tmp_dir / f"gap{i}.mp3"
+                generate_silence_mp3(float(gap), sil, cancel_event=cancel_event)
+                seq.append(sil)
+        merged = tmp_dir / "merged.mp3"
+        concat_audio_mp3(seq, merged, cancel_event=cancel_event)
+        if target.suffix.lower() == ".mp3":
+            os.replace(merged, target)
+        else:
+            _transcode_audio(merged, target, codec="aac", cancel_event=cancel_event)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    return target
+
+
+def mux_m4b(
+    audio: str | Path,
+    ffmeta: str | Path,
+    out: str | Path,
+    *,
+    cover: str | Path | None = None,
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
+    """AAC 章节音频 + FFMETADATA（+ 可选封面）→ M4B（纯 ffmpeg，TierC-03 §4.3）。
+
+    `-c:a copy`（源须为 AAC，如章节 `.m4a`）；`-map_metadata 1` / `-map_chapters 1`
+    从 ffmeta 取全局元数据与章节；有封面则 `-map 2:v -c:v png -disposition:v attached_pic`。
+    缺 ffmpeg → `MissingToolError`（可读指引）。
+    """
+    ffmpeg = _require_binary("ffmpeg")
+    audio_p = Path(audio)
+    meta_p = Path(ffmeta)
+    if not audio_p.is_file():
+        raise VideoEncodeError(f"章节音频不存在: {audio_p}")
+    if not meta_p.is_file():
+        raise VideoEncodeError(f"FFMETADATA 文件不存在: {meta_p}")
+    target = Path(out)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.parent / f".{target.stem}.{os.getpid()}.{uuid4().hex[:8]}.tmp.m4b"
+    cmd: list[str] = [ffmpeg, "-y", "-i", str(audio_p), "-f", "ffmetadata", "-i", str(meta_p)]
+    if cover is not None:
+        cmd += ["-i", str(Path(cover))]
+    cmd += ["-map", "0:a"]
+    if cover is not None:
+        cmd += ["-map", "2:v"]
+    cmd += ["-map_metadata", "1", "-map_chapters", "1", "-c:a", "copy"]
+    if cover is not None:
+        cmd += ["-c:v", "png", "-disposition:v", "attached_pic"]
+    cmd += ["-f", "ipod", str(tmp)]
+    try:
+        proc = _run_cmd(cmd, cancel_event=cancel_event)
+        if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+            err = (proc.stderr or "").strip()[-400:]
+            raise VideoEncodeError(f"FFmpeg 封装 M4B 失败: {err}")
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return {
+        "output": str(target),
+        "bytes": target.stat().st_size,
+        "cover": str(cover) if cover is not None else None,
+        "chapters_meta": str(meta_p),
+    }
+
+
 __all__ = [
+    "MissingToolError",
     "VideoCancelledError",
     "VideoEncodeError",
     "concat_audio_mp3",
+    "concat_audio_with_gaps",
     "encode_video",
     "find_binary",
     "generate_silence_mp3",
+    "mux_m4b",
+    "probe_duration",
     "probe_media",
     "write_concat_manifest",
 ]

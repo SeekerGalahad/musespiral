@@ -350,7 +350,11 @@ EXPECTED_VIEWS = ("sources", "material", "books", "compose", "design",
                   "reader",
                   # W1 提示词中心（2026-11-29）：提示词库视图（列表/搜索筛选/编辑器
                   # /保存；设计 §10.2 六注册点之一）
-                  "prompts")
+                  "prompts",
+                  # Tier C F0（2026-12-04）：#book 书稿视图（书架+写作台；写作台
+                  # 本体是 TS 懒加载块，经 window.__msDist.loadBookDesk 装载——
+                  # 本视图块只背壳层：路由/书架/三对话框/SSE 转发/草稿守卫）
+                  "book")
 
 
 def split_ui_js(js: bytes) -> tuple[bytes, dict[str, bytes]]:

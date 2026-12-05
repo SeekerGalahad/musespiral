@@ -79,8 +79,10 @@ def _iter_articles(root: Path) -> list[Path]:
         parts = path.relative_to(root).parts
         if any(part.startswith(".") for part in parts):
             continue  # 隐藏文件/目录（含 .musespiral 运行目录）
-        if any(part.endswith(".pack") for part in parts[:-1]):
-            continue  # 物料包内的 README/payload 不是文章
+        if any(part.endswith((".pack", ".book")) for part in parts[:-1]):
+            continue  # 物料包内的 README/payload 不是文章；.book 书稿目录同斥
+                     # （Tier C C0 2026-12-04，契约 §3.29——与 studio/scan.py
+                     # _EXCLUDED_DIR_SUFFIXES 同步维护，services 不 import studio）
         if path.name.endswith(_DERIVED_SUFFIXES):
             continue  # 配对笔记 / 批注预览 / 质量环修复稿 / 平台变体
         try:

@@ -101,6 +101,19 @@ def test_ebooklib_specifically_absent() -> None:
     )
 
 
+def test_tierc_c5_forbidden_deps_specifically_absent() -> None:
+    """具名回归锚（Tier C C5，TierC-03 §四/§5.1）：`mutagen`（GPL-2.0-or-later）、
+    `pyannote`（音频说话人分离，torch/gated 模型，与本地优先相悖）、`mp4v2`
+    （MPL-1.1，M4B 走纯 ffmpeg）三者都不得入依赖树。"""
+    names = {(d.metadata.get("Name") or "").strip().lower() for d in md.distributions()}
+    for name in ("mutagen", "pyannote-audio", "pyannote", "mp4v2"):
+        assert name not in names, (
+            f"{name} 又在依赖树里了。Tier C C5 的 M4B 封装走纯 ffmpeg"
+            "（infra/video_encode.mux_m4b），不引 mutagen / mp4v2；"
+            "有声书不做音频说话人分离，不引 pyannote——请检查是谁引入的。"
+        )
+
+
 def test_lgpl_is_not_flagged() -> None:
     """反向验证：LGPL 不应被判 forbidden（否则会误伤 edge-tts 等合规依赖）。"""
     assert _verdict("GNU LESSER GENERAL PUBLIC LICENSE VERSION 2.1") == "allowed-weak"

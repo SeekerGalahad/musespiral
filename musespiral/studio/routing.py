@@ -22,6 +22,25 @@ from .book_actions import (  # R3 书源接驳+R3.5 提炼（契约 §3.10）：
     _book_original_payload,
     _book_toc_payload,
 )
+from .book_actions import (  # Tier C C0 书稿树域（契约 §3.29）：四读面
+    _book_node_payload,
+    _book_overview_payload,
+    _book_snapshots_payload,
+    _books_payload,
+)
+from .fiction_actions import (  # Tier C C2/C3/C4 小说能力包（契约 §3.30）：六读面
+    beats_payload as _beats_payload,
+    codex_payload as _codex_payload,
+    context_payload as _context_payload,
+    hooks_payload as _hooks_payload,
+    patches_payload as _patches_payload,
+    pov_audit_payload as _pov_audit_payload,
+    reopen_impact_payload as _reopen_impact_payload,
+)
+from .derive_actions import (  # Tier C C5 IP 衍生（契约 §3.31）+ F3 关键帧图（偏离 #9）
+    derive_file_response as _derive_file_response,
+    derive_payload as _derive_payload,
+)
 from .booksource_actions import (  # R0 书源功能（契约 §3.9）：四读面
     _booksource_engine_payload,
     _booksource_one_payload,
@@ -240,6 +259,40 @@ _GET_ROUTES = _RouteSet(
             "/api/book/original",
             # 2026-11-24 源中枢重设计批：阅读面板「未入库先读章」（零落盘）
             "/api/book/chapter",
+            # Tier C C0 书稿树域（2026-12-04，契约 §3.29，正典=《musespiral-TierC-01-
+            # 书稿树与写作台-功能与后端设计-2026-12-04》§0.5/§二）：书架 / 总览 /
+            # 节点读面 / 快照清单（纯读）。/api/book 的既有 /api/book/{info,toc,
+            # original,chapter}（书源域）互不相交——精确路由匹配。GET 65→69。
+            # （beats / reopen/impact 两读面随 C3/C4 落位再登记。）
+            "/api/books",
+            "/api/book",
+            "/api/book/node",
+            "/api/book/snapshots",
+            # Tier C C2 小说能力包（2026-12-04，契约 §3.30，正典=TierC-02 §0.4）：
+            # Codex 实体卡列表 / 场景上下文预览（两读面，纯读、零 LLM）。
+            # GET 69→71。
+            "/api/book/codex",
+            "/api/book/context",
+            # Tier C C3 节拍与按拍扩写（2026-12-04，契约 §3.29.2，正典=TierC-01
+            # §四）：章节节拍表读面（绑定状态 + 校验 issues + 候选节拍表清单，
+            # 纯读零 LLM）。GET 71→72。
+            "/api/book/beats",
+            # Tier C C4 账本·抽取·伏笔·POV·定稿重开（2026-12-04，契约 §3.30，
+            # 正典=TierC-02 §0.4 / TierC-01 §2.5）：伏笔注册表（宿主态+派生态+
+            # 告警）/ 抽取提案清单 / 确定性 POV 审计（零 LLM 纯读）/ 重开影响
+            # 分析（纯读零写入，先于 reopen 呈现六类影响）。GET 72→76。
+            "/api/book/hooks",
+            "/api/book/patches",
+            "/api/book/pov/audit",
+            "/api/book/reopen/impact",
+            # Tier C C5 IP 衍生（2026-12-04，契约 §3.31，正典=TierC-03 §0.4）：
+            # 衍生物清单（按章：分镜状态 / 关键帧进度 / 有声书进度 / stale，
+            # 纯读零 LLM）。GET 76→77。
+            "/api/book/derive",
+            # Tier C F3 衍生页签（2026-12-05，04 §十四偏离 #9）：关键帧图片字节流
+            # （kind=preview 读媒体预览区 24h TTL / kind=asset 读已确认帧 assets/；
+            # 三道门同 /api/media/preview）。GET 77→78。
+            "/api/book/derive/file",
             # B1 本地书籍（2026-11-26，契约 §3.27，正典=《musespiral-三线扩展设计
             # -本地TXT书籍-视觉编辑2-多媒体-2026-11-26》§1.2）：书架清单 / 详情 /
             # 目录（bookengine 同形）/ 单章正文（引用型现取、cap 200k）。四读面
@@ -404,6 +457,37 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_book_original_payload(ctx, query))
     if path == "/api/book/chapter":
         return 200, _JSON_CTYPE, _json_bytes(_book_chapter_payload(ctx, query))
+    # Tier C C0 书稿树域（契约 §3.29）：四读面（书架/总览/节点/快照清单）
+    if path == "/api/books":
+        return 200, _JSON_CTYPE, _json_bytes(_books_payload(ctx, query))
+    if path == "/api/book":
+        return 200, _JSON_CTYPE, _json_bytes(_book_overview_payload(ctx, query))
+    if path == "/api/book/node":
+        return 200, _JSON_CTYPE, _json_bytes(_book_node_payload(ctx, query))
+    if path == "/api/book/snapshots":
+        return 200, _JSON_CTYPE, _json_bytes(_book_snapshots_payload(ctx, query))
+    if path == "/api/book/codex":
+        return 200, _JSON_CTYPE, _json_bytes(_codex_payload(ctx, query))
+    if path == "/api/book/context":
+        return 200, _JSON_CTYPE, _json_bytes(_context_payload(ctx, query))
+    # Tier C C3 节拍读面（契约 §3.29.2）：章节节拍表
+    if path == "/api/book/beats":
+        return 200, _JSON_CTYPE, _json_bytes(_beats_payload(ctx, query))
+    # Tier C C4 读面（契约 §3.30）：伏笔注册表 / 抽取提案 / 确定性 POV 审计 / 重开影响分析
+    if path == "/api/book/hooks":
+        return 200, _JSON_CTYPE, _json_bytes(_hooks_payload(ctx, query))
+    if path == "/api/book/patches":
+        return 200, _JSON_CTYPE, _json_bytes(_patches_payload(ctx, query))
+    if path == "/api/book/pov/audit":
+        return 200, _JSON_CTYPE, _json_bytes(_pov_audit_payload(ctx, query))
+    if path == "/api/book/reopen/impact":
+        return 200, _JSON_CTYPE, _json_bytes(_reopen_impact_payload(ctx, query))
+    # Tier C C5 IP 衍生（契约 §3.31）：衍生物清单（读）
+    if path == "/api/book/derive":
+        return 200, _JSON_CTYPE, _json_bytes(_derive_payload(ctx, query))
+    # Tier C F3 衍生页签（04 §十四偏离 #9）：关键帧图片字节流（读）
+    if path == "/api/book/derive/file":
+        return _derive_file_response(ctx, query)
     # B1 本地书籍（契约 §3.27）：四读面（书架/详情/目录/单章正文）
     if path == "/api/localbook/list":
         return 200, _JSON_CTYPE, _json_bytes(_localbook_list_payload(ctx, query))

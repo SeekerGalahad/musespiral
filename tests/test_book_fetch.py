@@ -627,11 +627,15 @@ def test_route_surface_locked_to_contract() -> None:
     from musespiral.studio.actions import _ACTION_ROUTES
     from musespiral.studio.routing import _GET_ROUTES
 
+    # 书源域四读面是 /api/book/* 的子集；Tier C C0（2026-12-04，契约 §3.29）
+    # 起书稿树域共用 /api/book 前缀（node/snapshots 两读面 + 九条 node/snapshot
+    # POST），故按「书源域 ⊆ /api/book/*」断言，书稿域由 test_book_api 与
+    # CONTRACT 锁精确对拍。
     get_paths = {p for p in _GET_ROUTES if p.startswith("/api/book/")}
-    assert get_paths == {"/api/book/info", "/api/book/toc", "/api/book/original",
-                         "/api/book/chapter"}  # W3（2026-11-24）：阅读面板读章
+    assert {"/api/book/info", "/api/book/toc", "/api/book/original",
+            "/api/book/chapter"} <= get_paths  # W3（2026-11-24）：阅读面板读章
     post_paths = {p for p in _ACTION_ROUTES if p.startswith("/api/book/") or p == "/api/materials/from-chapters"}
-    assert post_paths == {"/api/book/search", "/api/materials/from-chapters"}
+    assert {"/api/book/search", "/api/materials/from-chapters"} <= post_paths
 
 
 def test_contract_locks_include_new_paths() -> None:
@@ -646,7 +650,19 @@ def test_jobs_kinds_include_book_kinds() -> None:
     # 流水线批（2026-11-20）新增 plugin_pipeline（计数随扩键同步；该批的具名
     # 锚在 tests/test_pipeline_plugins.py::test_jobs_kinds_include_plugin_pipeline）；
     # 19→20：P1 批（2026-11-23）新增 quality_loop（具名锚在 tests/test_quality_loop.py）
-    assert {"book_search", "book_fetch", "plugin_pipeline"} <= KINDS and len(KINDS) == 24  # Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render
+    # 24→25：Tier C C0（2026-12-04）新增 book_import（书稿导入；具名锚在
+    # tests/test_book_import.py——book_compile 等其余 9 个 kind 随 C1/C3/C4/C5 落位）
+    # 26→28：Tier C C3（2026-12-04）新增 fiction_beats / fiction_expand（节拍与
+    # 按拍扩写；具名锚在 tests/test_book_beats.py）
+    # 28→30：Tier C C4（2026-12-04）新增 fiction_extract / fiction_pov_audit
+    # （章后抽取 / POV 审计二遍；具名锚在 tests/test_fiction_extract.py 与
+    # tests/test_pov_audit.py）
+    # 30→34：Tier C C5（2026-12-04）新增 fiction_storyboard / fiction_keyframe /
+    # fiction_speaker / fiction_audiobook（IP 衍生四类；具名锚在
+    # tests/test_keyframe_service.py 与 tests/test_audiobook.py）
+    # 34→35：Tier C F3（2026-12-05）新增 fiction_animatic（动态分镜预览，
+    # 具名锚在 tests/test_animatic.py）
+    assert {"book_search", "book_fetch", "plugin_pipeline"} <= KINDS and len(KINDS) == 35  # Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic
 
 
 def test_tasks_include_book_digest_keys() -> None:

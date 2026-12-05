@@ -174,6 +174,39 @@ TASKS: tuple[str, ...] = (
     # 32 键 → 34 键——xhs_deck_outline（小红书图卡 AI 拆解）与 feedback_cluster（受众反馈聚类）。
     "xhs_deck_outline",
     "feedback_cluster",
+    # ── Tier C C3 节拍与按拍扩写（2026-12-04，契约 §3.29.2，正典=musespiral-TierC-01
+    # §4.2/§4.3）：34 键 → 36 键——fiction_beats=AI 起节拍（蓝图/提要/上一章
+    # handoff/POV 过滤上下文 → 节拍表 YAML，服务面=services/fiction/
+    # beats_service.py，走 chat_policed(cache=False)，结构化输出失败降温重试
+    # 一次）；fiction_expand=按拍扩写（每拍一次调用，候选稿落
+    # state/candidates/，服务面=services/fiction/expand_service.py，走
+    # chat_policed(cache=False)，超字数闸在提交期 400 零 LLM）。两键都是
+    # **chat 键**。扩键即自动继承任务面全套机制（同 Phase D / E-3 批注）：
+    # ai.json routing 按任务路由 / prompts.d/<task>.txt 覆盖级联 / ai check
+    # 逐任务探测 / F45 方言守门（两个服务文件本批登记进 DIALECT_SCAN_FILES）/
+    # F79 per_task 预算（`per_task.fiction_beats.daily_calls` 等键直接生效）。
+    "fiction_beats",
+    "fiction_expand",
+    # ── Tier C C4 账本·抽取·伏笔·POV（2026-12-04，契约 §3.30，正典=TierC-02
+    # §三/§5.2）：36 键 → 38 键——fiction_extract=章后状态抽取（已锁定章 →
+    # 提案，服务面=services/fiction/extract_service.py，走 chat_policed
+    # (cache=False)，quote 逐字锚定不合格即丢）；fiction_pov_audit=POV 审计
+    # LLM 二遍（只审 A5 确认/A6/B4/C2/D，服务面=services/fiction/
+    # pov_service.py）。两键都是 **chat 键**，扩键即自动继承任务面全套机制
+    # （routing / prompts.d 覆盖 / ai check / F45 方言守门——两个服务文件本批
+    # 登记 DIALECT_SCAN_FILES / F79 per_task 预算）。
+    "fiction_extract",
+    "fiction_pov_audit",
+    # ── Tier C C5 IP 衍生（2026-12-04，契约 §3.31，正典=TierC-03 §一/§4.2）：
+    # 38 键 → 40 键——fiction_storyboard=拆镜（已定稿章正文+场景围栏+在场角色
+    # 外貌/锁定词+地点锚点+节奏档案 → 叙事分镜表 YAML，服务面=services/fiction/
+    # storyboard_service.py，走 chat_policed(cache=False)）；fiction_speaker=台词
+    # 归属第③层（只送 unknown 与低置信行 → 严格 JSON，服务面=services/fiction/
+    # speaker_service.py，走 chat_policed(cache=False)）。两键都是 **chat 键**，
+    # 扩键即自动继承任务面全套机制（routing / prompts.d 覆盖 / ai check / F45
+    # 方言守门——两个服务文件本批登记 DIALECT_SCAN_FILES / F79 per_task 预算）。
+    "fiction_storyboard",
+    "fiction_speaker",
     # G1 评审修正（2026-11-17，组合批评审点 1）：media 生成（image_generate）
     # **不进 TASKS**——media 走 /images/generations 不经 chat()，进 TASKS 会导致
     # ai check 用 chat 端点探测图像任务（check.run_check 逐 TASKS 键发 chat 请求）

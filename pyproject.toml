@@ -1,6 +1,6 @@
 [project]
 name = "musespiral"
-version = "0.9.1"
+version = "0.10.0"
 license = "MIT"
 license-files = ["LICENSE"]
 description = "Open content pipeline: media in, publishable drafts out — every AI judgement stays a suggestion you can accept, regenerate or discard"
@@ -69,6 +69,11 @@ test = ["pytest", "pytest-cov", "numpy", "pdfplumber", "python-docx"]  # CI 全�
 docs = ["markitdown", "mammoth", "pdfplumber", "python-docx"]  # 文档提取全家（自研后端 pdfplumber/python-docx 2026-11-23 补声明——此前打包缺口：后端不在任何 extra）
 media = ["faster-whisper"]             # 音视频转写（subtitle 插件可选后端）
 browser = ["playwright>=1.40"]         # 视觉截图（browser 组，原有）
+# Tier C C1 成书编译后端（2026-12-04，TierC-01 §3.5/总控 §3.4）：python-docx（MIT）
+# 出 DOCX 审稿版、typst（Apache-2.0，Rust wheel 零系统库）出 PDF。二者缺席时
+# 对应格式报 MISSING_DEP 可读引导、EPUB/TXT（纯标准库）不受影响。python-docx
+# 在 docs/test 组重复声明是有意的：装 book 即得全部编译后端。
+book = ["python-docx", "typst"]
 # 开发全家桶：一条命令装齐测试/类型/格式/钩子工具
 dev = ["pytest", "pytest-cov", "mypy", "black", "isort", "flake8", "pre-commit"]
 
@@ -126,4 +131,4 @@ include = ["musespiral*"]
 # `core/prompts/seed_data/*.json`（W4 提示词中心 2026-11-30）：起步模板——一个
 # 文件一条记录（§4.4），infra/media_prompt_store 经 importlib.resources 读取，
 # 与 themes_data 同款单层 glob（目录下只有文件，没有子目录）
-musespiral = ["core/content/themes_data/*.yaml", "studio/ui.html", "studio/assets/**", "browser/selectors/*.yaml", "plugins_builtin/**", "core/prompts/seed_data/*.json"]
+musespiral = ["core/content/themes_data/*.yaml", "studio/ui.html", "studio/assets/**", "browser/selectors/*.yaml", "plugins_builtin/**", "core/prompts/seed_data/*.json", "services/book_compile/templates/*.typ"]

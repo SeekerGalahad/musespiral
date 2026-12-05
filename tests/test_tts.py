@@ -36,11 +36,14 @@ from click.testing import CliRunner
 from musespiral import studio
 from musespiral.cli import cli
 from musespiral.core.tts.voice import (
+    DEFAULT_PITCH,
     DEFAULT_RATE,
     DEFAULT_VOICE,
+    PITCH_MAX_HZ,
     RATE_MAX_PERCENT,
     VOICE_NAMES,
     looks_like_mp3,
+    normalize_pitch,
     normalize_rate,
     validate_voice,
 )
@@ -174,13 +177,30 @@ def server(root: Path):
 
 
 def test_voice_whitelist_contains_design_recommended_voices() -> None:
-    """设计 §6.2 两种推荐声音在册（Yunxi 男声自然 / Xiaoxiao 女声温柔）。"""
+    """设计 §6.2 两种推荐声音在册（Yunxi 男声自然 / Xiaoxiao 女声温柔）。
+
+    C5（TierC-03 §4.1，2026-12-04 追认 #15）：白名单 7 → 14（普通话 6 + 方言 2
+    + 粤语 3 + 台湾 3），多角色小说靠音高与语速拉差异。
+    """
     assert "zh-CN-YunxiNeural" in VOICE_NAMES
     assert "zh-CN-XiaoxiaoNeural" in VOICE_NAMES
     # 任务书点名 Yunyang 亦须在册
     assert "zh-CN-YunyangNeural" in VOICE_NAMES
-    assert len(VOICE_NAMES) == 7
+    assert len(VOICE_NAMES) == 14
     assert DEFAULT_VOICE == "zh-CN-YunxiNeural"
+
+
+def test_normalize_pitch_accepts_signed_rejects_missing_sign_and_over_cap() -> None:
+    """音高校验（TierC-03 §4.3）：`+15Hz` 通过；`15Hz`（缺符号）/`+80Hz`（超本仓上限）被拒。"""
+    assert normalize_pitch(None) == DEFAULT_PITCH == "+0Hz"
+    assert normalize_pitch("+15Hz") == "+15Hz"
+    assert normalize_pitch("-15Hz") == "-15Hz"
+    assert normalize_pitch("+0Hz") == "+0Hz"
+    assert normalize_pitch("-0Hz") == "+0Hz"
+    assert normalize_pitch(" +50Hz ") == "+50Hz"
+    for bad in ("15Hz", "-80Hz", f"+{PITCH_MAX_HZ + 1}Hz", "abc", "+15hZ", 42):
+        with pytest.raises(ValueError):
+            normalize_pitch(bad)
 
 
 def test_voice_validation_accepts_whitelist_rejects_others() -> None:
@@ -487,7 +507,7 @@ def test_jobs_kinds_include_tts_generate() -> None:
     from musespiral.jobs.store import KINDS
 
     assert "tts_generate" in KINDS
-    assert len(KINDS) == 24  # B1 本地书籍批 +localbook_fetch；Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render
+    assert len(KINDS) == 35  # B1 本地书籍批 +localbook_fetch；Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic
     for kind in (
         "adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite",
         "fetch", "sync_stats", "compose_generate", "ingest", "clip",

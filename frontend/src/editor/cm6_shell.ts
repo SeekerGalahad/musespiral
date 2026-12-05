@@ -125,6 +125,10 @@ export function createCm6State(
     EditorView.lineWrapping,
     EditorView.updateListener.of((update) => {
       if (!update.docChanged) return;
+      // 04 §4.3 / §八 #5：IME 组合输入期间不标脏、不触发自动保存（组合未提交时的
+      // 中间态不该落盘）；compositionend 提交后 CM6 会再发一次 docChanged（composing=false），
+      // 那次照常标脏并进入 1,500ms 防抖。
+      if (update.view.composing) return;
       // Q5：忽略所有由 ExternalSync 产生的程序写入，防止「外部写入→标脏→保存→重载」死循环
       const isExternalOnly =
         update.transactions.length > 0 &&

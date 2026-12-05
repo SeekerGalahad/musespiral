@@ -1,0 +1,78 @@
+/* Tier C F0：#book 视图壳层样式（assets/views/book.css，随视图装载）。
+   管三块：书架（两态/卡片）、写作台框架（头部/内联消息区/三栏网格/抽屉）、
+   对话框基础（壳层三对话框与写作台块 409 共用）。树/编辑器/页签内部样式随
+   写作台块走（chunks/book_desk-*.css）。色板全走外壳 token；bk-* 类名视图内
+   独占，故选择器不带 #view-book 前缀（控 §6.1 的 6,144 档）。卡片焦点环由
+   core.css 的 [role="button"]:focus-visible 全局规则承接。 */
+
+/* 04 §十⑦ 字号下限 12px：外壳 --fs-micro=11px 是既有 token，这里在 #book 视图内
+   抬到设计系统对新增界面的下限 12px（原型 --fs-micro 亦为 12px）。 */
+#view-book { --fs-micro: 12px; }
+
+/* ── 书架 ── */
+.bk-shelf { height: 100%; overflow: auto; padding: var(--space-lg) var(--space-xl) var(--space-xl); }
+.bk-page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-lg); margin-bottom: var(--space-lg); }
+.bk-page-head h1 { font-size: var(--fs-h2); margin: 0; }
+.bk-page-head .bk-lead { margin: var(--space-xs) 0 0; font-size: var(--fs-ui); color: var(--ink-2); }
+.bk-page-actions { display: flex; gap: var(--space-sm); justify-content: flex-end; flex-wrap: wrap; }
+.bk-shelf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(264px, 1fr)); gap: var(--space-md); }
+.bk-book-card { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md); border: 1px solid var(--line-1); border-radius: var(--radius-card); background: var(--paper-1); cursor: pointer; text-align: left; font: inherit; color: inherit; transition: border-color var(--dur-fast, 120ms) var(--ease-out); }
+.bk-book-card:hover { border-color: var(--line-2); }
+.bk-book-card h2 { margin: 0; font-size: var(--fs-h3); }
+.bk-book-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); min-height: 20px; }
+.bk-kind-tag, .bk-book-meta, .bk-book-foot { font-size: var(--fs-micro); color: var(--ink-2); margin: 0; }
+.bk-kind-tag { font-weight: 500; letter-spacing: .02em; }
+.bk-shelf .bar { height: 8px; border-radius: var(--radius-pill); background: var(--paper-2); overflow: hidden; }
+.bk-shelf .bar > span { display: block; height: 100%; background: var(--ink-1); }
+.bk-empty { max-width: 520px; margin: var(--space-xl) auto; padding: var(--space-lg); border: 1px solid var(--line-1); border-radius: var(--radius-card); text-align: center; background: var(--paper-1); font-size: var(--fs-ui); color: var(--ink-2); }
+.bk-empty[data-k="guide"] { border: 1px dashed var(--line-2); }
+.bk-empty h2 { margin: var(--space-md) 0 var(--space-xs); font-size: var(--fs-h3); color: var(--ink-1); }
+.bk-empty p { margin: 0 0 var(--space-md); }
+.bk-empty-actions { display: flex; gap: var(--space-sm); justify-content: center; flex-wrap: wrap; }
+
+/* ── 写作台框架 ── */
+.bk-desk { height: 100%; display: flex; flex-direction: column; padding: 0 var(--space-lg); min-height: 0; }
+.bk-desk-head { display: flex; align-items: center; gap: var(--space-md); padding: var(--space-sm) 0; min-height: 44px; }
+.bk-crumb { min-width: 0; flex: 1; display: flex; align-items: center; gap: var(--space-xs); font-size: var(--fs-ui); color: var(--ink-2); overflow: hidden; white-space: nowrap; }
+.bk-crumb-book { color: var(--ink-1); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.bk-desk-actions { display: flex; align-items: center; gap: var(--space-sm); flex: none; }
+.bk-desk-msg { min-height: 28px; display: flex; align-items: center; gap: var(--space-sm); padding: 0 var(--space-xs); font-size: var(--fs-ui); color: var(--ink-2); }
+.bk-desk-msg:empty { display: none; }
+.bk-desk-msg[data-k="err"], .bk-check[data-k="error"] .bk-check-ico, .bk-field-error { color: var(--crimson); }
+.bk-desk-msg[data-k="ok"], .bk-check[data-k="ok"] .bk-check-ico { color: var(--jade); }
+.bk-check[data-k="warn"] .bk-check-ico { color: var(--amber); }
+.bk-desk-body { --bk-tw: var(--tree-w, 248px); --bk-pw: var(--panel-w, 336px); position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: var(--bk-tw) minmax(0, 1fr) var(--bk-pw); border: 1px solid var(--line-1); border-radius: var(--radius-card); overflow: hidden; background: var(--paper-1); }
+.bk-desk-body.bk-tree-off { --bk-tw: 0px; }
+.bk-desk-body.bk-panel-off { --bk-pw: 0px; }
+.bk-col-tree { border-right: 1px solid var(--line-1); background: var(--paper-1); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.bk-col-editor { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.bk-col-panel { border-left: 1px solid var(--line-1); background: var(--paper-1); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+
+/* ── 对话框基础（壳层三对话框 + 写作台块 409 共用） ── */
+.bk-dlg-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: var(--space-lg); background: color-mix(in srgb, var(--ink-1) 38%, transparent); }
+.bk-dlg { width: min(560px, 100%); max-height: 100%; overflow: auto; padding: var(--space-lg); border-radius: var(--radius-modal); background: var(--paper-1); box-shadow: var(--shadow-md); }
+.bk-dlg h2 { margin: 0 0 var(--space-md); font-size: var(--fs-h3); }
+.bk-dlg p { font-size: var(--fs-ui); color: var(--ink-2); }
+.bk-dlg-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-sm); margin-top: var(--space-lg); flex-wrap: wrap; }
+.bk-kv { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--space-xs) var(--space-sm); font-size: var(--fs-ui); margin: var(--space-md) 0; }
+.bk-kv dt { color: var(--ink-2); }
+.bk-kv dd { margin: 0; color: var(--ink-1); }
+.bk-check { display: flex; align-items: flex-start; gap: var(--space-sm); padding: var(--space-sm) 0; border-bottom: 1px solid var(--line-1); font-size: var(--fs-ui); }
+.bk-check:last-child { border-bottom: 0; }
+.bk-check-t { flex: 1; min-width: 0; }
+.bk-check-t small, .bk-field .hint { display: block; font-size: var(--fs-micro); color: var(--ink-2); margin-top: var(--space-xs); }
+.bk-field { margin-bottom: var(--space-md); }
+.bk-field > label { display: block; font-size: var(--fs-ui); font-weight: 500; margin-bottom: var(--space-xs); }
+
+/* ── ≤1280px：右栏覆盖式抽屉（默认收起；收起态 inert 由壳同步） ── */
+@media (max-width: 1280px) {
+  .bk-desk-body { grid-template-columns: var(--bk-tw) minmax(0, 1fr); }
+  .bk-col-panel { position: absolute; top: 0; right: 0; bottom: 0; width: var(--bk-pw); box-shadow: var(--shadow-md); transform: translateX(100%); visibility: hidden; transition: transform 180ms var(--ease-out), visibility 0s linear 180ms; z-index: 5; }
+  .bk-col-panel.bk-open { transform: none; visibility: visible; transition: transform 180ms var(--ease-out), visibility 0s; }
+}
+@media (min-width: 1281px) {
+  .bk-col-panel.bk-collapsed { visibility: hidden; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bk-col-panel { transition: none; }
+}

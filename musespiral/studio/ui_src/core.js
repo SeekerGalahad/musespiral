@@ -458,7 +458,7 @@ var label=(state.meta&&state.meta.root)||rootLabel();
 $('root-path').textContent=label;
 }
 // 视图标题（重构设计 §2.1 顶栏 breadcrumb；与各视图 h1.view-title 同名）
-var CRUMBS={sources:'源中枢',material:'素材库',books:'书籍',compose:'创作工坊',design:'视觉编辑',publish:'发布中心',insight:'洞察',settings:'设置',article:'文章详情',plugins:'插件','plugin-run':'流水线',prompts:'提示词'};
+var CRUMBS={sources:'源中枢',material:'素材库',books:'书籍',compose:'创作工坊',design:'视觉编辑',publish:'发布中心',insight:'洞察',settings:'设置',article:'文章详情',plugins:'插件','plugin-run':'流水线',prompts:'提示词',book:'书稿'};
 function renderNav(view){
 QA('[data-nav]').forEach(function(el){
 var on=el.getAttribute('data-nav')===view;
@@ -474,7 +474,7 @@ var el=$(id);if(!el)return;
 el.hidden=!(count>0);
 el.textContent=count>0?count:'';
 }
-var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run','prompts'];
+var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run','prompts','book'];
 // 旧 hash 别名（P1 视图重命名，深链兼容）：queue→publish / dashboard→insight / discover→material
 // PL-3：plugin-pipeline（画布按流水线定义打开）别名到 plugin-run 视图（插件系统设计 §八/评审 §2.3 拆分）
 var HALIAS={queue:'publish',dashboard:'insight',discover:'material','plugin-pipeline':'plugin-run'};
@@ -1487,7 +1487,9 @@ command:'<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1
 'panel-left':'<path d="M5.2 4.5h13.6c.9 0 1.7.8 1.7 1.7v11.6c0 .9-.8 1.7-1.7 1.7H5.2c-.9 0-1.7-.8-1.7-1.7V6.2c0-.9.8-1.7 1.7-1.7z"/><path d="M9.7 4.5v15"/>',
 // PL-3 插件系统 2 枚（2026-11-20）：play=运行按钮/日志行；flow=流水线节点链（导航与画布箭头）
 play:'<path d="M8 5.2v13.6L19 12z"/>',
-flow:'<path d="M3 9h5v6H3z"/><path d="M16 9h5v6h-5z"/><path d="M8.2 12h4.6"/><path d="m11 9.6 2.4 2.4-2.4 2.4"/>'
+flow:'<path d="M3 9h5v6H3z"/><path d="M16 9h5v6h-5z"/><path d="M8.2 12h4.6"/><path d="m11 9.6 2.4 2.4-2.4 2.4"/>',
+// Tier C F0（2026-12-04）：book=摊开的书卷（#book 书稿视图导航项，原型 scroll 图标 24 化）
+book:'<path d="M12 6.1C10.7 4.9 8.8 4.2 6 4.2A1.7 1.7 0 0 0 4.3 5.9v10.4a1.7 1.7 0 0 0 1.7 1.7c2.8 0 4.7.7 6 1.8 1.3-1.1 3.2-1.8 6-1.8a1.7 1.7 0 0 0 1.7-1.7V5.9A1.7 1.7 0 0 0 18 4.2c-2.8 0-4.7.7-6 1.9z"/><path d="M12 6.1v13.7"/>'
 };
 var TAG='<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">';
 function icon(name){return ICONS[name]?TAG+ICONS[name]+'</svg>':'';}
@@ -1541,3 +1543,5 @@ return LB_GRAD[h%LB_GRAD.length];
 // @include:views/plugin-run.js
 
 // @include:views/prompts.js
+
+// @include:views/book.js

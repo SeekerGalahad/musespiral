@@ -22,7 +22,8 @@ export type StudioViewId =
   | 'plugins'
   | 'plugin-run'
   | 'settings'
-  | 'reader';
+  | 'reader'
+  | 'book';
 
 export interface StudioViewDescriptor {
   readonly id: StudioViewId;
@@ -132,13 +133,24 @@ export const STUDIO_VIEWS: readonly StudioViewDescriptor[] = Object.freeze([
     group: 'supply',
     esmFeatures: ['router-gen'],
   },
+  {
+    // Tier C F0（2026-12-04）：#book 书稿视图——书架 + 三栏写作台。写作台本体
+    // （book_desk 块）懒加载，经典壳只背路由/书架/三对话框。
+    id: 'book',
+    hash: '#book',
+    sectionId: 'view-book',
+    group: 'transform',
+    esmFeatures: ['draft-guard', 'sse-jobs'],
+  },
 ]);
 
 type MultimodalPanelModule = typeof import('./multimodal_panel');
 type FeedbackPanelModule = typeof import('./feedback_panel');
+type BookDeskModule = typeof import('./book_desk');
 
 let cachedMultimodalMod: Promise<MultimodalPanelModule> | null = null;
 let cachedFeedbackMod: Promise<FeedbackPanelModule> | null = null;
+let cachedBookDeskMod: Promise<BookDeskModule> | null = null;
 
 export function loadMultimodalPanel(): Promise<MultimodalPanelModule> {
   if (!cachedMultimodalMod) {
@@ -152,6 +164,18 @@ export function loadFeedbackPanel(): Promise<FeedbackPanelModule> {
     cachedFeedbackMod = import('./feedback_panel');
   }
   return cachedFeedbackMod;
+}
+
+/** Tier C F0/F2：#book 写作台懒加载块（缓存 Promise、失败清缓存可重试，同上两款）。
+ *  F2（04 §6.1 体积门）：右栏页签拆成独立块 book_panels，与本块同批 Promise.all
+ *  装载——不改用户感知的装载时机，只改构建切分（book_desk 块 gzip ≤ 24,576B）。 */
+export function loadBookDesk(): Promise<BookDeskModule> {
+  if (!cachedBookDeskMod) {
+    cachedBookDeskMod = Promise.all([import('./book_desk'), import('./book_panels')]).then(
+      ([desk]) => desk,
+    );
+  }
+  return cachedBookDeskMod;
 }
 
 export function getViewDescriptor(id: string): StudioViewDescriptor | undefined {
@@ -168,4 +192,5 @@ export const viewRegistry = Object.freeze({
   listIds: listViewIds,
   loadMultimodalPanel,
   loadFeedbackPanel,
+  loadBookDesk,
 });

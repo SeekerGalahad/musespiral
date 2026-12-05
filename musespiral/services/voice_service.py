@@ -18,9 +18,12 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
+
+import yaml
 
 from .. import config
 from ..core.quality.slop import score_slop
@@ -48,6 +51,8 @@ from ..infra.storage.filesystem import atomic_write_bytes
 
 VOICE_DISTILL_TASK = "voice_distill"
 _EXCERPT_PER_ARTICLE = 600
+# 书级 style.md 的头部（与 core/style/voice.py 的 _FRONTMATTER_RE 同形）
+_SCOPE_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
 # F45 方言守门：内置模板零模型/供应商名
 DEFAULT_DISTILL_PROMPT = """你是资深中文专栏主编。请根据下面的历史定稿统计画像与选段，提炼作者的稳定文风指纹。
@@ -102,11 +107,23 @@ def load_voice_profile(
     persona: str | None = None,
     *,
     home_dir: Path | None = None,
+    scope_path: Path | None = None,
 ) -> dict[str, Any]:
-    """读取当前文风档案 → JSON 可序列化 dict（向后兼容 style_samples.md 回退）。"""
+    """读取当前文风档案 → JSON 可序列化 dict（向后兼容 style_samples.md 回退）。
+
+    `scope_path`（Tier C 02 §1.5）指向书级 `style.md`：全局档案 → 书级**覆盖
+    合并**（书级优先）。头部的 `persona` / `slop_threshold` 覆写全局取值；
+    正文作为本书的补充风格指令放进 `scope_directives`。唯一注入口仍是
+    `infra/ai/habits_inject.py::style_block(voice_directives=…)`——不新增第二条
+    风格注入路径；文件缺失或损坏时原样返回全局档案（带 warning）。
+    """
     home = _resolve_home(home_dir)
     voice_path = home / VOICE_FILE
     profile, source, warnings = load_voice_profile_from_home(home)
+    scope_directives = ""
+    if scope_path is not None:
+        profile, scope_directives, scope_warnings = _apply_scope(profile, scope_path)
+        warnings = [*warnings, *scope_warnings]
     if voice_path.is_file():
         try:
             markdown = voice_path.read_text(encoding="utf-8")
@@ -130,8 +147,59 @@ def load_voice_profile(
         "blacklist": p_dict["blacklist"],
         "cadence": p_dict["cadence"],
         "profile": p_dict,
+        "scope_directives": scope_directives,
         "warnings": list(warnings),
     }
+
+
+def _apply_scope(
+    profile: VoiceProfile, scope_path: Path
+) -> tuple[VoiceProfile, str, list[str]]:
+    """书级 style.md 覆盖合并：头部的 persona / slop_threshold 覆写，正文为补充指令。"""
+    warnings: list[str] = []
+    try:
+        text = scope_path.read_text(encoding="utf-8")
+    except OSError:
+        return profile, "", [f"读取书级风格覆盖失败，已回退全局档案: {scope_path.name}"]
+    if not text.strip():
+        return profile, "", []
+    fm_match = _SCOPE_FRONTMATTER_RE.match(text)
+    meta: dict[str, Any] = {}
+    body = text
+    if fm_match:
+        body = text[fm_match.end():]
+        try:
+            loaded = yaml.safe_load(fm_match.group(1))
+        except yaml.YAMLError as exc:
+            warnings.append(f"style.md frontmatter YAML 解析失败，头部已忽略: {exc}")
+            loaded = None
+        if isinstance(loaded, dict):
+            meta = loaded
+        elif loaded is not None:
+            warnings.append("style.md frontmatter 非键值对象，头部已忽略")
+    patch: dict[str, Any] = {}
+    if "slop_threshold" in meta:
+        raw = meta.get("slop_threshold")
+        value = None if isinstance(raw, bool) else _to_int(raw)
+        if value is not None and 5 <= value <= 100:
+            patch["slop_threshold"] = value
+        else:
+            warnings.append("style.md 的 slop_threshold 无效（须为 5–100 的整数），已忽略")
+    persona_id = str(meta.get("persona") or "").strip()
+    if persona_id:
+        if persona_id in profile.personas:
+            patch["active_persona"] = persona_id
+        else:
+            warnings.append(f"style.md 的 persona {persona_id!r} 不存在，已忽略")
+    merged = replace(profile, **patch) if patch else profile
+    return merged, body.strip(), warnings
+
+
+def _to_int(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def save_voice_profile(

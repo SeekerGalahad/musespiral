@@ -216,6 +216,16 @@ CONTRACT_PATHS = {
     # （selections 按 URL + importKeep 三开关）——订阅态「导入书源」入口两步链。
     "/api/booksource/import",
     "/api/booksource/import_apply",
+    # Tier C F0（2026-12-04）：#book 书稿视图壳层消费面（04 §6.2 预估 +12 GET 按
+    # 「已落地条目」口径修正为 +2 GET +3 POST——写作台块的 GET /api/book/node 等
+    # 数据面在 assets/dist 懒加载块内，不在本语料扫描域；POST /api/book/compile
+    # 已随 C1 成书编译落地，F1 补回「开始编译」接线并登记本条（04 §十四偏离
+    # 记录 #1 的补回项，2026-12-04）；F1–F3 再按实增长）
+    "/api/books",
+    "/api/book",
+    "/api/book/compile",
+    "/api/book/create",
+    "/api/book/import",
     "/api/book/info",
     "/api/book/toc",
     "/api/book/original",
@@ -357,10 +367,11 @@ def _js() -> str:
     # 提示词中心 W4（2026-11-30）：+prompts-io（导入 / 导出 / 载入模板入口）
     # C4（2026-12-01）：+imagegen（共享块：生成面板，不属于任何视图）
     # C5（2026-12-02）：+views/article-apply.js（共享产物：文章页两按钮/封面缩略图注入；随 VIEWS_JS.glob 收进）
-    # → 19 行为脚本（10 单文件视图 + material 三子段 + reader + prompts 三子段 + article-apply + 共享块）
+    # Tier C F0（2026-12-04）：+book（#book 书稿视图壳层；写作台本体在 assets/dist 块，不入本语料）
+    # → 20 行为脚本（11 单文件视图 + material 三子段 + prompts 三子段 + article-apply + 共享块）
     shared = sorted((STUDIO / "assets").glob("imagegen*.js"))
     files += shared
-    assert len(files) == 20, f"视图产物应为 19 个，实为 {len(files) - 1}: {files}"
+    assert len(files) == 21, f"视图产物应为 20 个，实为 {len(files) - 1}: {files}"
     return "\n".join(p.read_text(encoding="utf-8") for p in files)
 
 
@@ -2007,7 +2018,7 @@ def test_material_draft_button_and_drafted_state() -> None:
 def test_material_routing_and_palette_entry() -> None:
     """P1：路由纳入 material（VIEWS 白名单+HALIAS 别名+hash 五参数恢复）+ ⌘K「跳转：素材库」。"""
     src = _shell_js()
-    assert "var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run','prompts'];" in src
+    assert "var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run','prompts','book'];" in src
     # [锚预算 2026-11-26 棘轮] 本锚与 test_hash_routing_is_complete 同串（其语料域 ⊆ 本测域，删重复不删检查面）。
     assert (
         "VAPI.material={enter:async function(route){\n"
@@ -2664,9 +2675,9 @@ def test_p1_view_file_names_canonical() -> None:
     names = sorted(p.stem for p in studio.glob("*.html"))
     # R4 #books 批（2026-11-18）+1 视图文件；PL-3 批 +plugins +plugin-run；
     # ARCH-1 批（2026-11-21）+article（原 tmpl 硬编码骨架外移——十一视图源）
-    assert names == ["article", "books", "compose", "design", "insight", "material",
+    assert names == ["article", "book", "books", "compose", "design", "insight", "material",
                      "plugin-run", "plugins", "prompts", "publish", "reader", "settings",
-                     "sources"], names  # W3 +reader；W1 +prompts（提示词库）
+                     "sources"], names  # Tier C F0（2026-12-04）+book  # W3 +reader；W1 +prompts（提示词库）
 
 
 def test_p1_nav_badges_wired() -> None:
@@ -2906,7 +2917,7 @@ def test_design_nav_seven_views_and_routing() -> None:
     # M1 分域读取后，否向断言的检查域回到全产物并集（=单文件时代的
     # 等价语料）：退役文案/旧类名从任一产物回流都必须被抓到。
     all_src = _all()
-    assert "var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run','prompts'];" in src
+    assert "var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run','prompts','book'];" in src
     assert '<a class="nav-item" data-nav="design" href="#design">' in src
     assert '<span class="nav-label">视觉编辑</span>' in src
     assert "var DNAV=['sources','material','design','compose','publish','insight','settings'];" in src
@@ -4076,7 +4087,7 @@ def test_m3_view_products_exist() -> None:
     """视图产物齐全且非空（core+views 拆分的物理证据；PL-3 批起 11 视图；
     UIX-3 起 material 为三子段产物 material-core/drawer/media，单文件退役；
     提示词中心 W3（2026-11-30）起 prompts 同理两拆为 prompts-core/copilot）。"""
-    expected = {"sources", "books", "compose", "design",
+    expected = {"sources", "books", "book", "compose", "design",
                 "publish", "insight", "article", "settings",
                 "plugins", "plugin-run", "reader"} | {"material-core",
                                                       "material-drawer",
@@ -4569,11 +4580,11 @@ def test_r2_p1_5_badge_titles_and_cleanup() -> None:
     # 清理：源视图 JS 不再引用静态空态节点
     vs = _view_js("sources")
     assert "$('src-empty')" not in vs and "src-empty-add" not in vs
-    # README 视图口径：13 个前端视图（reader 落册 → 12；提示词中心 W1 加 prompts
-    # 视图 → 13，README 在 W4 文档批才同步——build_ui.EXPECTED_VIEWS 实数 13）
+    # README 视图口径：14 个前端视图（提示词中心 W1 → 13；Tier C F0 加 #book
+    # 书稿视图 → 14——build_ui.EXPECTED_VIEWS 实数 14，README 随本批同步）
     readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
-    assert "13 个前端视图" in readme and "12 个前端视图" not in readme
-    assert "阅读面板" in readme and "/ 提示词" in readme
+    assert "14 个前端视图" in readme and "13 个前端视图" not in readme
+    assert "阅读面板" in readme and "/ 提示词" in readme and "书稿" in readme
 
 
 def test_r3_join_creation_button_rendered() -> None:

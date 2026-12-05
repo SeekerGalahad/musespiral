@@ -1,4 +1,4 @@
-"""MCP 8 个核心 Tool 的 JSON Schema 定义与薄分发器（Tier B-1 B3）。
+"""MCP 14 个 Tool 的 JSON Schema 定义与薄分发器（Tier B-1 B3 + Tier C C4）。
 
 严格遵守设计正典 `musespiral-AB演进-02-TierB1前端现代化与MCP枢纽设计-2026-12-03.md` §3.3：
   1. `search_materials`     (L0 只读)
@@ -9,6 +9,14 @@
   6. `run_editorial_check`  (L0/L1 分析，永不覆写原文；mode=board 触发 3 次 LLM 调用，须 confirm=true 且受 --read-only 拒绝)
   7. `generate_image`       (L2 计费副作用：强 confirm dry-run 闸门 + --read-only 拒绝)
   8. `export_pack`          (L1 本地打包：confirm dry-run + --read-only 拒绝，绝不直发线上)
+Tier C C4 书稿域 6 个只读工具（正典=TierC-02 §六：**没有写入类工具**——外部
+编辑器直改正文文件，设定与伏笔的写入只走 Studio 的作者动作）：
+  9.  `book_list`     (L0 只读：书架)
+  10. `book_tree`     (L0 只读：逻辑树 + 字数 + 状态)
+  11. `book_read_node` (L0 只读：读节点正文，围栏原样)
+  12. `book_context`  (L0 只读：POV 过滤后的 ContextBundle，含 manifest)
+  13. `codex_query`   (L0 只读：卡片检索 / 取全文——装配层裁剪的查回通道，不变量 I4)
+  14. `hooks_list`    (L0 只读：伏笔注册表与告警)
 """
 from __future__ import annotations
 
@@ -274,6 +282,86 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 },
             },
             "required": ["path"],
+            "additionalProperties": False,
+        },
+    },
+    # ── Tier C C4 书稿域 6 个只读工具（正典=TierC-02 §六）─────────────────
+    {
+        "name": "book_list",
+        "description": "书架：当前工作区下全部书稿（slug/标题/字数/进度/最近修改章）",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "book_tree",
+        "description": "书稿逻辑树（卷/章结构 + 字数 + 写作状态）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"slug": {"type": "string", "minLength": 1, "description": "书稿 slug"}},
+            "required": ["slug"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "book_read_node",
+        "description": "读节点正文（场景围栏与节拍锚原样保留——外部编辑器写同一份 Markdown）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "minLength": 1, "description": "书稿 slug"},
+                "node_id": {"type": "string", "minLength": 1, "description": "节点 id（n + 6 位十进制）"},
+                "include_meta": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "附带节点元数据（状态/场景与视角声明）",
+                },
+            },
+            "required": ["slug", "node_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "book_context",
+        "description": "某场景实际会装配的写作上下文（POV 过滤 + 预算收缩后的 ContextBundle，含 manifest）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "minLength": 1, "description": "书稿 slug"},
+                "node_id": {"type": "string", "minLength": 1, "description": "章节点 id"},
+                "scene_id": {"type": "string", "description": "场景 id（s + 2 位；缺省取章内第一场）"},
+                "budget": {"type": "integer", "minimum": 200, "maximum": 20000, "description": "预算字数（缺省取书级配置）"},
+            },
+            "required": ["slug", "node_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "codex_query",
+        "description": "实体卡检索或取全文（query 模糊匹配 name/aliases/identity/body；entity_id 精确取全文——装配层裁剪的查回通道）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "minLength": 1, "description": "书稿 slug"},
+                "query": {"type": "string", "description": "检索词（与 entity_id 二选一）"},
+                "entity_id": {"type": "string", "description": "实体 id（给出时返回该卡全文）"},
+            },
+            "required": ["slug"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hooks_list",
+        "description": "伏笔注册表（宿主态 + 九态派生态 + 零 LLM 告警；status 过滤）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "minLength": 1, "description": "书稿 slug"},
+                "status": {
+                    "type": "string",
+                    "enum": ["open", "resolved", "dropped"],
+                    "description": "宿主状态过滤（缺省全部）",
+                },
+            },
+            "required": ["slug"],
             "additionalProperties": False,
         },
     },
@@ -783,6 +871,157 @@ def _handle_export_pack(args: dict[str, Any], root: Path, read_only: bool) -> di
     }
 
 
+# ── Tier C C4 书稿域 6 个只读工具（正典=TierC-02 §六：全部 L0 只读，
+# --read-only 下可用；不存在任何写入 Codex/伏笔/知识账本的 MCP 工具）──────
+
+
+def _book_style_text(root: Path, slug: str) -> str:
+    """书稿 style 层正文（与 Studio fiction_actions._style_text 同一合成：
+    全局风格块 + 书级 style.md 覆盖；唯一注入口仍是 style_block）。"""
+    from ...core.style.voice import parse_voice_markdown, voice_to_directives
+    from ...infra.ai.habits_inject import style_block
+    from ...services.voice_service import load_voice_profile
+
+    data = load_voice_profile(scope_path=Path(root) / f"{slug}.book" / "style.md")
+    profile, _warnings = parse_voice_markdown(str(data.get("markdown") or ""))
+    directives = voice_to_directives(profile, str(data.get("active_persona") or "") or None)
+    scope = str(data.get("scope_directives") or "").strip()
+    parts = [part for part in (style_block((), voice_directives=directives), scope) if part]
+    return "\n".join(parts)
+
+
+def _handle_book_list(args: dict[str, Any], root: Path, _read_only: bool) -> dict[str, Any]:
+    from ...services.book.store import list_books
+
+    return {"books": list_books(root)}
+
+
+def _handle_book_tree(args: dict[str, Any], root: Path, _read_only: bool) -> dict[str, Any]:
+    from ...core.tree import ops
+    from ...services.book.store import load_book
+
+    slug = args["slug"]
+    view = load_book(root, slug)
+    chars = view.stats.get("nodes") if isinstance(view.stats, dict) else {}
+    nodes: list[dict[str, Any]] = []
+
+    def _walk(meta: Any, depth: int) -> None:
+        row = {
+            "id": meta.id,
+            "kind": meta.kind,
+            "title": meta.title,
+            "status": meta.status,
+            "depth": depth,
+        }
+        node_chars = (chars or {}).get(meta.id) if isinstance(chars, dict) else None
+        if isinstance(node_chars, dict) and node_chars.get("chars") is not None:
+            row["chars"] = node_chars.get("chars")
+        nodes.append(row)
+        for child in meta.children:
+            _walk(child, depth + 1)
+
+    for meta in view.doc.nodes:
+        _walk(meta, 0)
+    return {
+        "slug": slug,
+        "title": str(view.book.get("title") or slug),
+        "total_chars": view.stats.get("total_chars") if isinstance(view.stats, dict) else 0,
+        "nodes": nodes,
+    }
+
+
+def _handle_book_read_node(args: dict[str, Any], root: Path, _read_only: bool) -> dict[str, Any]:
+    from ...core.fiction.scenes import chapter_pov_default, scene_pov, scene_present
+    from ...services.book.store import load_node
+
+    slug, node_id = args["slug"], args["node_id"]
+    nv = load_node(root, slug, node_id)
+    out: dict[str, Any] = {
+        "slug": slug,
+        "node_id": node_id,
+        "title": nv.meta.title,
+        "status": nv.meta.status,
+        "sha256": nv.sha256,
+        "text": nv.text,  # 围栏原样（外部编辑器写同一份 Markdown）
+    }
+    if args.get("include_meta"):
+        out["scenes"] = [
+            {
+                "sid": span.sid,
+                "pov": scene_pov(span, chapter_pov_default(nv.meta)),
+                "present": list(scene_present(span)),
+            }
+            for span in nv.scene_map.values()
+        ]
+    return out
+
+
+def _handle_book_context(args: dict[str, Any], root: Path, _read_only: bool) -> dict[str, Any]:
+    from ...services.fiction.context_service import SceneRequest, assemble_context
+
+    slug, node_id = args["slug"], args["node_id"]
+    bundle = assemble_context(
+        root,
+        SceneRequest(
+            slug=slug,
+            node_id=node_id,
+            scene_id=args.get("scene_id"),
+            budget=args.get("budget"),
+        ),
+        style_text=_book_style_text(root, slug),
+    )
+    return {"slug": slug, "node_id": node_id, **bundle}
+
+
+def _handle_codex_query(args: dict[str, Any], root: Path, _read_only: bool) -> dict[str, Any]:
+    from ...services.fiction.codex_service import list_cards
+
+    slug = args["slug"]
+    entity_id = args.get("entity_id")
+    query = args.get("query")
+    if not entity_id and not query:
+        from .protocol import INVALID_PARAMS, JsonRpcError
+
+        raise JsonRpcError(INVALID_PARAMS, "query 与 entity_id 至少给一个")
+    cards = list_cards(root, slug)
+    if entity_id:
+        hits = [c for c in cards if c["id"] == entity_id]
+        if not hits:
+            return {"slug": slug, "cards": [], "found": False}
+        return {"slug": slug, "found": True, "cards": hits}
+    needle = str(query).strip()
+    hits = []
+    for c in cards:
+        haystack = " ".join(
+            [
+                str(c.get("name") or ""),
+                " ".join(c.get("aliases") or []),
+                str((c.get("fields") or {}).get("identity", {}).get("value") or "")
+                if isinstance(c.get("fields"), dict)
+                else "",
+                str(c.get("body") or ""),
+            ]
+        )
+        if needle in haystack:
+            hits.append(c)
+    return {"slug": slug, "cards": hits}
+
+
+def _handle_hooks_list(args: dict[str, Any], root: Path, _read_only: bool) -> dict[str, Any]:
+    from ...core.tree import ops
+    from ...services.book.store import load_book
+    from ...services.fiction import hooks_service
+
+    slug = args["slug"]
+    status = args.get("status")
+    chapters = [m for m in ops.flatten(load_book(root, slug).doc) if m.kind == "chapter"]
+    cursor = (len(chapters) - 1 if chapters else 0, 0)
+    view = hooks_service.hooks_view(root, slug, cursor=cursor)
+    if status:
+        view["hooks"] = [h for h in view["hooks"] if h.get("status") == status]
+    return view
+
+
 _HANDLERS = {
     "search_materials": _handle_search_materials,
     "read_material": _handle_read_material,
@@ -792,6 +1031,12 @@ _HANDLERS = {
     "run_editorial_check": _handle_run_editorial_check,
     "generate_image": _handle_generate_image,
     "export_pack": _handle_export_pack,
+    "book_list": _handle_book_list,
+    "book_tree": _handle_book_tree,
+    "book_read_node": _handle_book_read_node,
+    "book_context": _handle_book_context,
+    "codex_query": _handle_codex_query,
+    "hooks_list": _handle_hooks_list,
 }
 
 

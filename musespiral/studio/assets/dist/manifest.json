@@ -13,7 +13,7 @@
     ]
   },
   "src/editor/cm6_shell.ts": {
-    "file": "chunks/cm6_shell-DJnaSKqq.js",
+    "file": "chunks/cm6_shell-DDjFlLMH.js",
     "name": "cm6_shell",
     "src": "src/editor/cm6_shell.ts",
     "isDynamicEntry": true,
@@ -39,7 +39,51 @@
       "src/editor/outline.ts",
       "src/editor/annotations.ts",
       "src/views/multimodal_panel.ts",
-      "src/views/feedback_panel.ts"
+      "src/views/feedback_panel.ts",
+      "src/views/book_desk.ts",
+      "src/views/book_panels.ts"
+    ]
+  },
+  "src/views/book_derive.ts": {
+    "file": "chunks/book_derive-ButGBGVu.js",
+    "name": "book_derive",
+    "src": "src/views/book_derive.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/main.ts"
+    ],
+    "css": [
+      "chunks/book_derive-DExnGvxo.css"
+    ]
+  },
+  "src/views/book_desk.ts": {
+    "file": "chunks/book_desk-CfvNc35L.js",
+    "name": "book_desk",
+    "src": "src/views/book_desk.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/main.ts",
+      "src/editor/cm6_shell.ts",
+      "_editor-cm6-mLkjOGwX.js",
+      "src/editor/annotations.ts",
+      "src/editor/outline.ts"
+    ],
+    "dynamicImports": [
+      "src/editor/cm6_shell.ts",
+      "src/views/book_derive.ts",
+      "src/views/book_panels.ts"
+    ],
+    "css": [
+      "chunks/book_desk-DJWkdguD.css"
+    ]
+  },
+  "src/views/book_panels.ts": {
+    "file": "chunks/book_panels-DzsOki3g.js",
+    "name": "book_panels",
+    "src": "src/views/book_panels.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/main.ts"
     ]
   },
   "src/views/feedback_panel.ts": {

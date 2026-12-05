@@ -46,8 +46,12 @@ _DERIVED_SUFFIXES: tuple[str, ...] = (".note.md", ".annotated.md", ".quality_fix
 #   - .compose：创作台会话（session.json/draft.md/rounds）
 #   - .xhs_deck：小红书多页图卡批产目录（deck.json/slides/）
 #   - .video：确定性讲解视频目录（storyboard.json/分镜脚本.md/subtitles.srt/mp4）
+#   - .book：书稿目录（Tier C C0，2026-12-04，契约 §3.29；正典=TierC-01 §2.3
+#     ——书稿章节 .md 与文章队列同形，不排除即污染队列；两份扫描副本
+#     studio/scan.py 与 services/plan_service.py 必须同步，services 不 import
+#     studio 故独立维护同一条目）
 _COMPOSE_DIR_SUFFIX = ".compose"
-_EXCLUDED_DIR_SUFFIXES: tuple[str, ...] = (".pack", _COMPOSE_DIR_SUFFIX, ".xhs_deck", ".video")
+_EXCLUDED_DIR_SUFFIXES: tuple[str, ...] = (".pack", _COMPOSE_DIR_SUFFIX, ".xhs_deck", ".video", ".book")
 
 
 # ---- 文章扫描与产物标记 ----

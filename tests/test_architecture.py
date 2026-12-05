@@ -240,6 +240,29 @@ DIALECT_SCAN_FILES: tuple[str, ...] = (
                                      # 小红书多页图卡 AI 拆解提示词模板，严禁模型/供应商方言
     "services/feedback_service.py",   # Wave 5 B6-3（2026-12-03，正典=musespiral-AB演进-03 §6.2）：
                                      # 受众评论/弹幕聚类提示词模板，严禁模型/供应商方言
+    "services/fiction/beats_service.py",  # Tier C C3（2026-12-04，正典=TierC-01 §4.2）：
+                                     # AI 起节拍提示词模板 _PROMPT_TEMPLATE（随 TASKS 扩
+                                     # fiction_beats 键同批登记），严禁模型/供应商方言
+    "services/fiction/expand_service.py",  # Tier C C3（2026-12-04，正典=TierC-01 §4.3）：
+                                     # 按拍扩写固定节序提示词组装（①装配器上下文整体
+                                     # ②节拍契约 ③输出协议；随 TASKS 扩 fiction_expand
+                                     # 键同批登记），严禁模型/供应商方言
+    "services/fiction/extract_service.py",  # Tier C C4（2026-12-04，正典=TierC-02 §三）：
+                                     # 章后状态抽取协议提示词（输出格式 + 硬性规则：
+                                     # quote 逐字锚定 / 未出场实体不进记忆；随 TASKS 扩
+                                     # fiction_extract 键同批登记），严禁模型/供应商方言
+    "services/fiction/pov_service.py",  # Tier C C4（2026-12-04，正典=TierC-02 §5.2）：
+                                     # POV 审计 LLM 二遍提示词（只审 A5 确认/A6/B4/C2/D；
+                                     # 随 TASKS 扩 fiction_pov_audit 键同批登记），
+                                     # 严禁模型/供应商方言
+    "services/fiction/storyboard_service.py",  # Tier C C5（2026-12-04，正典=TierC-03 §一/
+                                     # §2.1）：拆镜提示词 _PROMPT_TEMPLATE（五段式首帧提示词
+                                     # 由确定性编译补齐、不入 LLM；随 TASKS 扩 fiction_storyboard
+                                     # 键同批登记），严禁模型/供应商方言
+    "services/fiction/speaker_service.py",  # Tier C C5（2026-12-04，正典=TierC-03 §4.2）：
+                                     # 台词归属第③层提示词 _PROMPT_TEMPLATE（只送 unknown 与
+                                     # 低置信行、严格 JSON；随 TASKS 扩 fiction_speaker 键同批
+                                     # 登记），严禁模型/供应商方言
 )
 
 
@@ -473,6 +496,39 @@ CONTRACT_GET_EXACT = {
     # 与确定性讲解视频状态读面（GET 63→65）。
     "/api/xhs_deck",
     "/api/video/status",
+    # Tier C C0（2026-12-04，正典=musespiral-TierC-01 §0.5/§二）：书稿树四读面
+    # ——书架 / 总览（book.yaml+tree.yaml+stats 一次取齐）/ 节点读面（正文+
+    # 元数据+sha256+场景锚解析）/ 快照清单（纯读）。/api/book 的既有书源域
+    # 四读面（info/toc/original/chapter）互不相交——精确路由。GET 65→69。
+    # （beats / reopen/impact 随 C3/C4 落位再登记。）
+    "/api/books",
+    "/api/book",
+    "/api/book/node",
+    "/api/book/snapshots",
+    # Tier C C2 小说能力包（2026-12-04，正典=musespiral-TierC-02 §0.4 / 契约 §3.30）：
+    # Codex 实体卡列表 / 场景上下文预览——纯读、零 LLM。GET 69→71。
+    "/api/book/codex",
+    "/api/book/context",
+    # Tier C C3 节拍与按拍扩写（2026-12-04，正典=musespiral-TierC-01 §四 / 契约
+    # §3.29.2）：章节节拍表读面（绑定状态 + 校验 issues + 候选节拍表清单，纯读
+    # 零 LLM）。GET 71→72。
+    "/api/book/beats",
+    # Tier C C4 账本·抽取·伏笔·POV·定稿重开（2026-12-04，正典=TierC-02 §0.4 /
+    # TierC-01 §2.5 / 契约 §3.30）：伏笔注册表（宿主态+九态派生态+零 LLM 告警）/
+    # 抽取提案清单（按状态过滤）/ 确定性 POV 审计（零 LLM 纯读）/ 重开影响分析
+    # （纯读零写入——先于 reopen 呈现六类影响，01 §2.5「读操作不该被 confirm
+    # 闸门挡住」）。GET 72→76。
+    "/api/book/hooks",
+    "/api/book/patches",
+    "/api/book/pov/audit",
+    "/api/book/reopen/impact",
+    # Tier C C5 IP 衍生（2026-12-04，正典=TierC-03 §0.4 / 契约 §3.31）：衍生物
+    # 清单（按章：分镜状态 / 关键帧进度 / 有声书进度 / stale，纯读零 LLM）。
+    # GET 76→77。
+    "/api/book/derive",
+    # Tier C F3 衍生页签（2026-12-05，04 §十四偏离 #9）：关键帧图片字节流
+    # （kind=preview|asset；三道门同 /api/media/preview）。GET 77→78。
+    "/api/book/derive/file",
 }
 CONTRACT_POST_EXACT = {
     # §3.1 既有 27 条
@@ -687,6 +743,69 @@ CONTRACT_POST_EXACT = {
     "/api/action/video_render",
     "/api/video/attach",
     "/api/feedback/import",
+    # Tier C C0（2026-12-04，正典=musespiral-TierC-01 §0.5/§二）：书稿树十一动
+    # ——create/update/import（单篇同步、多源走 job book_import，KINDS 24→25）/
+    # node/{create,update,move,delete,save,apply}（save 无 confirm——base_sha256
+    # 乐观锁即闸门，不匹配 409）/ snapshot/{create,restore}。POST 110→121。
+    "/api/book/create",
+    "/api/book/update",
+    "/api/book/import",
+    "/api/book/node/create",
+    "/api/book/node/update",
+    "/api/book/node/move",
+    "/api/book/node/delete",
+    "/api/book/node/save",
+    "/api/book/node/apply",
+    "/api/book/snapshot/create",
+    "/api/book/snapshot/restore",
+    # Tier C C1（2026-12-04，TierC-01 §三）：成书编译（job book_compile；预检 error
+    # → job failed 带可读清单）。finalize/beats/expand/reopen/expand_discard 随
+    # C3/C4 落位再入表。POST 121→122。
+    "/api/book/compile",
+    # Tier C C2 小说能力包（2026-12-04，正典=musespiral-TierC-02 §0.4 / 契约 §3.30）：
+    # 实体卡保存（base_revision 乐观锁 → 409）/ 删除（先留快照，被引用则拒绝）。
+    # patch/{adopt,discard} / hooks/save / pov/audit_llm 随 C4 落位再入表。POST 122→124。
+    "/api/book/codex/save",
+    "/api/book/codex/delete",
+    # Tier C C3 节拍与按拍扩写（2026-12-04，正典=musespiral-TierC-01 §四 / 契约
+    # §3.29.2）：保存节拍表（无 confirm——落盘前校验零 error 即闸门）/ AI 起节拍
+    # （job fiction_beats）/ 按拍扩写成候选稿（job fiction_expand；sum(target_chars)
+    # 超字数闸提交期 400 零 LLM）/ 丢弃候选稿（移入 state/candidates/discarded/，
+    # 正文与节拍表都不动）。POST 124→128。
+    "/api/book/beats/save",
+    "/api/book/beats/generate",
+    "/api/book/expand",
+    "/api/book/expand/discard",
+    # Tier C C4 账本·抽取·伏笔·POV·定稿重开（2026-12-04，正典=TierC-02 §三/§四/
+    # §五、TierC-01 §2.5 / 契约 §3.30）：采纳提案（单事务；采纳前重算
+    # base_state_hash 与来源章 text_hash 双陈旧检查，不符判 stale 零覆盖）/
+    # 丢弃提案（只改状态不动设定）/ 手工增改伏笔宿主记录（含显式 dropped）/
+    # POV 审计 LLM 二遍（job fiction_pov_audit，计费）/ 定稿（②③同锁；④抽取
+    # 异步可重试，落盘后 publish book.node_locked）/ 重开（自动快照+受影响提案
+    # 标 stale；publish book.node_reopened）。POST 128→134。
+    "/api/book/patch/adopt",
+    "/api/book/patch/discard",
+    "/api/book/hooks/save",
+    "/api/book/pov/audit_llm",
+    "/api/book/finalize",
+    "/api/book/reopen",
+    # Tier C C5 IP 衍生（2026-12-04，正典=TierC-03 §0.4 / 契约 §3.31）：拆镜
+    # （job fiction_storyboard，纯文本零图像费用）/ 手工分镜表 / 关键帧 render
+    # （job fiction_keyframe，dry_run 先出计划再 confirm 计费）/ 关键帧 approve
+    # （确认即拷入 assets / 跳过 / 重抽 +1 计数）/ 台词归属（job fiction_speaker）/
+    # 人工指认写回（speaker_source: human 永不被覆盖）/ 角色音色表 / 有声书
+    # render（job fiction_audiobook，M4B）。POST 134→142。
+    "/api/book/storyboard/build",
+    "/api/book/storyboard/save",
+    "/api/book/storyboard/render",
+    "/api/book/storyboard/approve",
+    # Tier C F3（2026-12-05，04 §十四偏离 #10）：动态分镜预览（job
+    # fiction_animatic）。POST 142→143。
+    "/api/book/storyboard/animatic",
+    "/api/book/audiobook/speakers",
+    "/api/book/audiobook/script/save",
+    "/api/book/audiobook/cast",
+    "/api/book/audiobook/render",
 }
 
 
@@ -1837,3 +1956,101 @@ def test_rule_p1_gate_red_green(tmp_path) -> None:
         encoding="utf-8",
     )
     assert _core_plugins_violations(pkg) == []
+
+
+# ── Tier C D1 Core 边界锁（2026-12-04，正典=总控 §2.1 / TierC-01 §5.2 #21）──
+# `core/tree` 与 `core/entities`（C2 落位，缺目录即跳过）：
+#   ① 不得 import `core.fiction`（小说领域逻辑隔离在能力包——依赖硬规则）；
+#   ② 两包 Python 标识符不含小说词表（hook / beat / pov / 伏笔 / 节拍 / 视角）
+#      ——AST 遍历断言，不占新测试文件的字符串锚预算；`core/fiction` 是词表
+#      的合法家（typed 访问 01 §1.4）。
+
+FICTION_BOUNDARY_PACKAGES: tuple[str, ...] = ("core/tree", "core/entities")
+FICTION_FORBIDDEN_TOKENS: tuple[str, ...] = ("hook", "beat", "pov", "伏笔", "节拍", "视角")
+
+
+def _identifier_names(tree: ast.AST) -> "list[str]":
+    """AST 全部标识符名（定义 + 使用 + 导入 + 形参 + 关键字 + 异常别名）。"""
+    names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.append(node.name)
+        elif isinstance(node, ast.Name):
+            names.append(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.append(node.attr)
+        elif isinstance(node, ast.arg):
+            names.append(node.arg)
+        elif isinstance(node, ast.keyword):
+            if node.arg:
+                names.append(node.arg)
+        elif isinstance(node, ast.alias):
+            names.append(node.asname or node.name)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            names.extend(node.names)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            names.append(node.name)
+    return names
+
+
+def _core_fiction_boundary_violations(pkg_root) -> "list[str]":
+    violations: list[str] = []
+    for rel in FICTION_BOUNDARY_PACKAGES:
+        pkg = pkg_root / rel
+        if not pkg.is_dir():
+            continue  # core/entities 尚未落位（C2）——目录出现即纳管
+        for path in sorted(pkg.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            src = path.read_text(encoding="utf-8")
+            mod_tree = ast.parse(src)
+            # import 边：本包 → core.fiction（相对导入解析为绝对包名后判定）
+            for node in ast.walk(mod_tree):
+                target = None
+                if isinstance(node, ast.ImportFrom) and node.level:
+                    base = path.parts[len(MUSESPIRAL_ROOT.parts) : -1]
+                    target = ".".join(
+                        base[: len(base) - node.level] + tuple((node.module or "").split("."))
+                    )
+                elif isinstance(node, ast.ImportFrom):
+                    target = node.module or ""
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name.startswith("musespiral.core.fiction"):
+                            violations.append(
+                                f"{rel}/{path.name}:{node.lineno} IMPORT core.fiction"
+                            )
+                if target and target.startswith("musespiral.core.fiction"):
+                    violations.append(
+                        f"{rel}/{path.name}:{node.lineno} IMPORT core.fiction"
+                    )
+            for name in _identifier_names(mod_tree):
+                low = name.lower()
+                for tok in FICTION_FORBIDDEN_TOKENS:
+                    if tok in low:
+                        violations.append(
+                            f"{rel}/{path.name}: 标识符含小说词表 {tok!r}: {name}"
+                        )
+    return violations
+
+
+def test_rule_d1_core_tree_entities_fiction_boundary() -> None:
+    """D1：core/tree 与 core/entities 不 import core.fiction 且标识符无小说词表。
+
+    自证：词表词喂同一 AST 遍历必命中（同一代码路径的自证，非另写一份逻辑）。
+    """
+    # 自证 ①：标识符扫描抓得到词表词
+    probe = ast.parse("def make_beats():\n    hook_count = 1\n    return hook_count\n")
+    names = _identifier_names(probe)
+    assert any("beat" in n.lower() for n in names) and any(
+        "hook" in n.lower() for n in names
+    ), "自证失败：词表词未被标识符遍历捕获"
+    # 自证 ②：干净标识符零误伤
+    clean = ast.parse("def render_nodes(meta):\n    return meta.children\n")
+    clean_names = _identifier_names(clean)
+    assert not any(
+        tok in n.lower() for n in clean_names for tok in FICTION_FORBIDDEN_TOKENS
+    ), "自证失败：干净标识符被误伤"
+
+    violations = _core_fiction_boundary_violations(MUSESPIRAL_ROOT)
+    assert not violations, "D1 Core 边界违规:\n" + "\n".join(violations)

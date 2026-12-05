@@ -30,7 +30,7 @@ from typing import Any
 
 from ...core.content.parser import parse_article
 from ...core.tts.script import speech_text
-from ...core.tts.voice import looks_like_mp3, normalize_rate, validate_voice
+from ...core.tts.voice import looks_like_mp3, normalize_pitch, normalize_rate, validate_voice
 
 # 字幕 Cue 聚合中文/英文断句标点（B6-2：每条字幕 ≤22 字）
 _CUE_BREAK_PUNCT = frozenset("。！？!?；;，,、：:")
@@ -52,6 +52,17 @@ class TTSUnavailableError(RuntimeError):
 
 class TTSSynthesisError(RuntimeError):
     """合成失败（网络/远端拒绝/产物异常——文本可读，敏感值由上层脱敏）。"""
+
+
+class TTSRateLimitError(TTSSynthesisError):
+    """被端点限流（edge-tts `NoAudioReceived`）——有声书据此退避而非狂重试。
+
+    TierC-03 §4.3：`NoAudioReceived` / 连接被丢 → 指数退避 1/2/4 s；连续 3 次
+    仍失败 → job 置 `rate_limited`（暂停而非失败）。本类是「可退避」与
+    「其余合成失败」的判别位（止于 tts_service；上层无需 import edge_tts）。
+    """
+
+    code = "RATE_LIMITED"
 
 
 def _import_edge_tts() -> Any:
@@ -314,13 +325,104 @@ def synthesize_article(
     return synthesize(script, voice, rate, out_path=mp3_path_for(path))
 
 
+def synthesize_line(
+    text: str,
+    *,
+    voice: str | None = None,
+    rate: str | None = None,
+    pitch: str | None = None,
+    volume: str = "+0%",
+    out_path: str | Path,
+) -> dict[str, Any]:
+    """按**行**合成一段文本 → MP3 落 `out_path`，返回 `{duration_s, ...}`。
+
+    TierC-03 §4.3：有声书以行为合成与缓存粒度，本函数是**唯一**行级合成
+    出口（`import edge_tts` 仍只在本模块；audiobook_service 只调它）。带
+    `pitch` 与 `volume`（同音色加 `+15Hz` 派生年轻角色的落点）。
+
+    - voice/rate/pitch 经 `core.tts.voice` 白名单与形态校验（越界零网络即拒）；
+    - 空白文本 → TTSServiceError（远端对空文本返回零字节音频）；
+    - 合成异常 → TTSSynthesisError（保留可读形态）；
+    - 产物不以 MP3 帧同步字开头 → TTSSynthesisError（防错误页存成 .mp3）。
+
+    `duration_s` 取流式 `SentenceBoundary` 实长；无边界事件时按字数保守估时。
+    """
+    body = (text or "").strip()
+    if not body:
+        raise TTSServiceError("朗读文本为空（空行不合成）")
+    voice_name = validate_voice(voice)
+    rate_str = normalize_rate(rate)
+    pitch_str = normalize_pitch(pitch)
+    volume_str = normalize_rate(volume) if volume != "+0%" else "+0%"
+
+    edge_tts = _import_edge_tts()
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+
+    audio_buf = bytearray()
+    last_end_s = 0.0
+    try:
+        try:
+            communicate = edge_tts.Communicate(
+                body, voice_name, rate=rate_str, volume=volume_str, pitch=pitch_str,
+                boundary="SentenceBoundary",
+            )
+        except TypeError:
+            communicate = edge_tts.Communicate(
+                body, voice_name, rate=rate_str, volume=volume_str, pitch=pitch_str,
+            )
+        if hasattr(communicate, "stream_sync") or hasattr(communicate, "stream"):
+            for chunk in _collect_stream_chunks(communicate):
+                ctype = chunk.get("type")
+                if ctype == "audio":
+                    data = chunk.get("data") or b""
+                    if isinstance(data, (bytes, bytearray)):
+                        audio_buf.extend(data)
+                elif ctype in ("WordBoundary", "SentenceBoundary"):
+                    offset_s = float(chunk.get("offset", 0)) / _TICKS_PER_SECOND
+                    dur_s = float(chunk.get("duration", 0)) / _TICKS_PER_SECOND
+                    last_end_s = max(last_end_s, offset_s + max(0.0, dur_s))
+            tmp.write_bytes(bytes(audio_buf))
+        else:
+            communicate.save_sync(str(tmp))
+        _assert_mp3(tmp)
+        os.replace(tmp, target)
+    except TTSSynthesisError:
+        tmp.unlink(missing_ok=True)
+        raise
+    except BaseException as exc:
+        tmp.unlink(missing_ok=True)
+        if exc.__class__.__name__ == "NoAudioReceived":
+            raise TTSRateLimitError(
+                f"行级语音合成被限流（voice={voice_name}）：{exc}"
+            ) from exc
+        raise TTSSynthesisError(
+            f"行级语音合成失败（voice={voice_name} rate={rate_str} pitch={pitch_str}）：{exc}"
+        ) from exc
+
+    duration_s = round(last_end_s, 3) if last_end_s > 0 else round(max(1.0, len(body) / 4.5), 3)
+    return {
+        "output": str(target),
+        "voice": voice_name,
+        "rate": rate_str,
+        "pitch": pitch_str,
+        "volume": volume_str,
+        "bytes": target.stat().st_size,
+        "chars": len(body),
+        "duration_s": duration_s,
+    }
+
+
 __all__ = [
     "SYNTHESIS_BUDGET_SECONDS",
+    "TTSRateLimitError",
     "TTSServiceError",
     "TTSSynthesisError",
     "TTSUnavailableError",
     "mp3_path_for",
     "synthesize",
     "synthesize_article",
+    "synthesize_line",
     "synthesize_timed",
 ]

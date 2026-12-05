@@ -592,7 +592,7 @@ def test_four_routes_and_nav_reachable() -> None:
     assert "function pgValidateChain" not in rjs and "function prNodesHtml" not in pjs
     assert "function pgRenderList" not in rjs and "function prPaint" not in pjs
     # A11 纪律：@view/@endview 块存在且配对
-    assert UI_JS.read_text(encoding="utf-8").count("// @endview") == 13  # W3 +reader；W1 +prompts
+    assert UI_JS.read_text(encoding="utf-8").count("// @endview") == 14  # W3 +reader；W1 +prompts；TierC F0 +book
     assert "// @view:plugins" in ui_src and "// @view:plugin-run" in ui_src
 
 

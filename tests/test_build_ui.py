@@ -1094,7 +1094,8 @@ def test_m3_view_blocks_present_and_canonical() -> None:
     assert set(views) == set(mod.EXPECTED_VIEWS)
     assert js.count(b"// @endview") == len(mod.EXPECTED_VIEWS)
     for name in mod.EXPECTED_VIEWS:
-        assert js.count(f"// @view:{name}".encode()) == 1, name
+        # 计数带行尾边界：'book' 是 'books' 的前缀，裸子串会双计（Tier C F0 判例）
+        assert js.count(f"// @view:{name}\n".encode()) == 1, name
         # 每个视图块须含一个具名 render 入口或 bind 函数（防空块/占位）
         assert views[name].strip(), f"视图块 {name} 为空"
     # core 含懒加载器 + 路由 await（首屏注入时序）
@@ -1144,9 +1145,9 @@ def test_views_directory_layout() -> None:
     names = sorted(p.stem for p in VIEWS.glob("*.html"))
     # ARCH-1 批（2026-11-21）：+article（十一个源文件——publish 留壳内联，
     # 其余十个出 html.js 注入器）
-    assert names == ["article", "books", "compose", "design", "insight", "material",
+    assert names == ["article", "book", "books", "compose", "design", "insight", "material",
                      "plugin-run", "plugins", "prompts", "publish", "reader", "settings",
-                     "sources"], names  # W3 +reader；W1 +prompts
+                     "sources"], names  # W3 +reader；W1 +prompts；Tier C F0 +book
     for name in names:
         blob = (VIEWS / f"{name}.html").read_bytes()
         assert blob, name
@@ -1195,12 +1196,13 @@ def test_arch1_shell_placeholder_and_first_screen_inline() -> None:
             assert 'id="article-list"' in shell
         else:
             assert (opening + b"</section>").decode() in shell, name
-    # 占位 12 个（article/books/compose/design/insight/material/plugin-run/
+    # 占位 13 个（article/book/books/compose/design/insight/material/plugin-run/
     # plugins/prompts/reader/settings/sources）；publish 的 section 非空。
-    # 2026-11-24 W3 +reader（阅读面板独立懒视图）；W1 +prompts（提示词库）。
+    # 2026-11-24 W3 +reader（阅读面板独立懒视图）；W1 +prompts（提示词库）；
+    # Tier C F0 +book（#book 书稿视图，2026-12-04）。
     placeholders = re.findall(
         r'<section id="view-[a-z0-9-]+"[^>]*></section>', shell)
-    assert len(placeholders) == 12, placeholders
+    assert len(placeholders) == 13, placeholders
 
 
 def test_arch1_lazy_skeleton_not_in_shell() -> None:

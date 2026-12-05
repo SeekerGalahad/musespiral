@@ -72,8 +72,42 @@ JOBS_FILE = "jobs.jsonl"
 #   现读现切（引用型，正文不落库）→ 每章一条 text 素材（payload 只放摘录，
 #   全文留在用户磁盘）；幂等同章 skip；result={chapters_total,added_n,
 #   skipped_n,skipped,failed,materials} 计数无正文（20→21）
-KINDS: frozenset[str] = frozenset({"adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite", "fetch", "sync_stats", "compose_generate", "ingest", "clip", "visual_export", "agent_run", "topic_radar", "pipeline", "book_search", "book_fetch", "tts_generate", "plugin_pipeline", "quality_loop", "localbook_fetch", "editorial_review", "xhs_deck_render", "video_render"})
-STATUSES: frozenset[str] = frozenset({"queued", "running", "done", "failed"})
+# book_import：Tier C C0 书稿导入（2026-12-04，契约 §3.29，正典=TierC-01 §2.7）
+#   ——文章/TXT/创作工坊会话 → 书稿；临时目录装配整体 rename（失败不留
+#   半本书），协作式可取消（丢弃式：已装配内容随临时目录清理）；result=
+#   {slug,chapters,structure,total_chars}（24→25）
+# book_compile：Tier C C1 成书编译（2026-12-04，契约 §3.29，正典=TierC-01 §三）
+#   ——预检（error 即 failed 带可读清单）→ 管线 → EPUB/TXT/DOCX/PDF 写出 →
+#   compile/<profile>/ 落盘 + manifest；result={slug,profile,format,output,bytes,
+#   units,warnings[],fallback?,hint?}（25→26）
+# fiction_beats：Tier C C3 AI 起节拍（2026-12-04，契约 §3.29.2，正典=TierC-01
+#   §4.2）——章节蓝图 + 卷提要 + 上一章 handoff + POV 过滤上下文 → 节拍表
+#   YAML（chat_policed cache=False，解析/校验失败降温重试一次）；产物只写
+#   beats/<node_id>.yaml（已有表时进 state/candidates/），正文零触碰；
+#   result={slug,node_id,file,candidate,beats,brief,body_sha256}（26→27）
+# fiction_expand：Tier C C3 按拍扩写（2026-12-04，契约 §3.29.2，正典=TierC-01
+#   §4.3）——选中 1–N 拍逐拍一次调用，候选稿落 state/candidates/（不直写
+#   正文）+ 确定性后检徽章 + fiction.candidate_ready；sum(target_chars) 超书级
+#   字数闸在提交期拒绝（零 LLM 零 job）；取消=丢弃式（调用不中断、费用如实
+#   入账）；result={slug,node_id,landed[],skipped[],limit,requested_chars,
+#   cancelled?,note?}（27→28）
+# fiction_extract：Tier C C4 章后状态抽取（2026-12-04，契约 §3.30，正典=TierC-02
+#   §三）——已锁定章正文 → chat_policed(task=fiction_extract, cache=False) →
+#   确定性校验（quote 逐字锚定 / 未出场实体丢弃）→ 提案落 state/patches/
+#   （模型侧零写入通道，采纳是唯一真值路径）；严格模式 3 采样取 ≥2 一致；
+#   由 finalize 第④步入队（lifecycle 只引用 kind 字符串）；同书同时只允许
+#   一个（409）；result={slug,node_id,patch_file,proposals,samples,summary,
+#   body_sha256}（28→29）
+# fiction_pov_audit：Tier C C4 POV 审计 LLM 二遍（2026-12-04，契约 §3.30，
+#   正典=TierC-02 §5.2）——只审 A5 确认/A6/B4/C2/D，第一遍确定性结果内联进
+#   提示词；输出带行号与原句锚，锚不上即丢；审计只产批注不改稿（计费，
+#   POST confirm 强制）；result={slug,node_id,annotations,dropped_unanchored,
+#   first_pass}（29→30）
+KINDS: frozenset[str] = frozenset({"adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite", "fetch", "sync_stats", "compose_generate", "ingest", "clip", "visual_export", "agent_run", "topic_radar", "pipeline", "book_search", "book_fetch", "tts_generate", "plugin_pipeline", "quality_loop", "localbook_fetch", "editorial_review", "xhs_deck_render", "video_render", "book_import", "book_compile", "fiction_beats", "fiction_expand", "fiction_extract", "fiction_pov_audit", "fiction_storyboard", "fiction_keyframe", "fiction_speaker", "fiction_audiobook", "fiction_animatic"})
+# 终态集合：done / failed 之外，Tier C C5 增 rate_limited（有声书遇 edge-tts
+# 限流置暂停而非失败，由 runner.JobPaused 落盘——TierC-03 §4.3）。clean()
+# 只删 done/failed（rate_limited 行保留待用户点「继续」）。
+STATUSES: frozenset[str] = frozenset({"queued", "running", "done", "failed", "rate_limited"})
 
 # 模块级锁：jobs.jsonl 的读改写全串行（跨 runner/CLI 实例共享——同进程内
 # Studio 线程池与 CLI 各自的 JobStore 都走这一把锁）

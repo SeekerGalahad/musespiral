@@ -77,6 +77,10 @@ from .handlers.platform import (
     _submit,
 )
 from .localbook_actions import ROUTES as _LOCALBOOK_ROUTES  # B1 本地书籍（2026-11-26）
+from .book_actions import ROUTES as _BOOK_ROUTES  # Tier C C0 书稿树域（2026-12-04，契约 §3.29）
+from .book_compile_actions import ROUTES as _BOOK_COMPILE_ROUTES  # Tier C C1 成书编译（契约 §3.29）
+from .fiction_actions import ROUTES as _FICTION_ROUTES  # Tier C C2/C3/C4 小说能力包（契约 §3.30）
+from .derive_actions import ROUTES as _DERIVE_ROUTES  # Tier C C5 IP 衍生（契约 §3.31）
 from .plugin_actions import ROUTES as _PLUGIN_ROUTES  # PL-3 接驳批（复核修复 2026-11-20）
 from .security import _StudioContext
 
@@ -91,4 +95,26 @@ _ACTION_ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, A
     # B1 本地书籍（2026-11-26，契约 §3.27）：书架三动作 + 选章入素材库
     # （/api/localbook/add|remove|reparse + /api/materials/from-local-chapters）
     **_LOCALBOOK_ROUTES,
+    # Tier C C0 书稿树域（2026-12-04，契约 §3.29）：create/update/import/
+    # node/{create,update,move,delete,save,apply}/snapshot/{create,restore}
+    # 共 11 条（finalize/beats/expand/reopen 随 C3/C4 再入表）。
+    # 本表 110→121。
+    **_BOOK_ROUTES,
+    # Tier C C1 成书编译（2026-12-04，契约 §3.29）：POST /api/book/compile → job
+    # book_compile。本表 121→122。
+    **_BOOK_COMPILE_ROUTES,
+    # Tier C C2 小说能力包（2026-12-04，契约 §3.30）+ C3 节拍与按拍扩写
+    # （2026-12-04，契约 §3.29.2，正典=TierC-01 §四）+ C4 账本·抽取·伏笔·
+    # POV·定稿重开（2026-12-04，正典=TierC-02 §三/§四/§五、TierC-01 §2.5）：
+    # Codex 两条（codex/{save,delete}）、节拍四条（beats/{save,generate}、
+    # expand、expand/discard）、提案两条（patch/{adopt,discard}，单事务 +
+    # 双陈旧检查）、hooks/save、pov/audit_llm（job fiction_pov_audit）、
+    # finalize / reopen 同在 fiction_actions.ROUTES 片段。本表 128→134。
+    **_FICTION_ROUTES,
+    # Tier C C5 IP 衍生（2026-12-04，契约 §3.31，正典=TierC-03 §0.4）：拆镜
+    # （job fiction_storyboard）/ 手工分镜表 / 关键帧 render（job fiction_keyframe，
+    # dry_run 先出计划）/ 关键帧 approve（确认/跳过/重抽）/ 台词归属（job
+    # fiction_speaker）/ 人工指认 / 音色表 / 有声书 render（job fiction_audiobook）
+    # 共 8 条，执行体在 derive_actions.py。本表 134→142。
+    **_DERIVE_ROUTES,
 }

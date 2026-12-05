@@ -4,12 +4,14 @@ import {
   STUDIO_VIEWS,
   getViewDescriptor,
   listViewIds,
+  loadBookDesk,
   loadFeedbackPanel,
   loadMultimodalPanel,
 } from '../src/views/views_registry';
 
-const EXPECTED_13_VIEWS = [
+const EXPECTED_14_VIEWS = [
   'article',
+  'book',
   'books',
   'compose',
   'design',
@@ -34,9 +36,9 @@ function mockFetch(responseBody: Record<string, unknown> = { ok: true }) {
 }
 
 describe('B1-3 views registry & Wave 4/5 lazy triggers', () => {
-  it('registers all 13 Studio views with stable hash & section contracts', () => {
+  it('registers all 14 Studio views with stable hash & section contracts', () => {
     expect(distBridge.version).toBe('b1-3');
-    expect(listViewIds().slice().sort()).toEqual(EXPECTED_13_VIEWS);
+    expect(listViewIds().slice().sort()).toEqual(EXPECTED_14_VIEWS);
     for (const v of STUDIO_VIEWS) {
       expect(v.hash).toBe(`#${v.id}`);
       expect(v.sectionId).toBe(`view-${v.id}`);
@@ -174,3 +176,26 @@ describe('0.9.1 编审载荷 / 来源披露 / 媒体地址修复', () => {
     expect(mod.mediaUrl('/leading/slash.mp4')).toBe('/media/leading/slash.mp4');
   });
 });
+
+describe('Tier C F0 #book registry & lazy loader', () => {
+  it('registers the book view (transform group, lazy chunk contract)', () => {
+    const v = getViewDescriptor('book');
+    expect(v).toBeDefined();
+    expect(v?.hash).toBe('#book');
+    expect(v?.sectionId).toBe('view-book');
+    expect(v?.group).toBe('transform');
+    expect(v?.esmFeatures).toContain('draft-guard');
+    expect(v?.esmFeatures).toContain('sse-jobs');
+  });
+
+  it('exposes loadBookDesk through the dist bridge (cached promise)', async () => {
+    expect(typeof distBridge.loadBookDesk).toBe('function');
+    expect(typeof distBridge.views.loadBookDesk).toBe('function');
+    const mod = await loadBookDesk();
+    expect(typeof mod.mountBookDesk).toBe('function');
+    expect(typeof mod.parseBookRoute).toBe('function');
+    const again = await loadBookDesk();
+    expect(again).toBe(mod);
+  });
+});
+

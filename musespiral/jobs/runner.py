@@ -66,6 +66,21 @@ class JobFailure(Exception):
         self.result = result
 
 
+class JobPaused(Exception):
+    """动作闭包抛出的「非失败的可续状态」（暂停而非失败）。
+
+    Tier C C5（TierC-03 §4.3）：有声书合成遇 edge-tts 限流（连续 3 次失败）→
+    job 置 `rate_limited`（暂停，界面给「继续」按钮），而非 failed。runner 据此
+    落一个非 done/failed 的终态；`status` 由抛出处指定（默认 `rate_limited`），
+    result 一并落盘供继续时跳过已完成的行。
+    """
+
+    def __init__(self, message: str, *, status: str = "rate_limited", result: Any | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.result = result
+
+
 class JobRunner:
     """任务执行器：ThreadPoolExecutor 驱动 fn(job_id) → done/failed。"""
 
@@ -222,6 +237,12 @@ class JobRunner:
             if exc.result is not None:
                 fields["result"] = exc.result  # 部分产物（如 batch 已生成前缀）
             self._settle(job_id, "failed", **fields)
+        except JobPaused as exc:
+            # 暂停而非失败（TierC-03 §4.3：rate_limited 有「继续」按钮）
+            fields = {"error": sanitize_error(str(exc))}
+            if exc.result is not None:
+                fields["result"] = exc.result
+            self._settle(job_id, exc.status, **fields)
         except Exception as exc:  # 业务/系统异常一律落 job.error，不炸 worker
             text = str(exc).strip() or exc.__class__.__name__
             self._settle(job_id, "failed", error=sanitize_error(text))
