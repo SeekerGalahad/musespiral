@@ -101,7 +101,15 @@ jobs:
           GH_REF_NAME: ${{ github.ref_name }}  # 经 env 传入 run（模板注入门）
           GH_REPOSITORY: ${{ github.repository }}
         run: |
+          # 只取本版段落作 Release 正文：GitHub release body 上限 125,000 字符，
+          # 而 CHANGELOG 全文 136,255（v0.10.0 起超限 → gh release create 收 422）。
+          # 兜底：找不到本版段落时截取前 120,000 字节。
+          awk -v h="## [${GH_REF_NAME#v}]" \
+            'index($0,h)==1{f=1} f&&/^## \[/&&index($0,h)!=1{exit} f' \
+            CHANGELOG.md > /tmp/release-notes.md
+          [ -s /tmp/release-notes.md ] || head -c 120000 CHANGELOG.md > /tmp/release-notes.md
+          wc -c /tmp/release-notes.md
           gh release create "$GH_REF_NAME" dist/*.whl dist/*.tar.gz \
             --repo "$GH_REPOSITORY" \
             --title "$GH_REF_NAME" \
-            --notes-file CHANGELOG.md
+            --notes-file /tmp/release-notes.md
