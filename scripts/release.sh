@@ -16,6 +16,15 @@
 # 顺序纪律：上游推 main+tag 并等 CI 绿 —— 再跑本脚本 --upload —— 再生产 ctl.sh update
 set -euo pipefail
 
+# 判例5（2026-12-05）：**本地连接必须排除在代理之外**。本仓测试里有若干「故意连
+#   127.0.0.1 上不存在的端口以验证降级/错误面」的用例（如 test_book_fetch 的 ai_on
+#   桩指向 http://127.0.0.1:1/v1）。若调用环境为上传 PyPI 而 export 了 http_proxy
+#   却没设 no_proxy，这些本地连接会被代理接管——由「立即 ECONNREFUSED」变为挂起，
+#   相关 job 超时假红（实测：带 http_proxy 无 no_proxy → 2 failed；加 no_proxy → 全绿）。
+#   此处显式排除本地；代理本身（若设）仍对 PyPI 生效。
+export no_proxy="${no_proxy:+$no_proxy,}127.0.0.1,localhost"
+export NO_PROXY="$no_proxy"
+
 MS="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$MS"
 PY=".venv/bin/python"

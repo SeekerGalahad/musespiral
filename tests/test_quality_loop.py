@@ -271,7 +271,7 @@ def _get_job(server, job_id: str, timeout: float = 10.0) -> dict:
 
 def test_jobs_kinds_include_quality_loop() -> None:
     """具名锚：quality_loop 入白名单（19→20，计数随扩键同步）。"""
-    assert "quality_loop" in KINDS and len(KINDS) == 35  # B1 +localbook_fetch；Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；F3 +fiction_animatic
+    assert "quality_loop" in KINDS and len(KINDS) == 36  # B1 +localbook_fetch；Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；F3 +fiction_animatic；拆书 +fiction_deconstruct
 
 
 def test_studio_quality_loop_all_pass_zero_ai(server, studio_root: Path) -> None:

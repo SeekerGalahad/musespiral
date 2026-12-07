@@ -1,0 +1,28 @@
+/* 拆书实验室 · #books 内「拆书」面板样式（随 deconstruct_panel 懒加载块走，
+   色板全走外壳 token；作用域限定 #bk-deconstruct，不撑破既有视图。 */
+
+#bk-deconstruct { display: flex; flex-direction: column; gap: var(--space-md); max-width: 880px; }
+#bk-deconstruct .bk-decon-sec { border: 1px solid var(--line-1); border-radius: var(--radius-card); background: var(--paper-1); padding: var(--space-md); }
+#bk-deconstruct .bk-decon-sec[hidden] { display: none; }
+#bk-deconstruct .bk-decon-h { margin: 0 0 var(--space-sm); font-size: var(--fs-ui); font-weight: 600; color: var(--ink-1); }
+#bk-deconstruct .bk-decon-tabs { display: flex; gap: var(--space-xs); margin-bottom: var(--space-sm); }
+#bk-deconstruct .bk-decon-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-caption); color: var(--ink-2); margin-bottom: var(--space-sm); }
+#bk-deconstruct .bk-decon-field .input { width: 100%; }
+#bk-deconstruct .bk-decon-note { margin: var(--space-xs) 0; font-size: var(--fs-micro); color: var(--ink-2); }
+#bk-deconstruct .bk-decon-warn { color: var(--amber); }
+#bk-deconstruct .bk-decon-err { margin: var(--space-xs) 0; font-size: var(--fs-caption); color: var(--crimson); }
+#bk-deconstruct .bk-decon-head { margin: 0 0 var(--space-xs); font-size: var(--fs-body); font-weight: 600; color: var(--ink-1); }
+#bk-deconstruct .job-prog { height: 4px; border-radius: 2px; background: var(--wash); overflow: hidden; margin-bottom: var(--space-sm); }
+#bk-deconstruct .job-prog.indet i { display: block; height: 100%; width: 34%; border-radius: 2px; background: var(--vermilion); animation: job-run 1.1s ease-in-out infinite alternate; }
+#bk-deconstruct .bk-decon-chapter { border-top: 1px solid var(--line-1); padding-top: var(--space-sm); margin-top: var(--space-sm); }
+#bk-deconstruct .bk-decon-chapter:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+#bk-deconstruct .bk-decon-ch-title { margin: 0 0 var(--space-xs); font-size: var(--fs-ui); font-weight: 600; display: flex; align-items: baseline; gap: var(--space-sm); }
+#bk-deconstruct .bk-decon-ch-meta { font-size: var(--fs-micro); color: var(--ink-3); font-weight: 400; }
+#bk-deconstruct .bk-decon-spark { display: block; width: 100%; max-width: 240px; height: 40px; color: var(--vermilion); margin: var(--space-xs) 0; }
+#bk-deconstruct .bk-decon-beats { margin: var(--space-xs) 0; padding-left: var(--space-lg); font-size: var(--fs-caption); color: var(--ink-1); }
+#bk-deconstruct .bk-decon-beat { display: flex; align-items: baseline; gap: var(--space-sm); padding: 2px 0; }
+#bk-deconstruct .bk-decon-purp { flex: none; padding: 0 6px; border-radius: var(--radius-pill); background: var(--wash); color: var(--ink-1); font-size: var(--fs-micro); }
+#bk-deconstruct .bk-decon-beat-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+#bk-deconstruct .bk-decon-beat-ch { flex: none; font-size: var(--fs-micro); color: var(--ink-3); }
+#bk-deconstruct .bk-decon-pick .bk-decon-beat { display: block; }
+#bk-deconstruct .bk-decon-tpls { margin: var(--space-xs) 0; padding-left: var(--space-lg); font-size: var(--fs-caption); color: var(--ink-1); }

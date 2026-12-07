@@ -39,7 +39,7 @@ def parse_ai_confidence(text: str) -> tuple[str, float | None]:
     无效处理而非折成 1.5% 的伪低分）。剥行只剥该行（前置空行不动）。
     """
     if not isinstance(text, str):
-        return text, None  # type: ignore[unreachable] — 容错契约：非串原样透传
+        return text, None  # 容错契约：非串原样透传
     lines = text.splitlines()
     idx = len(lines) - 1
     while idx >= 0 and not lines[idx].strip():

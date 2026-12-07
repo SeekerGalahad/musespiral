@@ -18,6 +18,7 @@ import math
 import re
 import tempfile
 from pathlib import Path
+from typing import cast
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -387,17 +388,19 @@ def _first_sentence(text: str) -> str:
     return first_line
 
 
-def _load_font(px: int) -> ImageFont.ImageFont:
+def _load_font(px: int) -> ImageFont.FreeTypeFont:
     """按像素取 CJK 字体：候选逐一尝试，全缺失退 Pillow 默认位图字体。"""
     for path in _FONT_CANDIDATES:
         try:
             return ImageFont.truetype(path, px)
         except OSError:
             continue
-    return ImageFont.load_default()
+    # 兜底：FreeType 在位时 load_default 也是 FreeTypeFont（真实位图字体仅
+    # 无 FreeType 支持时报到，本环境不可达），取 .size/getlength 的载体类型
+    return cast(ImageFont.FreeTypeFont, ImageFont.load_default())
 
 
-def _wrap_text(text: str, font, max_width: int) -> list[str]:
+def _wrap_text(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
     """按显示宽度逐字换行（CJK 无空格，逐字符累积到超宽即断行）。"""
     if not text:
         return []

@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+from typing import Iterator, cast
+
 from PIL import ImageFont
 
 from .model import CanvasDoc, Element
@@ -28,7 +30,7 @@ _FONT_CANDIDATES = (
 _DEFAULT_MARGIN = 96
 
 
-def load_font(px: int) -> ImageFont.ImageFont:
+def load_font(px: int) -> ImageFont.FreeTypeFont:
     """按像素取 CJK 字体：候选逐一尝试，全缺失退 Pillow 默认位图字体
     （cover._load_font 同语义；测量/重绘共用同一份，保证 B/C 一致性来源）。"""
     for path in _FONT_CANDIDATES:
@@ -36,7 +38,9 @@ def load_font(px: int) -> ImageFont.ImageFont:
             return ImageFont.truetype(path, px)
         except OSError:
             continue
-    return ImageFont.load_default()
+    # 兜底：FreeType 在位时 load_default 也是 FreeTypeFont（真实位图字体仅
+    # 无 FreeType 支持时报到，本环境不可达），取 size/getmetrics 的载体类型
+    return cast(ImageFont.FreeTypeFont, ImageFont.load_default())
 
 
 def _is_word_char(ch: str) -> bool:
@@ -61,7 +65,7 @@ def _tokenize(seg: str) -> list[str]:
     return units
 
 
-def _hard_split(unit: str, font, max_width: int) -> list[str]:
+def _hard_split(unit: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
     """超宽单词逐字硬拆（不溢出优先于词边界）。"""
     out: list[str] = []
     cur = ""
@@ -75,7 +79,7 @@ def _hard_split(unit: str, font, max_width: int) -> list[str]:
     return out
 
 
-def wrap_text(text: str, font, max_width: int) -> list[str]:
+def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
     """测量分行（纯函数）：显式 ``\\n`` 恒断 → 段内贪心装填（词边界/CJK 逐字）。
 
     保证：除「单字符本身宽于行宽」外，每行 ``font.getlength(line) <= max_width``。
@@ -104,7 +108,7 @@ def wrap_text(text: str, font, max_width: int) -> list[str]:
     return lines
 
 
-def _iter_elements(elements: list[Element]):
+def _iter_elements(elements: list[Element]) -> Iterator[Element]:
     """深度遍历（含 g 子元素）。"""
     for e in elements:
         yield e

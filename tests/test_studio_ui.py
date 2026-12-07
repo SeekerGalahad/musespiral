@@ -293,6 +293,13 @@ CONTRACT_PATHS = {
     # W3 AI 起草（2026-11-30，前端设计 §4.6 / 后端设计 §7.2）：views/prompts-copilot.js
     # 的 aiGo 消费面（POST /api/action/prompt_copilot——起草与打磨同一端点，只回草稿）
     "/api/action/prompt_copilot",
+    # 拆书实验室（2026-12-06，契约 §3.32）后端先行：5 条（GET /api/deconstruct +
+    # POST plan/run/template/save/discard）**刻意不入本集**——本集=前端单引号
+    # 字面量集合（test_fetch_paths_match_api_contract 等值断言），而拆书面板
+    # 归 M2 前端批（拆书设计 §7.1），此刻加上会与字面量集合等值断言冲突（同
+    # 闭环收口 C3 `article/apply` 判例：后端路由锁在 test_architecture
+    # CONTRACT_*_EXACT / 本文件 test_contract_paths_frontend_literals_have_backend_routes
+    # 的反向门照常覆盖「登记了但后端没接」）。前端接线批出现字面量时再登记。
 }
 
 # 38 个 monoline 图标（Phase 1 正典 §3.4 的 24 个 + Phase 2 追加 docs 空状态插画；
@@ -4713,13 +4720,14 @@ def test_progressive_search_backend_contract() -> None:
 
 
 def test_local_shelf_tab_dom_and_gating() -> None:
-    """① 三 tab（网络书源/本地书架/订阅管理）+ #bk-local 容器 + 四子态门。
+    """① 三 tab（网络书源/本地书架/订阅管理）+ 拆书 tab + #bk-local 容器 + 四子态门。
 
-    设计 §1.4 的 tab 表是三段；DOM 与子态分派必须一一对上（新增子态漏 hidden
-    会出现「切了 tab 内容不变」这类静默故障——bkSub 是唯一收口点）。"""
+    设计 §1.4 的 tab 表是三段；拆书（D2 前端面板，2026-12-06）作为第四 tab 入
+    #books（**不新建视图**——EXPECTED_VIEWS 仍 14）。DOM 与子态分派必须一一对上
+    （新增子态漏 hidden 会出现「切了 tab 内容不变」这类静默故障——bkSub 是唯一收口点）。"""
     parsed = _structure()
-    assert {"bk-tabs", "bk-local"} <= set(parsed.ids)
-    assert {"search", "local", "subs"} == parsed.attrs["data-bktab"]
+    assert {"bk-tabs", "bk-local", "bk-deconstruct"} <= set(parsed.ids)
+    assert {"search", "local", "subs", "decon"} == parsed.attrs["data-bktab"]
     src = _js()
     # 四子态统一收口（search/local/subs/detail），本地容器随 local 显隐
     assert "var lc=$('bk-local');if(lc)lc.hidden=m!=='local';" in src

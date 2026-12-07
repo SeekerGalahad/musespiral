@@ -103,7 +103,14 @@ JOBS_FILE = "jobs.jsonl"
 #   提示词；输出带行号与原句锚，锚不上即丢；审计只产批注不改稿（计费，
 #   POST confirm 强制）；result={slug,node_id,annotations,dropped_unanchored,
 #   first_pass}（29→30）
-KINDS: frozenset[str] = frozenset({"adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite", "fetch", "sync_stats", "compose_generate", "ingest", "clip", "visual_export", "agent_run", "topic_radar", "pipeline", "book_search", "book_fetch", "tts_generate", "plugin_pipeline", "quality_loop", "localbook_fetch", "editorial_review", "xhs_deck_render", "video_render", "book_import", "book_compile", "fiction_beats", "fiction_expand", "fiction_extract", "fiction_pov_audit", "fiction_storyboard", "fiction_keyframe", "fiction_speaker", "fiction_audiobook", "fiction_animatic"})
+# fiction_deconstruct：拆书实验室（2026-12-06，契约 §3.32，正典=《musespiral-
+#   拆书实验室-功能与后端设计-2026-12-06》§5.1）——外部书（书源/本地 TXT）
+#   逐章确定性特征（零 LLM）+ 每章一次 chat_policed(task=chapter_digest,
+#   cache=True) 抽结构 → `<root>/_deconstruct/<run_id>/chapters/<idx>.json`
+#   （**不属于任何书目录**，零污染）；单章失败不阻塞其余章；预算超限整单
+#   failed 且 notes 写明已用次数、不产出部分模板；result={run_id,status,
+#   chapters,counts,calls,cache_hits,summary,run_dir,templates_written[]}（35→36）
+KINDS: frozenset[str] = frozenset({"adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite", "fetch", "sync_stats", "compose_generate", "ingest", "clip", "visual_export", "agent_run", "topic_radar", "pipeline", "book_search", "book_fetch", "tts_generate", "plugin_pipeline", "quality_loop", "localbook_fetch", "editorial_review", "xhs_deck_render", "video_render", "book_import", "book_compile", "fiction_beats", "fiction_expand", "fiction_extract", "fiction_pov_audit", "fiction_storyboard", "fiction_keyframe", "fiction_speaker", "fiction_audiobook", "fiction_animatic", "fiction_deconstruct"})
 # 终态集合：done / failed 之外，Tier C C5 增 rate_limited（有声书遇 edge-tts
 # 限流置暂停而非失败，由 runner.JobPaused 落盘——TierC-03 §4.3）。clean()
 # 只删 done/failed（rate_limited 行保留待用户点「继续」）。

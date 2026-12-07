@@ -184,13 +184,15 @@ def test_protocol_errors_and_cancellation(mcp_env: tuple[Path, Path]) -> None:
     assert srv.handle_message(_rpc("ping", {}, 99)) is None
 
 
-# ── 2. tools/list 与 8 个核心工具 ────────────────────────────────────
+# ── 2. tools/list 与 16 个工具 ───────────────────────────────────────
 
 
-def test_tools_list_has_exact_8_tools(mcp_env: tuple[Path, Path]) -> None:
+def test_tools_list_has_exact_16_tools(mcp_env: tuple[Path, Path]) -> None:
     # 8→14（Tier C C4，2026-12-04，正典=TierC-02 §六）：书稿域 6 只读工具
     # （book_list/book_tree/book_read_node/book_context/codex_query/hooks_list）
     # 追加在既有 8 工具之后；全量只读，--read-only 下可用。
+    # 14→16（D3，2026-12-06，正典=MCP 写入面裁决 §3.1/§五）：A/B 档候选工具
+    # propose_state / stage_draft 追加在末尾（只写 state/patches/ 候选区）。
     root, _ = mcp_env
     srv = McpStdioServer(root=root)
     resp = srv.handle_message(_rpc("tools/list", {}, 1))
@@ -212,6 +214,8 @@ def test_tools_list_has_exact_8_tools(mcp_env: tuple[Path, Path]) -> None:
         "book_context",
         "codex_query",
         "hooks_list",
+        "propose_state",
+        "stage_draft",
     ]
     for t in tools:
         assert t["inputSchema"]["type"] == "object"
@@ -708,6 +712,8 @@ def test_subprocess_stdio_e2e(mcp_env: tuple[Path, Path]) -> None:
     assert len(out_lines) == 4
     responses = [json.loads(ln) for ln in out_lines]
     assert responses[0]["id"] == 1 and responses[0]["result"]["protocolVersion"] == "2024-11-05"
-    assert responses[1]["id"] == 2 and len(responses[1]["result"]["tools"]) == 14  # Tier C C4（2026-12-04）：+6 书稿域只读工具（book_list/book_tree/book_read_node/book_context/codex_query/hooks_list，正典=TierC-02 §六）
+    # Tier C C4（2026-12-04）+6 书稿域只读工具（正典=TierC-02 §六）；
+    # D3（2026-12-06）+2 A/B 档候选工具 propose_state/stage_draft（正典=MCP 写入面裁决 §3.1）
+    assert responses[1]["id"] == 2 and len(responses[1]["result"]["tools"]) == 16
     assert responses[2]["id"] == 3 and len(responses[2]["result"]["resources"]) == 3
     assert responses[3]["id"] == 4 and responses[3]["result"]["isError"] is True

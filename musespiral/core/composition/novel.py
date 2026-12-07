@@ -282,13 +282,16 @@ def character_from_meta(meta: dict[str, Any] | None) -> dict[str, Any]:
     events = meta.get("key_events")
     if not isinstance(events, list):
         events = []
+    relations_raw = meta.get("relations")
+    if not isinstance(relations_raw, list):
+        relations_raw = []
     return {
         "name": str(meta.get("name") or ""),
         "role": str(meta.get("role") or ""),
         "appearance": str(meta.get("appearance") or ""),
         "speech_style": str(meta.get("speech_style") or ""),
         "key_events": [str(e) for e in events if isinstance(e, str) and str(e).strip()],
-        "relations": _normalize_relations(meta.get("relations") if isinstance(meta.get("relations"), list) else []),
+        "relations": _normalize_relations(relations_raw),
     }
 
 
@@ -312,9 +315,10 @@ def render_character(card: dict[str, Any]) -> str:
     events = [str(e).strip() for e in (card.get("key_events") or []) if str(e).strip()]
     if events:
         parts.append("关键事件：" + " / ".join(events))
-    relations = _normalize_relations(
-        card.get("relations") if isinstance(card.get("relations"), list) else []
-    )
+    relations_raw = card.get("relations")
+    if not isinstance(relations_raw, list):
+        relations_raw = []
+    relations = _normalize_relations(relations_raw)
     if relations:
         parts.append(
             "关系：" + " / ".join(

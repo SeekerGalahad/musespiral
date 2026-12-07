@@ -9,11 +9,11 @@ from __future__ import annotations
 
 
 def test_animatic_job_kind_registered() -> None:
-    """具名锚：job kind `fiction_animatic` 入 KINDS（34→35，计数随扩键同步）。"""
+    """具名锚：job kind `fiction_animatic` 入 KINDS（34→35；其后拆书 35→36，计数随扩键同步）。"""
     from musespiral.jobs.store import KINDS
 
     assert "fiction_animatic" in KINDS
-    assert len(KINDS) == 35
+    assert len(KINDS) == 36
 
 
 def test_derive_file_get_route_registered() -> None:

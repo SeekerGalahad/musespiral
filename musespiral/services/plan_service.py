@@ -83,6 +83,9 @@ def _iter_articles(root: Path) -> list[Path]:
             continue  # 物料包内的 README/payload 不是文章；.book 书稿目录同斥
                      # （Tier C C0 2026-12-04，契约 §3.29——与 studio/scan.py
                      # _EXCLUDED_DIR_SUFFIXES 同步维护，services 不 import studio）
+        if any(part.startswith("_") for part in parts[:-1]):
+            continue  # `_` 前缀运行时目录（`_deconstruct/` 拆书工作区，2026-12-06
+                     # 契约 §3.32——与 studio/scan.py 的 _EXCLUDED_DIR_PREFIX 同步）
         if path.name.endswith(_DERIVED_SUFFIXES):
             continue  # 配对笔记 / 批注预览 / 质量环修复稿 / 平台变体
         try:

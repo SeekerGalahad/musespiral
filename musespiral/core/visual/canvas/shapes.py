@@ -16,7 +16,7 @@ from .model import Element, TextBlock
 MIN_BAR_WIDTH = 2.0
 
 
-def _num_list(values, where: str) -> list[float]:
+def _num_list(values: list[float], where: str) -> list[float]:
     out: list[float] = []
     for v in values:
         if isinstance(v, bool) or not isinstance(v, (int, float)):

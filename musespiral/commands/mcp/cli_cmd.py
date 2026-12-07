@@ -25,11 +25,23 @@ def mcp() -> None:
     "--read-only",
     is_flag=True,
     default=False,
-    help="严格只读模式（拒绝 generate_image confirm=true 与 export_pack confirm=true）。",
+    help=(
+        "严格只读模式（拒绝全部写入：run_editorial_check(mode=board) / generate_image / "
+        "export_pack 的 confirm=true，以及候选工具 propose_state / stage_draft 整工具）。"
+    ),
 )
-def serve(root: Path, read_only: bool) -> None:
+@click.option(
+    "--allow-candidates",
+    is_flag=True,
+    default=False,
+    help=(
+        "开启候选写入面（D3 A/B 档）：允许 propose_state / stage_draft 的 confirm=true "
+        "写入 state/patches/ 候选区（只写候选、不改真值，采纳仍在 Studio）。默认关闭。"
+    ),
+)
+def serve(root: Path, read_only: bool, allow_candidates: bool) -> None:
     """通过 stdio 启动纯 Python MCP Server（供 Cursor / Claude Code / Antigravity / Obsidian 接入）。"""
-    server = McpStdioServer(root=root, read_only=read_only)
+    server = McpStdioServer(root=root, read_only=read_only, allow_candidates=allow_candidates)
     server.run()
 
 

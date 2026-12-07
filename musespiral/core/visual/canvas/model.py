@@ -293,10 +293,10 @@ class Background:
             kind=str(data.get("kind", "solid")),
             color=str(data.get("color", "#ffffff")),
             stops=stops,
-            angle=float(data.get("angle", 135.0)),  # type: ignore[arg-type]
+            angle=float(data.get("angle", 135.0)),
             pattern=str(data.get("pattern", "dots")),
             image=str(data.get("image", "")),
-            overlay_alpha=float(data.get("overlay_alpha", 0.0)),  # type: ignore[arg-type]
+            overlay_alpha=float(data.get("overlay_alpha", 0.0)),
         )
 
 

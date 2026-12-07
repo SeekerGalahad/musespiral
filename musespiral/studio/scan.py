@@ -52,6 +52,12 @@ _DERIVED_SUFFIXES: tuple[str, ...] = (".note.md", ".annotated.md", ".quality_fix
 #     studio 故独立维护同一条目）
 _COMPOSE_DIR_SUFFIX = ".compose"
 _EXCLUDED_DIR_SUFFIXES: tuple[str, ...] = (".pack", _COMPOSE_DIR_SUFFIX, ".xhs_deck", ".video", ".book")
+# `_` 前缀的运行时目录一律不进文章队列（拆书 §3.1 推荐方案 (b)，2026-12-06）：
+# `_deconstruct/` 是拆书实验室的应用级工作区（<root>/_deconstruct/，不属于
+# 任何书），它是**前缀**命名而非后缀——目录后缀白名单套不上。`_` 开头本就是
+# 「非用户内容」的通行约定，用一条前缀判据统一排除，将来的运行时目录自动
+# 受益。两份扫描副本（studio/scan.py 与 services/plan_service.py）必须同步。
+_EXCLUDED_DIR_PREFIX = "_"
 
 
 # ---- 文章扫描与产物标记 ----
@@ -67,6 +73,8 @@ def _iter_article_files(root: Path) -> list[Path]:
             continue  # 隐藏文件/目录（含 .musespiral 运行目录）
         if any(part.endswith(_EXCLUDED_DIR_SUFFIXES) for part in parts[:-1]):
             continue  # 物料包 / 创作台会话 / 小红书图卡 / 讲解视频目录内的 .md 非队列文章
+        if any(part.startswith(_EXCLUDED_DIR_PREFIX) for part in parts[:-1]):
+            continue  # `_` 前缀运行时目录（_deconstruct/ 拆书工作区等）非队列文章
         if path.name.endswith(_DERIVED_SUFFIXES):
             continue  # 配对笔记 / 平台变体：作为源文章 flags，不进队列
         try:

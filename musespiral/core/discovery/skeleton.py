@@ -11,6 +11,7 @@ rewrite 时 AI 可理解上下文。
 from __future__ import annotations
 
 import re
+from typing import cast
 
 DEFAULT_THEME = "lapis"
 DEFAULT_STATUS = "draft"
@@ -51,7 +52,7 @@ def _find_section_text_hint(meta: dict, *keywords: str) -> str:
     """按关键词找首个命中的二级章节标题（注释里引用其原名），无则 ""。"""
     for s in meta.get("sections") or []:
         if any(k in s for k in keywords):
-            return s
+            return cast(str, s)
     return ""
 
 

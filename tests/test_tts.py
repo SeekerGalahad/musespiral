@@ -507,7 +507,7 @@ def test_jobs_kinds_include_tts_generate() -> None:
     from musespiral.jobs.store import KINDS
 
     assert "tts_generate" in KINDS
-    assert len(KINDS) == 35  # B1 本地书籍批 +localbook_fetch；Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic
+    assert len(KINDS) == 36  # B1 本地书籍批 +localbook_fetch；Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic；拆书 +fiction_deconstruct
     for kind in (
         "adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite",
         "fetch", "sync_stats", "compose_generate", "ingest", "clip",

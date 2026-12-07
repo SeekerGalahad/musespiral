@@ -21,7 +21,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, TypeGuard
 
 from .slots import validate_slots
 
@@ -68,7 +68,7 @@ def _clean_str(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _is_int(value: Any) -> bool:
+def _is_int(value: Any) -> TypeGuard[int]:
     """真整数（bool 不算——JSON 的 true/false 与 1/0 不是一回事）。"""
     return isinstance(value, int) and not isinstance(value, bool)
 

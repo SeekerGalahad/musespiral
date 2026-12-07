@@ -63,7 +63,9 @@ def classify_payload(data: Any) -> Classification:
     if "bookSourceUrl" in keys:
         return Classification(KIND_BOOKSOURCE, ("bookSourceUrl",))
     if "themeName" in keys or "accentColor" in keys:
-        feats = sorted(k for k in ("themeName", "accentColor", "primaryColor", "backgroundColor") if k in keys)
+        feats: tuple[str, ...] = tuple(
+            sorted(k for k in ("themeName", "accentColor", "primaryColor", "backgroundColor") if k in keys)
+        )
         return Classification(KIND_THEME, tuple(feats))
     if _looks_tts(entries, keys):
         return Classification(KIND_TTS, ("contentType", "id", "url", "name"))

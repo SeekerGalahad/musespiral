@@ -263,6 +263,10 @@ DIALECT_SCAN_FILES: tuple[str, ...] = (
                                      # 台词归属第③层提示词 _PROMPT_TEMPLATE（只送 unknown 与
                                      # 低置信行、严格 JSON；随 TASKS 扩 fiction_speaker 键同批
                                      # 登记），严禁模型/供应商方言
+    "services/fiction/deconstruct_service.py",  # 拆书实验室（2026-12-06，契约 §3.32，正典=
+                                     # 拆书设计 §5.1）：逐章结构抽取提示词
+                                     # _PROMPT_TEMPLATE——复用 task=chapter_digest
+                                     # （**不扩 TASKS 键**，模板同样受方言守门）21→22
 )
 
 
@@ -529,6 +533,10 @@ CONTRACT_GET_EXACT = {
     # Tier C F3 衍生页签（2026-12-05，04 §十四偏离 #9）：关键帧图片字节流
     # （kind=preview|asset；三道门同 /api/media/preview）。GET 77→78。
     "/api/book/derive/file",
+    # 拆书实验室（2026-12-06，契约 §3.32，正典=《musespiral-拆书实验室-功能与后端
+    # 设计-2026-12-06》§5.1）：拆解 run 列表 + 模板列表（?run= 回单 run 详情；
+    # 纯读零 LLM，产物在 `<root>/_deconstruct/` 不属于任何书目录）。GET 78→79。
+    "/api/deconstruct",
 }
 CONTRACT_POST_EXACT = {
     # §3.1 既有 27 条
@@ -806,6 +814,15 @@ CONTRACT_POST_EXACT = {
     "/api/book/audiobook/script/save",
     "/api/book/audiobook/cast",
     "/api/book/audiobook/render",
+    # 拆书实验室（2026-12-06，契约 §3.32，正典=《musespiral-拆书实验室-功能与
+    # 后端设计-2026-12-06》§5.1）：plan（**零费用零 LLM**——先看计划再付的第一
+    # 个人工闸）/ run（job fiction_deconstruct，计费）/ template/save（第二个
+    # 人工闸，模板与 beats/<node>.yaml 同 schema）/ discard（标记且留档）。
+    # POST 143→147。
+    "/api/deconstruct/plan",
+    "/api/deconstruct/run",
+    "/api/deconstruct/template/save",
+    "/api/deconstruct/discard",
 }
 
 

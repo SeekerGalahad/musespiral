@@ -14,7 +14,7 @@ import re
 from html import escape as html_escape
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from pygments import highlight
 from pygments.formatters import HtmlFormatter
@@ -77,7 +77,7 @@ def _highlight_code(code: str, lang: str, code_theme: str) -> str:
     except Exception:
         lexer = TextLexer()
     formatter = HtmlFormatter(style=code_theme, noclasses=True)
-    return highlight(code, lexer, formatter)
+    return cast(str, highlight(code, lexer, formatter))
 
 
 # WeChat-internal links (official account articles) stay clickable inside WeChat
@@ -93,7 +93,7 @@ def _convert_links_to_footnotes(html: str) -> tuple[str, list[str]]:
     """
     links: list[str] = []
 
-    def repl(m: re.Match) -> str:
+    def repl(m: re.Match[str]) -> str:
         href = m.group(1)
         text = m.group(2)
         if href.startswith(_WECHAT_LINK_PREFIX):
@@ -245,7 +245,8 @@ class Renderer:
 
 
 def list_builtin_themes() -> list[str]:
-    return sorted(p.stem for p in _THEME_DIR.glob("*.yaml"))
+    # stdlib Traversable 未声明 glob()；本包按目录安装（运行时即 Path），仅补类型
+    return sorted(p.stem for p in cast(Path, _THEME_DIR).glob("*.yaml"))
 
 
 __all__ = ["Renderer", "list_builtin_themes"]

@@ -408,7 +408,17 @@ def _request(server, method: str, path: str, body: dict | None = None):
     return resp.status, json.loads(data.decode("utf-8")) if data else None
 
 
-def _poll_job(server, job_id: str, *, tries: int = 80) -> dict:
+def _poll_job(server, job_id: str, *, tries: int = 200) -> dict:
+    """轮询到 job 终态（窗口 200×0.05s = 10s，与同族 test_book_integration.py 同值）。
+
+    本文件的 job 走 AI 降级路径，会真连 `ai_on` 注入的 `http://127.0.0.1:1/v1`
+    （故意失败以验证降级吸收）。**若环境设了 http_proxy 而没把本地排除在
+    no_proxy 之外，这条本地连接会被代理接管，由「立即拒绝」变为挂起**，job
+    随之超时假红——2026-12-05 发版实测：带 `http_proxy` 无 `no_proxy` → 2 failed；
+    加 `no_proxy=127.0.0.1,localhost` → 全绿（单跑 0.06s）。故跑本文件的
+    环境须同时设 `no_proxy` 排除本地。（窗口原为 80=4s，是全仓最严的离群值，
+    一并放宽到与同族一致。）
+    """
     import time
 
     for _ in range(tries):
@@ -662,7 +672,7 @@ def test_jobs_kinds_include_book_kinds() -> None:
     # tests/test_keyframe_service.py 与 tests/test_audiobook.py）
     # 34→35：Tier C F3（2026-12-05）新增 fiction_animatic（动态分镜预览，
     # 具名锚在 tests/test_animatic.py）
-    assert {"book_search", "book_fetch", "plugin_pipeline"} <= KINDS and len(KINDS) == 35  # Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic
+    assert {"book_search", "book_fetch", "plugin_pipeline"} <= KINDS and len(KINDS) == 36  # Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic；拆书 +fiction_deconstruct
 
 
 def test_tasks_include_book_digest_keys() -> None:

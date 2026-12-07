@@ -203,9 +203,9 @@ def validate_decision(action: str, text: str | None, direction: str | None) -> d
         raise ValueError("discard 必须携带方向备注 direction（原因/改写方向）")
     decision: dict = {"action": action}
     if action == ACTION_ADOPT_EDITED:
-        decision["text"] = text.strip()
+        decision["text"] = (text or "").strip()
     if action == ACTION_DISCARD:
-        decision["direction"] = direction.strip()
+        decision["direction"] = (direction or "").strip()
     return decision
 
 

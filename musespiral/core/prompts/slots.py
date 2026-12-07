@@ -115,7 +115,7 @@ def render(body: Any, values: Any) -> str:
     # 空白名（`{{ }}`）在 find_slots 里已被滤掉、不进 missing，也不会出现在 provided 里。
     # 这里必须用同一个判据：name 为空就原样保留该占位符，否则 provided[""] 抛 KeyError，
     # 一路漏到 studio/server.py 的兜底 → 500（实测：body 含 `{{ }}` 时 generate_image 直接 500）。
-    def _sub(match):
+    def _sub(match: re.Match[str]) -> str:
         name = match.group(1).strip()
         if not name:
             return match.group(0)

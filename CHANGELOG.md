@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+### 待发布
+
+- （无）
+
+## [0.11.0] - 2026-12-07
+
+
+### 拆书实验室 + MCP 候选写入面 + 全流程端到端集成测试（D0–D4，2026-12-06/07）
+
+设计正典 = `docs/项目方案/musespiral/musespiral-拆书实验室-功能与后端设计-2026-12-06.md`、`musespiral-MCP写入面裁决-2026-12-06.md`、`musespiral-全流程集成测试设计-2026-12-06.md`。**本段不发布、不打 tag、不推上游。**
+
+- **拆书实验室（D0–D2，提交 `18350555b` / `39448e362` / `f338c37d2`）**：
+  - `core/fiction/deconstruct.py` 四纯函数（结构抽取 / 四特征张力 / 钩子三分类只留行号+sha+字数 / 模型拍规范化）；零 I/O、零 LLM、同文两次逐元素相等。
+  - `services/fiction/deconstruct_service.py`：`plan` **零 LLM 零费用**（识别章节/给调用数/切不出结构如实标 `fallback_chunks`）→ `run_now`（每章 1 次 `chat_policed(task="chapter_digest", cache=True)`；单章两次解析失败 → 该章 `failed` + `raw_output`，**不阻塞其余章**；预算超限整单 `failed` 且 `notes` 写明已用次数、**不产出任何模板**）→ `save_template`（与 `beats/<node>.yaml` **同 schema**，跨章 id 重编 `b01..`、末拍 handoff 清空、`validate_beats` 零 error 才落盘、重名拒绝）→ `discard`（留档不删）。产物在 `<root>/_deconstruct/`（应用级工作区，**不属于任何书 → 零污染**），章节 JSON 不落原句。
+  - Studio 端点：`GET /api/deconstruct` + `POST /api/deconstruct/{plan,run,template/save,discard}`；job kind `fiction_deconstruct`；**不新建 `TASKS` 键**。
+  - 前端 `#books` 内「拆书」面板（dist 懒加载块 `deconstruct_panel.ts/.css`，不新建视图）：来源 → 计划预览 → 执行与 SSE 进度 → 结果预览（张力曲线 SVG / 钩子分布）→ 存模板 + 模板列表。本地来源取书架 `book_id`（面板不造 root 相对路径输入框）。
+- **MCP 候选写入面 A/B 档（D3，提交 `e12f62734`）**：`propose_state`（单条）/ `stage_draft`（批量 ≤20）只写 `state/patches/`，复用 `StateProposal` 状态机 + `validate_extraction` 确定性校验（quote 逐字锚定 / at 场景存在 / 实体在场，任一不符整批拒绝零落盘）。三闸：`--read-only`（最高）> `--allow-candidates` > `confirm`（默认 false 仅预览）。`origin="mcp:<client>"` 写进提案文件头与每条记录 `created_by`。**C 档（真值写入）不做，工具清单里不存在**。
+- **全流程端到端集成测试（D4）**：新增 `tests/test_e2e_chains.py` **9 条**（`-m e2e`，随全量跑）——链 1 拆书→模板→新书（含**幂等**：两独立环境章节 JSON 与模板 yaml 逐字节一致）；链 2 写一拍→定稿→抽取→伏笔→衍生全闭环（**核心断言：POV 防火墙端到端**——A 角色账本私有事实与 `ai:never` 字段在 B 角色 POV 的扩写 prompt 与 `/api/book/context` 均不含，正控在 A 自己的 POV 必含；已做红绿对拍，把 `visibility_filter` 换成「永不 DROP」即红）；链 3 MCP 候选面跨客户端往返（真 stdio JSON-RPC ↔ 真 HTTP ↔ 真值面 6 个现存文件 sha 不变 ↔ 采纳后回读）；链 4 三条故障注入（LLM 不可用 / Ollama 未运行 / 书源超时，各自可读原因、无 500 无栈泄漏）；另 `test_zero_pollution_and_zero_egress`（`config.home_dir()` 指 tmp、真实 `docs/ai-knowledge-base` 整树 sha 不变、非回环 `urlopen` 计数 0）。`[实测: .venv/bin/python -m pytest tests/test_e2e_chains.py -m e2e -q → 9 passed in 8.2–8.7s（多次运行区间）]`
+- **数字变化（本段合计）**：GET 78→**79**、POST 143→**147**、`KINDS` 35→**36**、`TASKS` 40→40（不变，复用 `chapter_digest`）、`DIALECT_SCAN_FILES` 21→**22**、MCP 工具 14→**16**、Studio 视图 14→14（不变）、TTS 音色 14→14（不变）。D2/D4 为纯前端/纯测试波，注册表零增量。`[实测: route_manifest → GET 字面量 79 | action 字面量 144 | 并集 219；CONTRACT_GET_EXACT 79 / CONTRACT_POST_EXACT 147 / KINDS 36 / TASKS 40 / DIALECT_SCAN_FILES 22 / TOOL_DEFINITIONS 16]`
+- **三篇设计稿「实施回写」节已填实际落地与偏离**：拆书 §十（含张力曲线「准确率不适用」如实标注 + 三条待追认）；MCP §七（A 档闸门比裁决更严：默认预览、落盘需双闸；`--allow-candidates` 单开关合并 A/B）；集成测试 §八（POV prompt 指纹断言改为层标题 + `last_context.json` 双段；`~/.musespiral` 不整树哈希因守护进程并发写）。
+
+## [0.10.1] - 2026-12-05
+
+> 补记：以下 F4 验收波原误留在 `[Unreleased]`，实际随 0.10.0 系列交付，此处单列以免与 0.11.0 混淆。
+
 ### Tier C F4 浏览器走查 + 可访问性 + 体积门复核（2026-12-05，前端整链验收；设计正典 = TierC-00 §五「浏览器走查」行 + TierC-04 §八/§十/§十一/§6.1/§十四）
 
 - **26 步浏览器走查**（04 §八）+ **§十 可访问性逐条** + **§6.1 体积门三道**：隔离实例（`MUSESPIRAL_HOME`→`/tmp`、`chat_fn` / 图像传输 / `edge_tts` 全桩、零出网零计费）。证据 = `docs/项目方案/musespiral/TierC-浏览器测试-F4-2026-12-05/`（`walk.py` + `walk_steps.py` + `walk-result.json` + 截图 + `audit-report.json`）。

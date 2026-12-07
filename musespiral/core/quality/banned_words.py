@@ -14,6 +14,8 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from ... import config
 
 USER_FILE = "banned_words.txt"
@@ -31,7 +33,7 @@ BUILTIN_WORDS: tuple[str, ...] = (
 )
 
 
-def load_words(user_file=None) -> list[str]:
+def load_words(user_file: Path | None = None) -> list[str]:
     """合并词表：内置 ∪ 用户文件（按长度降序，供扫描时长词优先）。"""
     path = user_file if user_file is not None else config.home_dir() / USER_FILE
     words = set(BUILTIN_WORDS)

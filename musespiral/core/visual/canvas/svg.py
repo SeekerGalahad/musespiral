@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import html
 import math
+from typing import cast
 
 from .model import Background, CanvasDoc, Element, TextBlock, validate_doc
 
@@ -252,7 +253,7 @@ def _text_svg(e: Element, pad: str) -> list[str]:
 
     B2：opacity/blend 挂 <text> 开标签（_attrs 不适用于 text——其属性面
     自成一套 font-size/fill/text-anchor）。"""
-    b: TextBlock = e.text  # 校验保证 text 元素恒带 TextBlock
+    b = cast(TextBlock, e.text)  # 校验保证 text 元素恒带 TextBlock
     lines = b.lines if b.lines is not None else ([b.text] if b.text else [])
     tx = {"left": e.x, "center": e.x + e.w / 2, "right": e.x + e.w}[b.align]
     step = round(b.font_size * b.line_height)

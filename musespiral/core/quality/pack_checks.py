@@ -195,7 +195,7 @@ def _material_checks_lines(
 
     # 封面大小（F42 bilibili ≤5MB）：超限 WARN 不 FAIL——尺寸合规但体积超限
     # 的图仍可人工压缩后上传，故只告警提醒（缺 cover_max_bytes 键的平台跳过）
-    if has_size_cap and cover_path is not None:
+    if cover_path is not None and isinstance(cover_max_bytes, int):
         size = cover_path.stat().st_size
         mb, cap_mb = size / 1048576, cover_max_bytes / 1048576
         if size > cover_max_bytes:

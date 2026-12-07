@@ -88,6 +88,8 @@ CAPABILITIES: dict[str, object] = {
         "fiction_speaker",     # C5（台词归属）
         "fiction_audiobook",   # C5（有声书合成）
         "fiction_animatic",    # F3（动态分镜预览）
+        "fiction_deconstruct",  # 拆书实验室（2026-12-06，契约 §3.32；路由在 /api/deconstruct，
+                                # 不属书稿域路径面，但 kind 前缀 fiction_ 属本包对拍口径）
     ],
     "tasks": [
         "fiction_beats",

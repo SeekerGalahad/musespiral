@@ -15,7 +15,7 @@ importKeep*（`importSelect` 落库前应用；前置分析 §3.2）：
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypeGuard
 
 STATUS_NEW = "isNew"
 STATUS_UPDATE = "isUpdate"
@@ -59,7 +59,7 @@ def default_selected(status: str) -> bool:
     return status in (STATUS_NEW, STATUS_UPDATE)
 
 
-def _present(value: Any) -> bool:
+def _present(value: Any) -> TypeGuard[dict[str, Any]]:
     """legado 的 `it` 判空是「本地存在」——这里本地行来自索引，恒存在。"""
     return isinstance(value, dict)
 

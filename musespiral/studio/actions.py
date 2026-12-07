@@ -81,6 +81,7 @@ from .book_actions import ROUTES as _BOOK_ROUTES  # Tier C C0 书稿树域（202
 from .book_compile_actions import ROUTES as _BOOK_COMPILE_ROUTES  # Tier C C1 成书编译（契约 §3.29）
 from .fiction_actions import ROUTES as _FICTION_ROUTES  # Tier C C2/C3/C4 小说能力包（契约 §3.30）
 from .derive_actions import ROUTES as _DERIVE_ROUTES  # Tier C C5 IP 衍生（契约 §3.31）
+from .deconstruct_actions import ROUTES as _DECONSTRUCT_ROUTES  # 拆书实验室（契约 §3.32）
 from .plugin_actions import ROUTES as _PLUGIN_ROUTES  # PL-3 接驳批（复核修复 2026-11-20）
 from .security import _StudioContext
 
@@ -117,4 +118,10 @@ _ACTION_ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, A
     # fiction_speaker）/ 人工指认 / 音色表 / 有声书 render（job fiction_audiobook）
     # 共 8 条，执行体在 derive_actions.py。本表 134→142。
     **_DERIVE_ROUTES,
+    # 拆书实验室（2026-12-06，契约 §3.32，正典=《musespiral-拆书实验室-功能与
+    # 后端设计-2026-12-06》§5.1）：plan（零费用零 LLM）/ run（job
+    # fiction_deconstruct，计费）/ template/save（第二个人工闸，模板与
+    # beats/<node>.yaml 同 schema）/ discard 共 4 条，执行体在
+    # deconstruct_actions.py。本表 139→143（+ 二进制旁路 1 + 动态段 3 = POST 147）。
+    **_DECONSTRUCT_ROUTES,
 }

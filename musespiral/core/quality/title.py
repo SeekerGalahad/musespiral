@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import frontmatter
 
@@ -76,7 +77,7 @@ def fits(text: str, limit: dict | None) -> bool:
     if limit is None:
         return True
     if "max_bytes" in limit:
-        return len(text.encode("utf-8")) <= limit["max_bytes"]
+        return len(text.encode("utf-8")) <= cast(int, limit["max_bytes"])
     max_c, min_c = limit.get("max_chars"), limit.get("min_chars")
     if max_c is not None and len(text) > max_c:
         return False
@@ -102,7 +103,11 @@ def candidates(article_path: str | Path, platform: str | None = None) -> list[Ti
     启发式会按字限截断生成合规变体。正文与 frontmatter 全空 → 空列表。
     """
     limit = title_limit(platform)
-    max_chars = limit.get("max_chars") if limit and "max_chars" in limit else DEFAULT_MAX_CHARS
+    max_chars: int = (
+        cast(int, limit["max_chars"])
+        if limit and "max_chars" in limit
+        else DEFAULT_MAX_CHARS
+    )
 
     post = frontmatter.load(Path(article_path))
     content = post.content.strip()

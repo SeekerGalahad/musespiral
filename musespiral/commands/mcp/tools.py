@@ -1,4 +1,4 @@
-"""MCP 14 个 Tool 的 JSON Schema 定义与薄分发器（Tier B-1 B3 + Tier C C4）。
+"""MCP 16 个 Tool 的 JSON Schema 定义与薄分发器（Tier B-1 B3 + Tier C C4 + D3）。
 
 严格遵守设计正典 `musespiral-AB演进-02-TierB1前端现代化与MCP枢纽设计-2026-12-03.md` §3.3：
   1. `search_materials`     (L0 只读)
@@ -17,9 +17,17 @@ Tier C C4 书稿域 6 个只读工具（正典=TierC-02 §六：**没有写入�
   12. `book_context`  (L0 只读：POV 过滤后的 ContextBundle，含 manifest)
   13. `codex_query`   (L0 只读：卡片检索 / 取全文——装配层裁剪的查回通道，不变量 I4)
   14. `hooks_list`    (L0 只读：伏笔注册表与告警)
+D3 MCP 写入面 A/B 档 2 个候选工具（裁决=`musespiral-MCP写入面裁决-2026-12-06.md`
+§三/§五：**只写候选区 `state/patches/`，绝不写真值**——采纳仍是作者的 Studio
+动作，`adopt_patch` 是唯一真值路径；`confirm` 闸 + `--allow-candidates` 开闸 +
+`origin:"mcp:<client>"` 审计标记）：
+  15. `propose_state` (A 档：写一条候选提案；默认 confirm=false 仅校验预览)
+  16. `stage_draft`   (B 档：结构化批量候选，单次上限 20 条；同上候选区)
+C 档（真值写入 `save_node` / `adopt_patch`）**本次不做**，故清单里没有它们。
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -362,6 +370,82 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 },
             },
             "required": ["slug"],
+            "additionalProperties": False,
+        },
+    },
+    # ── D3 MCP 写入面 A/B 档 2 个候选工具（正典=裁决 §3.1/§五；只写候选区）──
+    {
+        "name": "propose_state",
+        "description": (
+            "提交一条状态候选提案到候选区 state/patches/（不是真值：采纳仍是人在 Studio 的动"
+            "作）。entry 与章后抽取同形，按 kind 取字段：entity_change={entity,field,mode,value,"
+            "at,quote}；new_entity={type,name,aliases,identity}；knowledge_event={kind,fact,subject,"
+            "holders,at,quote}；hook_event={new,hook,action,title,summary,priority,at,quote}；"
+            "timeline={at,story_time}。quote 必须是本章正文逐字子串、at 必须是本章场景引用"
+            "（<节点id>/s..）——不符即拒绝且零落盘。默认 confirm=false 仅返回校验预览。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "minLength": 1, "description": "书稿 slug"},
+                "node_id": {"type": "string", "minLength": 1, "description": "章节点 id（n + 6 位十进制）"},
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "entity_change",
+                        "new_entity",
+                        "knowledge_event",
+                        "hook_event",
+                        "timeline",
+                    ],
+                    "description": "提案种类",
+                },
+                "entry": {
+                    "type": "object",
+                    "description": "该 kind 的条目（字段形状见工具描述；与章后抽取 YAML 条目一致）",
+                },
+                "confirm": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "false=仅校验预览（不落盘）；true=写入候选区（需服务端开启 --allow-candidates）",
+                },
+            },
+            "required": ["slug", "node_id", "kind", "entry"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "stage_draft",
+        "description": (
+            "批量提交结构化状态候选（与 propose_state 同一候选区 state/patches/ 与同一确定性校"
+            "验，单次最多 20 条；可同批声明 new_entity 并让 entity_change 引用它）。entries 每项 "
+            "{kind, entry}。默认 confirm=false 仅返回校验预览；确认写入需服务端开启 "
+            "--allow-candidates。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "minLength": 1, "description": "书稿 slug"},
+                "node_id": {"type": "string", "minLength": 1, "description": "章节点 id（n + 6 位十进制）"},
+                "entries": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {"type": "string"},
+                            "entry": {"type": "object"},
+                        },
+                    },
+                    "description": "候选条目列表，每项 {kind, entry}（kind 同 propose_state）",
+                },
+                "confirm": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "false=仅校验预览（不落盘）；true=写入候选区（需服务端开启 --allow-candidates）",
+                },
+            },
+            "required": ["slug", "node_id", "entries"],
             "additionalProperties": False,
         },
     },
@@ -1022,6 +1106,100 @@ def _handle_hooks_list(args: dict[str, Any], root: Path, _read_only: bool) -> di
     return view
 
 
+# ── D3 MCP 写入面 A/B 档：候选提案（正典=裁决 §3.1/§五；只写 state/patches/）──
+# 三闸（优先级）：--read-only（最高，整工具关闭）> --allow-candidates > confirm。
+# 写路径复用 extract_service.propose_patches（同一 StateProposal 状态机 /
+# 同一 validate_extraction 确定性校验），本层只做参数整形与闸门。
+
+_PROPOSAL_KIND_TO_ENTRIES: dict[str, str] = {
+    "entity_change": "entity_changes",
+    "new_entity": "new_entities",
+    "knowledge_event": "knowledge_events",
+    "hook_event": "hook_events",
+    "timeline": "timeline",
+}
+_CANDIDATE_TOOLS = frozenset({"propose_state", "stage_draft"})
+_ORIGIN_UNSAFE_RE = re.compile(r"[^0-9A-Za-z._@-]+")
+
+
+def _origin_of(client: str | None) -> str:
+    """`mcp:<client>` 审计标记（客户端名净化 + 截断，写进提案文件与记录）。"""
+    name = _ORIGIN_UNSAFE_RE.sub("-", str(client or "").strip()).strip("-")[:40]
+    return f"mcp:{name or 'unknown'}"
+
+
+def _candidate_raw(items: list[tuple[str, dict[str, Any]]]) -> dict[str, list[Any]]:
+    """[(kind, entry)] → 章后抽取同形的 raw（validate_extraction 的输入）。"""
+    raw: dict[str, list[Any]] = {key: [] for key in _PROPOSAL_KIND_TO_ENTRIES.values()}
+    for kind, entry in items:
+        raw[_PROPOSAL_KIND_TO_ENTRIES[kind]].append(entry)
+    return raw
+
+
+def _candidate_guard(tool: str, read_only: bool, confirm: bool, allow_candidates: bool) -> None:
+    if read_only:
+        raise PermissionError(f"只读模式（--read-only）禁止调用 {tool}（候选写入面在只读实例下关闭）")
+    if confirm and not allow_candidates:
+        raise PermissionError(
+            f"{tool}(confirm=true) 需服务端启动时开启 --allow-candidates（候选写入闸门）"
+        )
+
+
+def _handle_propose_state(
+    args: dict[str, Any], root: Path, read_only: bool, *, allow_candidates: bool, client: str | None
+) -> dict[str, Any]:
+    from ...services.fiction import extract_service
+
+    confirm = bool(args.get("confirm", False))
+    _candidate_guard("propose_state", read_only, confirm, allow_candidates)
+    entry = args["entry"]
+    if not isinstance(entry, dict) or not entry:
+        raise JsonRpcError(INVALID_PARAMS, "entry 必须是非空对象")
+    try:
+        out = extract_service.propose_patches(
+            root,
+            args["slug"],
+            args["node_id"],
+            _candidate_raw([(args["kind"], entry)]),
+            origin=_origin_of(client),
+            dry_run=not confirm,
+        )
+    except extract_service.ExtractError as exc:
+        raise JsonRpcError(INVALID_PARAMS, str(exc)) from None
+    return {"channel": "propose_state", "requires_confirm": True, **out}
+
+
+def _handle_stage_draft(
+    args: dict[str, Any], root: Path, read_only: bool, *, allow_candidates: bool, client: str | None
+) -> dict[str, Any]:
+    from ...services.fiction import extract_service
+
+    confirm = bool(args.get("confirm", False))
+    _candidate_guard("stage_draft", read_only, confirm, allow_candidates)
+    items: list[tuple[str, dict[str, Any]]] = []
+    for idx, item in enumerate(args["entries"]):
+        if not isinstance(item, dict):
+            raise JsonRpcError(INVALID_PARAMS, f"entries[{idx}] 必须是对象")
+        kind, entry = item.get("kind"), item.get("entry")
+        if kind not in _PROPOSAL_KIND_TO_ENTRIES:
+            raise JsonRpcError(INVALID_PARAMS, f"entries[{idx}].kind 取值非法: {kind!r}")
+        if not isinstance(entry, dict) or not entry:
+            raise JsonRpcError(INVALID_PARAMS, f"entries[{idx}].entry 必须是非空对象")
+        items.append((str(kind), entry))
+    try:
+        out = extract_service.propose_patches(
+            root,
+            args["slug"],
+            args["node_id"],
+            _candidate_raw(items),
+            origin=_origin_of(client),
+            dry_run=not confirm,
+        )
+    except extract_service.ExtractError as exc:
+        raise JsonRpcError(INVALID_PARAMS, str(exc)) from None
+    return {"channel": "stage_draft", "requires_confirm": True, **out}
+
+
 _HANDLERS = {
     "search_materials": _handle_search_materials,
     "read_material": _handle_read_material,
@@ -1037,6 +1215,8 @@ _HANDLERS = {
     "book_context": _handle_book_context,
     "codex_query": _handle_codex_query,
     "hooks_list": _handle_hooks_list,
+    "propose_state": _handle_propose_state,
+    "stage_draft": _handle_stage_draft,
 }
 
 
@@ -1046,10 +1226,19 @@ def call_tool(
     *,
     root: Path,
     read_only: bool = False,
+    allow_candidates: bool = False,
+    client: str = "unknown",
 ) -> dict[str, Any]:
-    """校验参数并分派执行指定 MCP Tool。"""
+    """校验参数并分派执行指定 MCP Tool。
+
+    `allow_candidates`（CLI `--allow-candidates`，默认关）与 `client`（MCP
+    `initialize.clientInfo.name`，进 `origin` 审计标记）只对 A/B 档候选工具
+    生效（`propose_state` / `stage_draft`）。
+    """
     validated = validate_tool_args(tool_name, arguments)
     handler = _HANDLERS[tool_name]
+    if tool_name in _CANDIDATE_TOOLS:
+        return handler(validated, root, read_only, allow_candidates=allow_candidates, client=client)
     return handler(validated, root, read_only)
 
 

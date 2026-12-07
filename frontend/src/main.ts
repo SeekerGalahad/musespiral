@@ -20,6 +20,7 @@ import { studioStore } from './core/store';
 import { articleWorkbench, loadCm6Module } from './views/article_workbench';
 import {
   loadBookDesk,
+  loadDeconstructPanel,
   loadFeedbackPanel,
   loadMultimodalPanel,
   viewRegistry,
@@ -40,6 +41,7 @@ export interface MsDistBridge {
   readonly loadMultimodalPanel: typeof loadMultimodalPanel;
   readonly loadFeedbackPanel: typeof loadFeedbackPanel;
   readonly loadBookDesk: typeof loadBookDesk;
+  readonly loadDeconstructPanel: typeof loadDeconstructPanel;
 }
 
 declare global {
@@ -64,6 +66,7 @@ const distBridge: MsDistBridge = Object.freeze({
   loadMultimodalPanel,
   loadFeedbackPanel,
   loadBookDesk,
+  loadDeconstructPanel,
 });
 
 function bootDist(): void {

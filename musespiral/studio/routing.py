@@ -47,6 +47,9 @@ from .booksource_actions import (  # R0 书源功能（契约 §3.9）：四读�
     _booksource_payload,
     _booksource_subs_payload,
 )
+from .deconstruct_actions import (  # 拆书实验室（2026-12-06，契约 §3.32）：一读面
+    deconstruct_payload as _deconstruct_payload,
+)
 from .health import _health_payload, _healthz_payload  # W1-B1：+ /api/healthz 五键探针
 from .ingest_actions import _ingest_status_payload  # B 采集扩展：采集面状态（只读）
 from .localbook_actions import (  # B1 本地书籍（2026-11-26，契约 §3.27）：四读面
@@ -330,6 +333,11 @@ _GET_ROUTES = _RouteSet(
             # 与确定性讲解视频状态读面（纯读，article 走 query）。GET 63→65。
             "/api/xhs_deck",
             "/api/video/status",
+            # 拆书实验室（2026-12-06，契约 §3.32，正典=《musespiral-拆书实验室-功能与后端
+            # 设计-2026-12-06》§5.1）：拆解 run 列表 + 模板列表（?run= 时回单 run 详情，
+            # 纯读零 LLM；拆解产物在 `<root>/_deconstruct/`，不属于任何书目录）。
+            # GET 78→79。
+            "/api/deconstruct",
             "/asset",  # 预览图片（§15.1 预览所需；仅图片白名单 + root 内）
         }
     ),
@@ -448,6 +456,9 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_booksource_subs_payload(ctx, query))
     if path == "/api/booksource/engine":
         return 200, _JSON_CTYPE, _json_bytes(_booksource_engine_payload(ctx, query))
+    # 拆书实验室（契约 §3.32）：run 列表 + 模板列表（?run= 回单 run 详情，纯读）
+    if path == "/api/deconstruct":
+        return 200, _JSON_CTYPE, _json_bytes(_deconstruct_payload(ctx, query))
     # R3 书源接驳+R3.5 提炼（契约 §3.10）：三读面
     if path == "/api/book/info":
         return 200, _JSON_CTYPE, _json_bytes(_book_info_payload(ctx, query))

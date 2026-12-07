@@ -17,6 +17,64 @@ from __future__ import annotations
 import pytest
 
 
+# ── 代理护栏（会话级，先校环境再跑测试）────────────────────────────────
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _guard_local_proxy() -> None:
+    """判例（2026-12-05/06 两次实测）：**环境代理会污染本地连接测试**。
+
+    本仓有若干用例故意连接 `127.0.0.1` 上不存在的端口，以验证降级与错误面
+    （如 `test_book_fetch.py` 的 `ai_on` 桩指向 `http://127.0.0.1:1/v1`）。
+    若调用环境设了 `http_proxy`/`https_proxy` 却没把本地排除在 `no_proxy` 之外，
+    这些连接会被代理接管——由「立即 ECONNREFUSED」变成「挂起」，相关 job 超时假红。
+    实测：带 `http_proxy` 无 `no_proxy` → 2 failed；加 `no_proxy=127.0.0.1,localhost`
+    → 全绿。
+
+    因此：代理设了、且本地未排除 → 直接给出可读指引并终止本次会话，
+    避免有人对着 2 条假红排查半天。**未设代理时本护栏完全无感**（不影响任何
+    正常的代理式开发环境）。
+
+    逃生门：`MUSESPIRAL_ALLOW_LOCAL_PROXY=1`（知情场景，须在留痕写明理由）。
+    """
+    import os
+
+    if os.environ.get("MUSESPIRAL_ALLOW_LOCAL_PROXY") == "1":
+        return
+
+    proxies = [
+        name
+        for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
+        if os.environ.get(name)
+    ]
+    if not proxies:
+        return  # 无代理：绝大多数环境走这里，零开销
+
+    no_proxy = (os.environ.get("no_proxy") or "") + "," + (os.environ.get("NO_PROXY") or "")
+    entries = [e.strip() for e in no_proxy.split(",") if e.strip()]
+    local_excluded = any(e in ("127.0.0.1", "localhost", "*") for e in entries)
+    if local_excluded:
+        return
+
+    msg = (
+        "\n" + "=" * 72 + "\n"
+        "[代理护栏] 检测到环境代理但未排除本地回环地址：\n"
+        "  已设：" + ", ".join(proxies) + "\n"
+        "  缺少 no_proxy 中的 127.0.0.1 / localhost\n"
+        "\n"
+        "本仓有测试故意连接 127.0.0.1 上不存在的端口来验证错误面；代理会接管这些\n"
+        "连接（立即拒绝→挂起），导致 job 超时假红。\n"
+        "\n"
+        "修法（任选）：\n"
+        "  export no_proxy=127.0.0.1,localhost   # 推荐；代理仍对他处生效\n"
+        "  unset http_proxy https_proxy           # 直接不设代理\n"
+        "  MUSESPIRAL_ALLOW_LOCAL_PROXY=1 pytest  # 知情逃生门（须留痕写明理由）\n"
+        + "=" * 72
+    )
+    # 消息必须随 pytest.exit 携带：fixture 内的 print 会被 pytest 捕获吞掉。
+    pytest.exit("[代理护栏] 已终止本次会话\n" + msg, returncode=3)
+
+
 # ── R1 前端构建（会话级，先构建再断言）──
 
 

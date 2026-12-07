@@ -37,11 +37,14 @@ class McpStdioServer:
         root: Path | str,
         *,
         read_only: bool = False,
+        allow_candidates: bool = False,
         in_stream: TextIO | None = None,
         out_stream: TextIO | None = None,
     ) -> None:
         self.root: Path = Path(root).expanduser().resolve()
         self.read_only: bool = bool(read_only)
+        self.allow_candidates: bool = bool(allow_candidates)
+        self.client_name: str = "unknown"
         self.transport = StdioTransport(in_stream=in_stream, out_stream=out_stream)
         self._initialized: bool = False
         self._stopping: bool = False
@@ -52,6 +55,11 @@ class McpStdioServer:
         negotiated = negotiate_protocol_version(
             client_ver if isinstance(client_ver, str) else None
         )
+        client_info = params.get("clientInfo") if isinstance(params, dict) else None
+        if isinstance(client_info, dict):
+            name = client_info.get("name")
+            if isinstance(name, str) and name.strip():
+                self.client_name = name.strip()  # 进 origin 审计标记（mcp:<client>）
         self._initialized = True
         return {
             "protocolVersion": negotiated,
@@ -78,6 +86,8 @@ class McpStdioServer:
                 arguments,
                 root=self.root,
                 read_only=self.read_only,
+                allow_candidates=self.allow_candidates,
+                client=self.client_name,
             )
             return {
                 "content": [

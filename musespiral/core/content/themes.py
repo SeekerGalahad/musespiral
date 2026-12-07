@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import yaml
 
@@ -123,7 +123,7 @@ def _load_chain(name: str, seen: list[str], depth: int) -> dict[str, Any]:
 def list_all() -> list[tuple[str, str]]:
     """枚举全部主题：[(名字, "内置"|"用户")]，用户目录同名覆盖内置，按名排序。"""
     found: dict[str, str] = {}
-    for p in _BUILTIN_DIR.glob("*.yaml"):
+    for p in cast(Path, _BUILTIN_DIR).glob("*.yaml"):
         found[p.stem] = "内置"
     user_dir = _user_theme_dir()
     if user_dir.is_dir():

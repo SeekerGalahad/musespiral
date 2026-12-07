@@ -147,10 +147,12 @@ export const STUDIO_VIEWS: readonly StudioViewDescriptor[] = Object.freeze([
 type MultimodalPanelModule = typeof import('./multimodal_panel');
 type FeedbackPanelModule = typeof import('./feedback_panel');
 type BookDeskModule = typeof import('./book_desk');
+type DeconstructPanelModule = typeof import('./deconstruct_panel');
 
 let cachedMultimodalMod: Promise<MultimodalPanelModule> | null = null;
 let cachedFeedbackMod: Promise<FeedbackPanelModule> | null = null;
 let cachedBookDeskMod: Promise<BookDeskModule> | null = null;
+let cachedDeconstructMod: Promise<DeconstructPanelModule> | null = null;
 
 export function loadMultimodalPanel(): Promise<MultimodalPanelModule> {
   if (!cachedMultimodalMod) {
@@ -178,6 +180,15 @@ export function loadBookDesk(): Promise<BookDeskModule> {
   return cachedBookDeskMod;
 }
 
+/** 拆书实验室（拆书设计 §7.1 M2）：#books 内「拆书」面板懒加载块。
+ *  不新建视图（视图仍 14）；与 multimodal_panel 同款——进面板才装载。 */
+export function loadDeconstructPanel(): Promise<DeconstructPanelModule> {
+  if (!cachedDeconstructMod) {
+    cachedDeconstructMod = import('./deconstruct_panel');
+  }
+  return cachedDeconstructMod;
+}
+
 export function getViewDescriptor(id: string): StudioViewDescriptor | undefined {
   return STUDIO_VIEWS.find((v) => v.id === id);
 }
@@ -193,4 +204,5 @@ export const viewRegistry = Object.freeze({
   loadMultimodalPanel,
   loadFeedbackPanel,
   loadBookDesk,
+  loadDeconstructPanel,
 });

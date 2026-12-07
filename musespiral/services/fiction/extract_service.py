@@ -52,6 +52,7 @@ from .context_service import KNOWLEDGE_FILE, _read_ledger
 
 __all__ = [
     "JOB_KIND",
+    "MAX_STAGED_PROPOSALS",
     "PATCHES_DIR",
     "SUMMARIES_DIR",
     "ExtractBusyError",
@@ -63,6 +64,7 @@ __all__ = [
     "impact_patches",
     "impact_timeline",
     "list_patches",
+    "propose_patches",
     "read_ledger",
     "reopen_mark_stale",
     "state_hash",
@@ -77,6 +79,7 @@ TIMELINE_FILE = "state/timeline.jsonl"
 KNOWLEDGE_PREFIX = "state/knowledge"
 DEFAULT_SAMPLES = 1
 STRICT_SAMPLES = 3
+MAX_STAGED_PROPOSALS = 20  # B 档写入量上限（D3 裁决 §3.3 #2）：单次候选落盘条目数
 _RAW_CAP = 20_000  # 失败留存的原始输出上限（jobs result 纪律：截断防撑爆）
 
 _ACTIVE_LOCK = threading.Lock()
@@ -400,6 +403,112 @@ def submit_extract(runner: Any, root: str | Path, payload: dict[str, Any]) -> di
                 _ACTIVE.discard(slug)
 
     return {"job_id": runner.submit(JOB_KIND, {"slug": slug, "node_id": node_id}, _run)}
+
+
+# ---- MCP 候选写入（D3 裁决 2026-12-06 §3.1 A/B 档）----
+
+
+def propose_patches(
+    root: str | Path,
+    slug: str,
+    node_id: str,
+    raw: dict[str, Any],
+    *,
+    origin: str = "mcp:unknown",
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """外部（MCP A/B 档）候选提案落 `state/patches/` 的唯一落点。
+
+    与章后抽取是**同一目录、同一 `StateProposal` 状态机、同一确定性校验**
+    （`validate_extraction`：quote 必须逐字锚定本章正文 / `at` 场景存在 /
+    实体在本章在场或命中——任一条不符即**整批拒绝、零落盘**并回问题码）。
+    只写候选区，绝不触碰真值（Codex / 知识账本 / 伏笔 / 时间线 / 正文）——
+    采纳仍是作者在 Studio 的动作，`adopt_patch` 是唯一真值路径（D3）。
+
+    `origin` 审计标记既写进提案文件头（`origin`）也写进每条提案记录
+    （`created_by`，读回经 `StateProposal.from_dict` 保留）。`dry_run=True`
+    只校验不落盘（`written=False`）。单次条目数上限 `MAX_STAGED_PROPOSALS`。
+    """
+    nv = load_node(root, slug, node_id)  # 先 404
+    if nv.meta.kind != "chapter":
+        raise ExtractError("只有章节点可以提交状态提案")
+    chapters = [m for m in ops.flatten(load_book(root, slug).doc) if m.kind == "chapter"]
+    chapter_idx = next((i for i, m in enumerate(chapters) if m.id == node_id), 0)
+    with _slug_lock(slug):
+        fs = BookFs(root, slug)
+        snapshot, base_hash = _build_snapshot(root, slug, node_id, (chapter_idx, 0))
+        proposals, issues = validate_extraction(
+            raw,
+            nv.text,
+            snapshot,
+            base_state_hash=base_hash,
+            text_hash=nv.sha256,
+            created_by=origin,
+        )
+        counts = {
+            kind: sum(1 for p in proposals if p.kind == kind)
+            for kind in ("entity_change", "new_entity", "knowledge_event", "hook_event", "timeline")
+        }
+        if not proposals:
+            return {
+                "ok": False,
+                "written": False,
+                "origin": origin,
+                "issues": issues,
+                "counts": counts,
+            }
+        if len(proposals) > MAX_STAGED_PROPOSALS:
+            raise ExtractError(
+                f"单次候选提案最多 {MAX_STAGED_PROPOSALS} 条（收到 {len(proposals)} 条）"
+            )
+        rows: list[dict[str, Any]] = []
+        for p in proposals:
+            row = p.to_dict()
+            row["origin"] = origin  # 审计标记（读回时经 created_by 保留）
+            rows.append(row)
+        if dry_run:
+            return {
+                "ok": True,
+                "written": False,
+                "dry_run": True,
+                "origin": origin,
+                "proposals": [
+                    {"id": r["id"], "kind": r["kind"], "status": r["status"]} for r in rows
+                ],
+                "issues": issues,
+                "counts": counts,
+            }
+        ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+        rel = f"{PATCHES_DIR}/{node_id}-{ts}.json"
+        seq = 0
+        while fs.exists(rel):
+            seq += 1
+            rel = f"{PATCHES_DIR}/{node_id}-{ts}-{seq}.json"
+        payload = {
+            "schema_version": 1,
+            "node": node_id,
+            "base_state_hash": base_hash,
+            "text_hash": nv.sha256,
+            "created": datetime.now().isoformat(timespec="seconds"),
+            "samples": 0,
+            "chapter_summary": "",
+            "origin": origin,
+            "channel": "mcp",
+            "proposals": rows,
+            "counts": counts,
+        }
+        fs.write_text_atomic(rel, json.dumps(payload, ensure_ascii=False, indent=1) + "\n")
+    return {
+        "ok": True,
+        "written": True,
+        "patch_file": rel,
+        "origin": origin,
+        "proposals": [
+            {"id": r["id"], "kind": r["kind"], "status": r["status"]} for r in rows
+        ],
+        "issues": issues,
+        "counts": counts,
+    }
 
 
 # ---- 提案读面 ----

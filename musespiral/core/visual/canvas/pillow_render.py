@@ -21,11 +21,12 @@ import binascii
 import io
 import math
 import re
+from typing import cast
 
 from PIL import Image, ImageChops, ImageDraw
 
 from .layout import load_font, wrap_text
-from .model import Background, CanvasDoc, Element
+from .model import Background, CanvasDoc, Element, TextBlock
 
 _ANCHOR = {"left": "la", "center": "ma", "right": "ra"}
 
@@ -135,7 +136,7 @@ def _radial_gradient(bg: Background, size: tuple[int, int]) -> Image.Image:
         t = r / max_r
         draw.ellipse([center - r, center - r, center + r, center + r],
                      fill=_stop_at(colors, t) + (255,))
-    return small.resize(size, Image.BILINEAR)
+    return small.resize(size, Image.Resampling.BILINEAR)
 
 
 def _pattern_background(bg: Background, size: tuple[int, int]) -> Image.Image:
@@ -222,11 +223,12 @@ def _draw_element(img: Image.Image, draw: ImageDraw.ImageDraw, e: Element) -> No
         return
     if e.kind == "rect":
         box = [e.x, e.y, e.x + e.w, e.y + e.h]
-        kw = dict(fill=e.fill or None, outline=e.stroke or None, width=_stroke_w(e))
         if e.rx > 0:
-            draw.rounded_rectangle(box, radius=e.rx, **kw)
+            draw.rounded_rectangle(box, radius=e.rx, fill=e.fill or None,
+                                   outline=e.stroke or None, width=_stroke_w(e))
         else:
-            draw.rectangle(box, **kw)
+            draw.rectangle(box, fill=e.fill or None, outline=e.stroke or None,
+                           width=_stroke_w(e))
     elif e.kind == "circle":
         box = [e.cx - e.r, e.cy - e.r, e.cx + e.r, e.cy + e.r]
         if e.dasharray:
@@ -286,7 +288,7 @@ def _draw_text(draw: ImageDraw.ImageDraw, e: Element) -> None:
 
     未测量的元素现场分行（兜底一致性：与 layout_document 同 wrap_text）。
     """
-    b = e.text
+    b = cast(TextBlock, e.text)  # 校验保证 text 元素恒带 TextBlock
     font = load_font(b.font_size)
     lines = b.lines if b.lines is not None else wrap_text(b.text, font, max(round(e.w), 1))
     try:

@@ -61,7 +61,9 @@ var b=$('bk-digest');if(b){b.checked=BK.digest;$('bk-digest-off').hidden=BK.dige
 function bkSub(m){
 $('bk-search').hidden=m!=='search';$('bk-detail').hidden=m!=='detail';$('bk-subs').hidden=m!=='subs';
 var lc=$('bk-local');if(lc)lc.hidden=m!=='local';
+var dc=$('bk-deconstruct');if(dc)dc.hidden=m!=='decon';
 var on=m==='local'?'local':m==='subs'?'subs':'search';
+if(m==='decon')on='decon';
 QA('#bk-tabs [data-bktab]').forEach(function(t){t.classList.toggle('is-active',t.getAttribute('data-bktab')===on);});}
 function bkMode(m,kw){bkSub(m);if(m==='search'){bkLamp();if(kw)$('bk-search-box').value=kw;}}
 async function bkLamp(){
@@ -451,9 +453,25 @@ VAPI.books={enter:function(route){
 var tab=route.params.get('tab');
 if(tab==='subs')bkMode('subs');
 else if(tab==='local'){bkMode('local');lbkLoad();}
+else if(tab==='decon'){bkMode('decon');bkMountDecon();}
 else if(route.params.get('book')&&route.params.get('source'))bkOpen(route.params.get('book'),route.params.get('source'),route.params.get('name')||'');
 else bkMode('search',route.params.get('search'));
 }};
+var DECON={handle:null,loading:false};
+function bkMountDecon(){
+var h=$('bk-deconstruct');
+if(!h)return;
+if(DECON.handle){var ph=DECON.handle;DECON.handle=null;try{ph.destroy&&ph.destroy();}catch(e){}}
+var d=window.__msDist;
+if(!d||!d.loadDeconstructPanel){h.innerHTML='<p class="bk-decon-err">拆书模块尚未就绪（前端产物未构建）</p>';return;}
+d.loadDeconstructPanel().then(function(mod){
+if(routeInfo().name!=='books')return;
+DECON.handle=mod.mountDeconstructPanel(h);
+}).catch(function(err){
+if(window.console&&console.error)console.error('loadDeconstructPanel:',err);
+h.innerHTML='<div class="empty"><div class="empty-text">拆书模块装载失败（'+esc((err&&err.message)||err)+'）</div></div>';
+});
+}
 function bindBooks(){
 bindBookSubs();
 bkDigestInit();

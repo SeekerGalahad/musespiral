@@ -141,14 +141,16 @@ def _extract_json_records(data: Any) -> list[Any]:
     if isinstance(data, list):
         return data
     if isinstance(data, dict):
-        if isinstance(data.get("data"), dict):
-            inner = data["data"]
+        inner = data.get("data")
+        if isinstance(inner, dict):
             for key in ("replies", "comments", "danmaku", "items", "list"):
-                if isinstance(inner.get(key), list):
-                    return inner[key]
+                val = inner.get(key)
+                if isinstance(val, list):
+                    return val
         for key in ("replies", "comments", "danmaku", "items", "list"):
-            if isinstance(data.get(key), list):
-                return data[key]
+            val = data.get(key)
+            if isinstance(val, list):
+                return val
     return []
 
 

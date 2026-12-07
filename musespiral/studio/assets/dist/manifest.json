@@ -41,7 +41,8 @@
       "src/views/multimodal_panel.ts",
       "src/views/feedback_panel.ts",
       "src/views/book_desk.ts",
-      "src/views/book_panels.ts"
+      "src/views/book_panels.ts",
+      "src/views/deconstruct_panel.ts"
     ]
   },
   "src/views/book_derive.ts": {
@@ -84,6 +85,18 @@
     "isDynamicEntry": true,
     "imports": [
       "src/main.ts"
+    ]
+  },
+  "src/views/deconstruct_panel.ts": {
+    "file": "chunks/deconstruct_panel-BnYgehak.js",
+    "name": "deconstruct_panel",
+    "src": "src/views/deconstruct_panel.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/main.ts"
+    ],
+    "css": [
+      "chunks/deconstruct_panel-CB0XRYgA.css"
     ]
   },
   "src/views/feedback_panel.ts": {

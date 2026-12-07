@@ -693,8 +693,8 @@ def test_contract_lock_membership() -> None:
     # 闭环收口 C3（2026-12-01，同上 §10.1）：POST 100→101（/api/article/apply 应用改写稿）
     # Wave 1（2026-12-03）：B2 GET 60→61（/api/events SSE）；A1.4 POST 101→102（/api/action/media_cancel）
     # TierC C0（2026-12-04，契约 §3.29）：POST 110→122（书稿树十一动作 + C1 compile）；GET 65→69（书稿树四读面）
-    assert len(CONTRACT_POST_EXACT) == 143  # Wave4 B5 +2（104）；Wave5 B6 +6（xhs_deck*3 / video*2 / feedback_import）；TierC C0 +11；C1 +1；C2 +2（codex/{save,delete}）；C3 +4（beats/{save,generate} + expand + expand/discard）；C4 +6（patch/{adopt,discard} + hooks/save + pov/audit_llm + finalize/reopen）；C5 +8（storyboard/* + audiobook/*）；F3 +1（storyboard/animatic）
-    assert len(CONTRACT_GET_EXACT) == 78  # Wave4 B5 +2（63）；Wave5 B6 +2（xhs_deck / video/status）；TierC C0 +4；C2 +2（codex / context）；C3 +1（beats）；C4 +4（hooks/patches/pov audit/reopen impact）；C5 +1（derive）；F3 +1（derive/file）
+    assert len(CONTRACT_POST_EXACT) == 147  # Wave4 B5 +2（104）；Wave5 B6 +6（xhs_deck*3 / video*2 / feedback_import）；TierC C0 +11；C1 +1；C2 +2（codex/{save,delete}）；C3 +4（beats/{save,generate} + expand + expand/discard）；C4 +6（patch/{adopt,discard} + hooks/save + pov/audit_llm + finalize/reopen）；C5 +8（storyboard/* + audiobook/*）；F3 +1（storyboard/animatic）；拆书 +4（plan/run/template/save/discard）
+    assert len(CONTRACT_GET_EXACT) == 79  # Wave4 B5 +2（63）；Wave5 B6 +2（xhs_deck / video/status）；TierC C0 +4；C2 +2（codex / context）；C3 +1（beats）；C4 +4（hooks/patches/pov audit/reopen impact）；C5 +1（derive）；F3 +1（derive/file）；拆书 +1（/api/deconstruct）
 
 
 def test_kind_field_backward_compatible_with_legacy_session(root: Path) -> None:

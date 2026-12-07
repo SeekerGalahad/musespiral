@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Sequence
 
 from ..content.parser import ParsedArticle
 from ..tts.script import strip_markup
@@ -493,7 +493,7 @@ def _format_srt_time(seconds: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def render_srt(cues: list[dict[str, Any]] | list[SubtitleCue]) -> str:
+def render_srt(cues: Sequence[dict[str, Any] | SubtitleCue]) -> str:
     """字幕 Cue 列表 → 标准 UTF-8 SubRip (.srt) 文本。"""
     blocks: list[str] = []
     for idx, cue in enumerate(cues, start=1):

@@ -127,7 +127,7 @@ class _BlockCollector(HTMLRenderer):
         super().__init__()
         self.blocks: list[dict[str, Any]] = []
 
-    def heading(self, text: str, level: int, **attrs) -> str:
+    def heading(self, text: str, level: int, **attrs: Any) -> str:
         self.blocks.append({"type": "heading", "level": level, "text": text})
         return ""
 
@@ -135,7 +135,7 @@ class _BlockCollector(HTMLRenderer):
         self.blocks.append({"type": "paragraph", "text": text})
         return ""
 
-    def list(self, text: str, ordered: bool, **attrs) -> str:
+    def list(self, text: str, ordered: bool, **attrs: Any) -> str:
         # text already contains rendered <li> items; extract plain text per item
         import re
 
@@ -152,7 +152,7 @@ class _BlockCollector(HTMLRenderer):
         self.blocks.append({"type": "code", "lang": lang, "code": code})
         return ""
 
-    def table(self, text: str, **attrs) -> str:
+    def table(self, text: str, **attrs: Any) -> str:
         # mistune passes rendered table HTML; store raw for renderer to handle
         self.blocks.append({"type": "table", "html": text})
         return ""

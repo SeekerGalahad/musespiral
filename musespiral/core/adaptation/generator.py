@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import frontmatter
 
@@ -129,7 +129,8 @@ def _source_tags(post: frontmatter.Post) -> list[str]:
     raw = post.metadata.get("tags", [])
     if isinstance(raw, str):
         raw = [raw]
-    return [str(t).strip().lstrip("#") for t in raw if str(t).strip()]
+    items = cast("list[Any]", raw)
+    return [str(t).strip().lstrip("#") for t in items if str(t).strip()]
 
 
 def _parse_topic_tags(content: str) -> list[str]:

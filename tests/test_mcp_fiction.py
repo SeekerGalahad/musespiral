@@ -115,7 +115,8 @@ def test_no_write_tools_for_ledger_domains(ws: Path) -> None:
         "hooks_save_tool", "extract_run", "adopt_proposal",
     }
     assert names & forbidden == set()
-    # 14 个工具中，书稿域 6 个全部是只读名（写入只走 Studio 动作）
+    # 16 个工具中，书稿域 6 个全部是只读名；唯一写入面是候选区两工具
+    # （D3，2026-12-06：propose_state / stage_draft 只写 state/patches/，不含真值写入）
     assert {"book_list", "book_tree", "book_read_node", "book_context", "codex_query", "hooks_list"} <= names
     # 未知工具 → INVALID_PARAMS
     from musespiral.commands.mcp.protocol import JsonRpcError

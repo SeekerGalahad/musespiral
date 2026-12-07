@@ -104,7 +104,7 @@ def render_value(value: Any, ctx: dict[str, Any], slots: dict[str, str]) -> str:
             raise ValueError(
                 f"槽位引用缺失: {value!r}（已完成步未产出槽 {key!r}）"
             )
-        return slots[key]  # type: ignore[index]
+        return slots[key]
     if isinstance(value, dict):
         return "\n\n".join(
             part for part in (render_value(v, ctx, slots) for v in value.values()) if part

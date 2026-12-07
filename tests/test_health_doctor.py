@@ -154,7 +154,7 @@ def test_healthz_in_contract_get_exact() -> None:
     assert lock is not None
     assert "/api/healthz" in lock
     assert "/api/health" in lock  # 两个面并存不混
-    assert len(lock) == 78  # Wave4 B5 61→63（citations/editorial）；Wave5 B6 63→65（xhs_deck/video/status）；TierC C0 +4（书稿树四读面）；C2 +2（codex / context）；C3 +1（beats）；C4 +4（hooks/patches/pov audit/reopen impact）；C5 +1（derive）；F3 +1（derive/file）
+    assert len(lock) == 79  # Wave4 B5 61→63（citations/editorial）；Wave5 B6 63→65（xhs_deck/video/status）；TierC C0 +4（书稿树四读面）；C2 +2（codex / context）；C3 +1（beats）；C4 +4（hooks/patches/pov audit/reopen impact）；C5 +1（derive）；F3 +1（derive/file）；拆书 +1（/api/deconstruct，2026-12-06 契约 §3.32）
 
 
 # ── ② doctor 五项预检 ─────────────────────────────────────────
