@@ -233,7 +233,15 @@ def _best_ms(fn: object, runs: int = 5) -> float:
     )
 
 
-def test_context_100ch_under_50ms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_context_100ch_under_500ms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """100 章 context 装配墙钟守门。
+
+    ⚠ 阈值判例（2026-12-11，v0.12.0 CI 红）：原阈值 50ms 在共享 CI 跑器（ubuntu）
+    实测 237ms（本地 macOS <50ms 稳定过）——本断言守的是 **O(n²) 级算法回归**
+    （真回归=秒级；同族 `test_surfacing_adds_no_extra_io_or_cost` 用的是相对差值
+    ≤8ms，50ms 绝对墙钟是本文件的离群阈值，判例=memory #29-③「先找同族既定值」）。
+    500ms=CI 实测的 2× 余量，仍可捕获任何量级回归。
+    """
     monkeypatch.setenv("MUSESPIRAL_HOME", str(tmp_path / "home"))
     import urllib.request
 
@@ -247,7 +255,7 @@ def test_context_100ch_under_50ms(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     req = context_service.SceneRequest(slug="stress100", node_id=nid)
     context_service.assemble_context(tmp_path, req, available=False)  # 预热
     best = _best_ms(lambda: context_service.assemble_context(tmp_path, req, available=False))
-    assert best < 0.05, f"100 章 context 装配 {best * 1000:.1f}ms ≥ 50ms"
+    assert best < 0.5, f"100 章 context 装配 {best * 1000:.1f}ms ≥ 500ms（疑似 O(n²) 回归）"
 
 
 def test_surfacing_adds_no_extra_io_or_cost(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
