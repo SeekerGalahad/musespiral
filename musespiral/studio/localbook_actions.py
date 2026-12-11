@@ -30,6 +30,7 @@ confirm 闸门由 server.py 全局收口；形状校验 400 在本层，业务�
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 from ..services import localbook_service
 from .security import (
@@ -160,6 +161,26 @@ def _localbook_chapter_payload(ctx: _StudioContext, query: dict[str, list[str]])
         return localbook_service.book_chapter(book_id, n)
 
 
+def _localbook_export_file_response(
+    ctx: _StudioContext, query: dict[str, list[str]]
+) -> tuple[int, str, bytes, tuple[tuple[str, str], ...]]:
+    """GET /api/book/export/file?id=<localbook_id>：已注册本地书 UTF-8 TXT 下载流。
+
+    三道门收口于 ``localbook_service.resolve_book_file``（id 白名单 + index 注册
+    核验 + 后缀/大小闸门），严禁客户端传任意路径。
+    """
+    book_id = _book_id_query(query)
+    with _http_400_on(localbook_service.LocalBookError):
+        path, title = localbook_service.resolve_book_file(book_id)
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise _HttpError(404, f"文件不可读: {exc}") from None
+    encoded = quote(f"{title}.txt", safe="")
+    disp = f'attachment; filename="book.txt"; filename*=UTF-8\'\'{encoded}'
+    return 200, "text/plain; charset=utf-8", raw, (("Content-Disposition", disp),)
+
+
 # ---- 域内读面：注册在 routing.py 的精确路由表（契约 GET+4）----
 # 不用「GET_ROUTES 字典」形态：routes 自省脚本（scripts/route_manifest.py）
 # 把 studio 下任何含 "/api/..." 键的 dict 一律当**动作面（POST）**统计，字典
@@ -185,6 +206,7 @@ __all__ = [
     "_action_localbook_remove",
     "_action_localbook_reparse",
     "_localbook_chapter_payload",
+    "_localbook_export_file_response",
     "_localbook_info_payload",
     "_localbook_list_payload",
     "_localbook_toc_payload",

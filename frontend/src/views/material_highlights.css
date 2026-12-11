@@ -1,0 +1,41 @@
+/* P2-1 文内 Highlight 懒加载 chunk 样式（浮动条 / 正文 mark / 高亮卡片）。
+   配色复用 collections 五色口径（vermilion/indigo/jade/amber/slate）。 */
+.hl-float { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
+  background: var(--bg-elev, #fff); border: 1px solid var(--border, #ddd);
+  border-radius: 999px; box-shadow: 0 2px 10px rgba(0, 0, 0, .12); z-index: 40;
+  position: sticky; top: 4px; }
+.hl-dot { width: 14px; height: 14px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 1px solid rgba(0, 0, 0, .18); }
+.hl-dot.on { outline: 2px solid var(--accent, #3b82f6); outline-offset: 1px; }
+.hl-vermilion { background: #d84315; }
+.hl-indigo { background: #3949ab; }
+.hl-jade { background: #2e7d32; }
+.hl-amber { background: #f9a825; }
+.hl-slate { background: #546e7a; }
+.hl-float-btn { font-size: 12px; padding: 2px 8px; border: 1px solid var(--border, #ddd);
+  border-radius: 999px; background: transparent; cursor: pointer; }
+.hl-float-btn:hover { background: var(--hover, rgba(0, 0, 0, .05)); }
+
+mark.hl-mark { padding: 0 1px; border-radius: 2px; background: rgba(249, 168, 37, .38); }
+mark.hl-mark.hl-vermilion { background: rgba(216, 67, 21, .26); }
+mark.hl-mark.hl-indigo { background: rgba(57, 73, 171, .24); }
+mark.hl-mark.hl-jade { background: rgba(46, 125, 50, .24); }
+mark.hl-mark.hl-slate { background: rgba(84, 110, 122, .26); }
+
+.hl-head { font-weight: 600; font-size: 13px; margin: 8px 0 4px; }
+.hl-card { border-left: 3px solid #f9a825; background: var(--bg-elev, #fff);
+  border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+.hl-card.hl-vermilion { border-left-color: #d84315; }
+.hl-card.hl-indigo { border-left-color: #3949ab; }
+.hl-card.hl-jade { border-left-color: #2e7d32; }
+.hl-card.hl-slate { border-left-color: #546e7a; }
+.hl-quote { margin: 2px 0 4px; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+.hl-note { width: 100%; box-sizing: border-box; font-size: 12px; padding: 3px 6px;
+  border: 1px dashed var(--border, #ddd); border-radius: 4px; background: transparent; }
+.hl-note:focus { border-style: solid; background: var(--bg-elev, #fff); }
+.hl-drift { display: inline-block; font-size: 11px; color: #b26a00; margin-bottom: 2px; }
+.hl-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.hl-actions button { font-size: 11px; padding: 2px 6px; border: 1px solid var(--border, #ddd);
+  border-radius: 4px; background: transparent; cursor: pointer; }
+.hl-actions button:hover { background: var(--hover, rgba(0, 0, 0, .05)); }
+.hl-actions button[data-armed="1"] { border-color: #c62828; color: #c62828; }

@@ -267,6 +267,18 @@ DIALECT_SCAN_FILES: tuple[str, ...] = (
                                      # 拆书设计 §5.1）：逐章结构抽取提示词
                                      # _PROMPT_TEMPLATE——复用 task=chapter_digest
                                      # （**不扩 TASKS 键**，模板同样受方言守门）21→22
+    "core/article_sources.py",       # Wave B-2 B2-S1（2026-12-08，正典=WaveB2 详细设计
+                                     # §3.1.1/§3.2）：绑定素材参考块 _BUNDLE_HEADER——
+                                     # 进编辑器 AI 微操作的 prompt，零模型/供应商方言
+    "services/editor_context_service.py",  # Wave B-2 B2-S1（§3.3.1）：文章语境装配
+                                     # （voice_persona + 绑定素材块 + 有界截断）——
+                                     # prompt 文本的装配点，同受方言守门
+    "services/voice_service.py",      # Wave D-1 M0（2026-12-10）：voice_distill 组装点
+                                     # 补登记。此前 TASKS 未含该键，文件也不在扫描面。
+    "services/voice_diff_service.py",  # Wave D-1 M1（2026-12-10）：差分提案模板
+    "services/attribution_service.py",  # Wave D-1 M2（2026-12-10）：归因简报模板
+    "services/materials/enrich_service.py",  # P1-2（2026-12-10）：素材预加工提示词
+                                     # 组装点（task=material_enrich；TASKS 扩键已于收口入表）
 )
 
 
@@ -537,6 +549,45 @@ CONTRACT_GET_EXACT = {
     # 设计-2026-12-06》§5.1）：拆解 run 列表 + 模板列表（?run= 回单 run 详情；
     # 纯读零 LLM，产物在 `<root>/_deconstruct/` 不属于任何书目录）。GET 78→79。
     "/api/deconstruct",
+    # 跨菜单工作流打通（2026-12-07）：素材库整书折叠聚合投影 + 已注册本地书 UTF-8 TXT 下载流。
+    # GET 79→81。
+    "/api/materials/books",
+    "/api/book/export/file",
+    # Wave B-3 B3-S1（2026-12-08，正典=musespiral-WaveB3-视觉多页图卡与媒体工作台-详细设计-
+    # 2026-12-07 §3.4.1）：讲解视频轻量物料包导出流（剪映/Premiere/DaVinci 通用 ZIP：逐卡
+    # 底图 PNG + 配音 MP3 + subtitles.srt + 分镜脚本.md + storyboard.json + unmapped.json +
+    # README-剪映导入指引.txt；默认 include_mp4=0 不打包成品视频，避免百 MB 撑爆内存）。
+    # 只读字节流，article/include_mp4 走 query——精确路由（不增动态前缀）。GET 81→82。
+    "/api/video/export",
+    # Wave D-1 M1（2026-12-10）：文风读面 + 原创度台账。GET 82→84。
+    "/api/voice",
+    "/api/provenance/report",
+    "/api/insight/attribution",
+    "/api/backup/status",
+    # Studio 2.0 Phase 1（2026-12-10，正典=《musespiral-Studio2.0-Phase1-设置重构
+    # 与流水线心流-详细设计-2026-12-10》§2.1/§2.2）：官方配方墙（4 条内置配方 +
+    # 实时插件就绪度，缺插件 ready:false 不 500）与运行前透明预检（纯读零 LLM
+    # 零落盘）。两条精确路由，注册顺序须早于 `/api/pipelines/<id>` 动态前缀
+    # 分支；POST /api/pipelines 对 {"recipes","preflight","runs"} 保留 id 拒存
+    # 400 防遮蔽。GET 86→88（POST 155 不变）。
+    "/api/pipelines/recipes",
+    "/api/pipelines/preflight",
+    # 拆书与素材架构补强 P1-2（2026-12-11）：素材预加工候选批量读（纯读 sidecar，
+    # ids 走 query ≤100）。GET 88→89（总控累积值；轨内相对 Post-D1 基线 +1）。
+    "/api/materials/enrich",
+    # 素材架构 P2-1（2026-12-11，正典=《musespiral-素材架构P2-Highlight与证据矩阵-
+    # 详细设计-2026-12-10》§1.4）：文内 Highlight 双模式只读（?id= 单素材锚定 /
+    # ?all=1 跨素材精选；POST 同路径四动作）。双态路径（同 /api/materials/collections
+    # 先例），注册顺序在 /api/materials/highlights 精确面之列。GET 89→90（总控累积值）。
+    "/api/materials/highlights",
+    # Wave E 移动端传书（2026-12-11，正典=《musespiral-WaveE-移动端传书与碎片捕获-
+    # 详细设计-2026-12-10》§3.2 作用域矩阵）：捕获窄门三读面——连通性探针 /
+    # 捕获状态（令牌掩码 + CORS 白名单，永不回显明文）/ 最近本地书 + 捕获碎片
+    # （纯读，不含正文与绝对路径）。/api/capture/config 为 GET/POST 双态（POST
+    # 写白名单走 actions._ACTION_ROUTES）。GET 90→93（总控累积值）。
+    "/api/capture/ping",
+    "/api/capture/config",
+    "/api/mobile/recent",
 }
 CONTRACT_POST_EXACT = {
     # §3.1 既有 27 条
@@ -823,6 +874,38 @@ CONTRACT_POST_EXACT = {
     "/api/deconstruct/run",
     "/api/deconstruct/template/save",
     "/api/deconstruct/discard",
+    # 跨菜单工作流打通（2026-12-07）：网络书整本导出 UTF-8 TXT（job book_export_txt，KINDS 36→37）
+    # + 流水线运行产物一键存入素材库。POST 147→149。
+    "/api/book/export_txt",
+    "/api/pipelines/runs/save-material",
+    # Wave B-2 B2-S1（2026-12-08，正典=musespiral-WaveB2-专栏与深度长文工作台-详细设计-
+    # 2026-12-07 §3.4.2）：零 LLM 实时 AI 味检测（纯本地确定性 5 维打分 + 行级命中，
+    # 永不因 AI 未配置报错）+ 素材绑定写入 frontmatter.sources（正文零改动，写前 .md.bak
+    # 版本池留档）。两条均同步瞬时零 job（KINDS 零增量）。POST 149→151。
+    "/api/article/slop-check",
+    "/api/article/bind-sources",
+    # Wave D-1 M1（2026-12-10）：文风蒸馏（样本不足不建 job）与保存。POST 151→153。
+    "/api/voice/distill",
+    "/api/voice/save",
+    "/api/insight/attribution_brief",
+    "/api/backup/run",
+    # 拆书与素材架构补强（2026-12-11）：JSONL 压缩维护（同步零 job，confirm 闸门）
+    # + 空闲预加工批次（job material_enrich，confirm 闸门）。POST 155→157。
+    "/api/materials/compact",
+    "/api/materials/enrich",
+    # 素材架构 P2-1（2026-12-11，正典=同篇 §1.4）：文内 Highlight 四动作合一
+    # （add/update/delete/promote_spark，confirm 闸门）。POST 157→158（总控累积值）。
+    "/api/materials/highlights",
+    # Wave E 移动端传书（2026-12-11，正典=《musespiral-WaveE-移动端传书与碎片捕获-
+    # 详细设计-2026-12-10》§3.2）：捕获窄门三 JSON 动作——一次性配对码换 Token /
+    # 随手灵感与剪藏（512 KiB 体量门）/ 写 CORS 白名单（仅本机回环）；另 2 条
+    # 二进制 POST（/api/localbook/upload、/api/capture/media）在 server.
+    # _BINARY_POST_ROUTES 承载。POST 158→163（总控累积值）。
+    "/api/localbook/upload",
+    "/api/capture/item",
+    "/api/capture/media",
+    "/api/capture/pair",
+    "/api/capture/config",
 }
 
 
@@ -1624,7 +1707,7 @@ def test_rule_d4_new_agent_templates_registered_in_dialect_gate() -> None:
 
     for task in (
         "agent_extract", "agent_synthesize", "tag_suggest",
-        "chapter_digest", "book_digest",
+        "chapter_digest", "book_digest", "evidence_extract",
     ):
         assert task in TASKS, f"TASKS 白名单缺新任务 {task}（prompt_tasks 派生失效）"
 

@@ -138,6 +138,9 @@ class CompositionSession:
     # ——status ∈ planted/escalated/payoff（core.composition.novel 三态）。
     # 存量 session.json 无该键 → []（零迁移零回归，from_meta 走 parse_foreshadowing）。
     foreshadowing: list[dict] = field(default_factory=list)
+    # Wave B-2 B2-S1（§3.3.4）：会话绑定的文风人设（VOICE.md 的 persona id）。
+    # 空串 = 走档案 active_persona（既有行为）；存量 session.json 无该键 → ""。
+    voice_persona: str = ""
 
     def to_meta(self) -> dict:
         """session.json 形态（draft 不入——draft.md 是真稿唯一表达）。"""
@@ -154,6 +157,7 @@ class CompositionSession:
             "novel_summary_chapters": self.novel_summary_chapters,
             "characters": list(self.characters),
             "foreshadowing": [dict(x) for x in self.foreshadowing],
+            "voice_persona": self.voice_persona,
         }
 
     @classmethod
@@ -179,6 +183,7 @@ class CompositionSession:
             novel_summary_chapters=int(meta.get("novel_summary_chapters") or 0),
             characters=[str(x) for x in (meta.get("characters") or []) if isinstance(x, str)],
             foreshadowing=_parse_foreshadowing(meta.get("foreshadowing")),
+            voice_persona=str(meta.get("voice_persona") or "").strip(),
         )
 
     def taken_ids(self) -> set[str]:

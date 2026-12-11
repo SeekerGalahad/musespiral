@@ -6,9 +6,12 @@
  * parseBookRoute / serializeBookRoute 是正典实现；经典壳 book.js 内有同语义
  * 的逐字段实现（双轨边界），由 tests/test_book_ui.py 锁住一致性。
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   BOOK_TABS,
+  fenceLineWithPov,
   needsBookFlush,
   parseBookRoute,
   serializeBookRoute,
@@ -97,3 +100,86 @@ describe('statusLabel', () => {
     expect(statusLabel('mystery')).toBe('mystery');
   });
 });
+
+describe('fenceLineWithPov（一键设防围栏回写纯变换，#7-①）', () => {
+  it('保留既有属性、置/覆盖 pov，并保持 scene.sid，可逐字段往返读回', () => {
+    const sid = 's01';
+    const line = '<!-- ms:scene s01 present="lin_wan gu_yan" title="对坐" -->';
+    const out = fenceLineWithPov(sid, line, 'lin_wan');
+    // 既有属性保留（present 值含空格 → 双引号），pov 置为新值
+    expect(out).toContain('scene s01');
+    expect(out).toContain('present="lin_wan gu_yan"');
+    expect(out).toContain('title=对坐');
+    expect(out).toContain('pov=lin_wan');
+  });
+
+  it('换视角时覆盖既有 pov（不追加第二份）', () => {
+    const line = '<!-- ms:scene s07 pov=gu_yan time="三更" -->';
+    const out = fenceLineWithPov('s07', line, 'shen_zhou');
+    expect(out).toContain('pov=shen_zhou');
+    expect(out).not.toContain('gu_yan');
+    expect(out).toContain('time=三更');
+  });
+
+  it('产物可被 parseFenceLine 读回（sid + pov 命中）', () => {
+    const out = fenceLineWithPov('s02', '<!-- ms:scene s02 -->', 'lin_wan');
+    expect(out.startsWith('<!-- ms:scene s02')).toBe(true);
+    expect(out).toContain('pov=lin_wan');
+    expect(out).toContain('ms:scene');
+  });
+});
+
+describe('Wave B-1 回归锁（P1-1 / P1-2 / P1-3 / P2-1..4）', () => {
+  const deskSrc = readFileSync(resolve(__dirname, '../src/views/book_desk.ts'), 'utf8');
+
+  it('P1-1: quickSetPov awaits saveNow() before loadContext() without scheduleSave() race', () => {
+    const m = deskSrc.match(/async function quickSetPov[\s\S]*?\n  \}/);
+    expect(m).not.toBeNull();
+    const body = m![0];
+    expect(body).not.toContain('scheduleSave(');
+    const saveIdx = body.indexOf('await saveNow()');
+    const ctxIdx = body.indexOf('loadContext()');
+    expect(saveIdx).toBeGreaterThan(-1);
+    expect(ctxIdx).toBeGreaterThan(saveIdx);
+  });
+
+  it('P1-2: openNode/scene preloads codex & hooks, loadFace(hooks) repaints tree, quickAddHook awaits hooks', () => {
+    const openM = deskSrc.match(/async function openNode[\s\S]*?\n  \}/);
+    expect(openM).not.toBeNull();
+    expect(openM![0]).toContain("loadFace('codex')");
+    expect(openM![0]).toContain("loadFace('hooks')");
+
+    const faceM = deskSrc.match(/async function loadFace[\s\S]*?\n  \}/);
+    expect(faceM).not.toBeNull();
+    expect(faceM![0]).toContain("if (tab === 'hooks') paintTree();");
+
+    const addM = deskSrc.match(/async function quickAddHook[\s\S]*?\n  \}/);
+    expect(addM).not.toBeNull();
+    const loadIdx = addM![0].indexOf("await loadFace('hooks')");
+    const idIdx = addM![0].indexOf('nextHookId(');
+    expect(loadIdx).toBeGreaterThan(-1);
+    expect(idIdx).toBeGreaterThan(loadIdx);
+  });
+
+  it('P1-3: adoptProposals refreshes props and returns { adopted, stale, proposals }', () => {
+    const adoptM = deskSrc.match(/async function adoptProposals[\s\S]*?\n  \}/);
+    expect(adoptM).not.toBeNull();
+    expect(adoptM![0]).toContain("await loadFace('props')");
+    expect(adoptM![0]).toContain('return { adopted, stale, proposals:');
+  });
+
+  it('P2-1 & P2-4: openNode resets expandPicked, tensionSpark, and deriveStale on chapter switch', () => {
+    const openM = deskSrc.match(/async function openNode[\s\S]*?\n  \}/);
+    expect(openM).not.toBeNull();
+    expect(openM![0]).toContain('expandPicked = [];');
+    expect(openM![0]).toContain('tensionSpark = null;');
+    expect(openM![0]).toContain('deriveStale = false;');
+  });
+
+  it('P2-3: SSE job.* (fiction_extract) triggers loadFace(props) even off props tab', () => {
+    const sseM = deskSrc.match(/sseOn\('job\.\*'[\s\S]*?\}\),/);
+    expect(sseM).not.toBeNull();
+    expect(sseM![0]).toContain("loadFace('props')");
+  });
+});
+

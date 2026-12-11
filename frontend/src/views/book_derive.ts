@@ -300,9 +300,28 @@ export async function mountBookDerive(opts: DeriveMountOpts): Promise<BookDerive
       });
       const { sec: sbSec, body: sbBody } = section('分镜表', [buildBtn, renderBtn]);
       if (stale()) {
-        sbSec.appendChild(
-          el('div', { className: 'bk-der-stale' }, '这一章重开过：已有衍生物已标为过期。重跑不会自动发生——重开→改正文→再定稿才能重新长出新分镜。'),
+        // B1-S4：顶部显性披露条 + 手动引导按钮（零自动计费任务——重开绝不静默触发）。
+        // 拆镜只吃定稿章（storyboard_service.build_storyboard_now 校验 locked），故未定稿时
+        // 按钮置灰并说明原因，不给一个必然 400 的动作。
+        const bar = el('div', { className: 'bk-der-stale bk-der-stale-top', role: 'status' });
+        const grow = el('div', { className: 'bk-der-stale-grow' });
+        grow.appendChild(el('strong', {}, '这一章重开过：已有衍生物已标为过期'));
+        grow.appendChild(
+          el('span', { className: 'bk-der-stale-sub' },
+            locked
+              ? '重跑不会自动发生（拆镜与出图都计费）。可以现在「仅重刷本节分镜」重读当前正文，或重开→改正文→再定稿。'
+              : '重跑不会自动发生（拆镜与出图都计费）。拆镜只吃定稿章：先改完正文→再定稿，之后可「仅重刷本节分镜」。'),
         );
+        bar.appendChild(grow);
+        const rerun = btn('仅重刷本节分镜', () => void doBuild(), {
+          disabled: !locked,
+          cls: 'btn btn-sm',
+          title: locked
+            ? '只重跑这一节的拆镜（纯文本模型，零图像费用）；不自动生成关键帧'
+            : '当前章在修改中：拆镜只吃定稿章，先定稿再回来重刷（本按钮零费用，不会出图）',
+        });
+        bar.appendChild(rerun);
+        sbSec.appendChild(bar);
       }
       if (b) {
         renderStoryboardTable(sbBody, { board: b, nodeId, slug }, { onSave: (edits) => void doSaveBoard(edits) });

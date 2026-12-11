@@ -6,7 +6,8 @@ CRUD 簇：JSONL 追加/读序合并原语（materials_path/_read_rows/_read_ind
 _append）、读面（list/deleted_ids/get/get_detail）、写面（add_material/
 add_many/delete_material/cascade_preview——幂等去重与 immutable 红线在此）
 与人物卡族（E-5：add/get/list/is_character——CRUD 复用素材面的 type=text
-载体，正典 §3.6）。
+载体，正典 §3.6）。写面统一持模块级 ``_WRITE_LOCK``（P0-3b：与 compact.py
+压缩共用，防压缩窗口丢并发追加）。
 
 分诊（triage）/查询评分（search）/上传（upload）/灵感（spark）/反哺
 （feedback）/迭代链（iterations）见各自子模块；包门面与全量符号面见
@@ -17,6 +18,7 @@ add_many/delete_material/cascade_preview——幂等去重与 immutable 红线�
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +32,12 @@ MATERIALS_DIR = "materials"
 MATERIALS_FILE = "materials.jsonl"
 # P19 星标旧存储（档A actions.py 同名文件；迁移只读不写）
 STARS_FILE = "discover_stars.json"
+
+# materials.jsonl 写盘串行化（P0-3b）：本模块写面与 compact.py 压缩共用同一把
+# 模块级锁——压缩的「读→备份→原子替换」全程持锁，窗口内并发 _append 不丢失
+# （防丢更新）。RLock：add_material 等写面在持锁临界区内复用 _append（同线程
+# 可重入，不与自身死锁）；compact 自其它线程获取时照常互斥。
+_WRITE_LOCK = threading.RLock()
 
 # 幂等比较要忽略的行级时间戳（见 _same_character_row）。目前只有 fetched_at：
 # make_material 记的抓取时刻，与卡的内容无关。名单收在这里而不是就地 pop：
@@ -60,11 +68,13 @@ def _append(row: dict[str, Any]) -> None:
 
     不复用 jsonl.append_log：它向行注入 platform 键（发布日志域标记），
     会污染 Material schema 并破坏 add_material 的整行幂等比较。
+    P0-3b：追加持 _WRITE_LOCK——与 compact 压缩互斥（防丢更新）。
     """
     path = materials_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    with _WRITE_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 # ── ARCH-5 增量索引钩子（正典 §ARCH-5 第 4 件）──────────────────────
@@ -165,18 +175,20 @@ def add_material(material: dict[str, Any]) -> dict[str, Any]:
     errors = model.validate_material(material)
     if errors:
         raise ValueError("素材行不合法: " + "; ".join(errors))
-    index, _ = _read_index()
-    existing = index.get(material["id"])
-    if existing is not None and not model.is_tombstone(existing) and existing != material:
-        raise ValueError(
-            f"素材 id 已存在且内容不同（immutable 红线——payload 落库后不改写）: {material['id']}"
-        )
-    if existing == material:
-        _notify_indexed(material["id"])  # ARCH-5：幂等重入也收敛索引（未建则建）
-        return existing
-    _append(material)
-    _notify_indexed(material["id"])
-    return material
+    with _WRITE_LOCK:  # P0-3b：读检-追加临界区（与 compact 互斥）
+        index, _ = _read_index()
+        existing = index.get(material["id"])
+        if existing is not None and not model.is_tombstone(existing) and existing != material:
+            raise ValueError(
+                f"素材 id 已存在且内容不同（immutable 红线——payload 落库后不改写）: {material['id']}"
+            )
+        if existing == material:
+            row = existing
+        else:
+            _append(material)
+            row = material
+    _notify_indexed(material["id"])  # ARCH-5：幂等重入也收敛索引（未建则建）
+    return row
 
 
 def add_many(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -217,22 +229,23 @@ def add_many(rows: list[dict[str, Any]]) -> dict[str, Any]:
             continue
         seen[rid] = row
         ordered.append(row)
-    index, deleted = _read_index()
-    pending: list[dict[str, Any]] = []
-    for row in ordered:
-        rid = row["id"]
-        if rid in deleted:
-            skipped += 1  # 墓碑：删除优先，不复活
-            continue
-        existing = index.get(rid)
-        if existing is not None:
-            if existing != row:
-                raise ValueError(f"素材 id 已存在且内容不同（immutable 红线，批量零写入）: {rid}")
-            skipped += 1
-            continue
-        pending.append(row)
-    for row in pending:
-        _append(row)
+    with _WRITE_LOCK:  # P0-3b：冲突预检-批量追加临界区（整批原子、与 compact 互斥）
+        index, deleted = _read_index()
+        pending: list[dict[str, Any]] = []
+        for row in ordered:
+            rid = row["id"]
+            if rid in deleted:
+                skipped += 1  # 墓碑：删除优先，不复活
+                continue
+            existing = index.get(rid)
+            if existing is not None:
+                if existing != row:
+                    raise ValueError(f"素材 id 已存在且内容不同（immutable 红线，批量零写入）: {rid}")
+                skipped += 1
+                continue
+            pending.append(row)
+        for row in pending:
+            _append(row)
     if pending:
         _notify_many_indexed([row["id"] for row in pending])  # ARCH-5：批量一次 embed
     return {"added": len(pending), "skipped": skipped}
@@ -244,14 +257,15 @@ def delete_material(material_id: str) -> dict[str, Any]:
     连坐清单=活跃集中引用该素材的 derived 素材（model.resolve_cascade）；
     引用者本身不删（徽章语义，非级联删除）。重复删除 → ValueError。
     """
-    index, deleted = _read_index()
-    if material_id in deleted:
-        raise ValueError(f"素材已删（墓碑在册）: {material_id!r}")
-    if material_id not in index or model.is_tombstone(index[material_id]):
-        raise ValueError(f"素材不存在: {material_id!r}")
-    active, _ = model.split_active(index)
-    cascade = model.resolve_cascade(material_id, active)
-    _append(model.make_tombstone(material_id))
+    with _WRITE_LOCK:  # P0-3b：墓碑追加临界区（与 compact 互斥）
+        index, deleted = _read_index()
+        if material_id in deleted:
+            raise ValueError(f"素材已删（墓碑在册）: {material_id!r}")
+        if material_id not in index or model.is_tombstone(index[material_id]):
+            raise ValueError(f"素材不存在: {material_id!r}")
+        active, _ = model.split_active(index)
+        cascade = model.resolve_cascade(material_id, active)
+        _append(model.make_tombstone(material_id))
     _drop_indexed(material_id)  # ARCH-5：删除清索引（本地 SQLite，Ollama 缺位照清）
     return {
         "deleted": material_id,

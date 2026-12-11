@@ -20,10 +20,12 @@ from typing import Any, Callable, Sequence
 
 from ...core.agent.interp import STATUS_DONE, run_plan
 from ...core.agent.interp import STATUS_BUDGET_STOPPED  # noqa: F401 - 经包 __all__ 再导出
+from ...core.agent.plans_builtin import PLAN_EVIDENCE_MATRIX
 from ...infra.ai import TASKS, AIError, ai_configured
 from ...infra.ai.gateway import chat_policed
 from ...jobs.store import JobStore
 from .. import sources_service
+from ..materials import matrix_plan
 from .build import build_run, step_templates
 from .store import (
     PRUNE_KEEP,
@@ -142,9 +144,17 @@ def _execute(
         run_id, plan, material_ids, status=STATUS_RUNNING, started=_now()
     )
     try:
-        result = run_plan(
-            plan, ctx, _gateway_chat_fn(run_id, chat_fn, step_templates(plan), ai_cfg), tasks=TASKS
-        )
+        if plan.get("plan") == PLAN_EVIDENCE_MATRIX:
+            # 证据矩阵专用执行路径（P2-2 设计 §2.1 步骤 2）：绕 interp 纯引擎，
+            # 经 matrix_plan 直接 chat_policed + drop_cached 完成 Map/L2/综述，
+            # 自行原子落 matrix.json；返回值与 run_plan 同形供 _finish_and_persist。
+            result = matrix_plan.execute_matrix_run(
+                run_id, plan, ctx, run_directory=directory, material_ids=list(material_ids),
+                chat_fn=chat_fn, ai_cfg=ai_cfg,
+            )
+        else:
+            run_chat_fn = _gateway_chat_fn(run_id, chat_fn, step_templates(plan), ai_cfg)
+            result = run_plan(plan, ctx, run_chat_fn, tasks=TASKS)
     except BaseException as exc:  # noqa: BLE001 - run 级兜底：终态必落
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
@@ -419,4 +429,9 @@ def read_run(run_id: str) -> dict[str, Any] | None:
     status = str(meta.get("status") or "")
     if status == STATUS_RUNNING and run_id in _interrupted_run_ids():
         status = STATUS_INTERRUPTED
-    return {**meta, "status": status, "steps": steps}
+    out = {**meta, "status": status, "steps": steps}
+    # 证据矩阵 run：附加 matrix（旧 run 无该键 → 100% 向后兼容，P2-2 §2.4）
+    matrix = _read_json(directory / matrix_plan.MATRIX_FILE)
+    if isinstance(matrix, dict):
+        out["matrix"] = matrix
+    return out

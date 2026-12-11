@@ -101,7 +101,10 @@ def codex_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str,
     if ids:
         wanted = set(ids)
         cards = [c for c in cards if c["id"] in wanted]
-    return {"ok": True, "slug": slug, "cards": cards}
+    out: dict[str, Any] = {"ok": True, "slug": slug, "cards": cards}
+    if _q(query, "matrix") == "1":
+        out["matrix"] = codex_service.plot_matrix_data(ctx.root, slug)
+    return out
 
 
 def context_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
@@ -451,13 +454,14 @@ def patches_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[st
         if node_id is not None:
             load_node(ctx.root, slug, node_id)  # 404 语义
         proposals = extract_service.list_patches(ctx.root, slug, node_id=node_id, status=status)
+        rows = extract_service.enrich_proposals(ctx.root, slug, proposals, node_id=node_id)
     except BookNotFoundError as exc:
         raise _HttpError(404, str(exc)) from None
     return {
         "ok": True,
         "slug": slug,
         "node_id": node_id,
-        "proposals": [p.to_dict() for p in proposals],
+        "proposals": rows,
     }
 
 

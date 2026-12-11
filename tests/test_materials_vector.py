@@ -1,8 +1,9 @@
-"""core/materials/vector.py 数学正确性（ARCH-5）——纯层单测，零外部依赖。
+"""core/materials/vector.py 数学正确性（ARCH-5）+ 分块正确性（P0-3a）——纯层单测，零外部依赖。
 
 覆盖：余弦的数学不变量（同向 1 / 反向 -1 / 正交 0 / 尺度不变 / 零向量 0）、
 L2 归一化（单位范数 / 方向保持 / 零向量 / 输入不改写）、top-k（降序 / 截断 /
-超库 / 空库 / 破平确定性 / 维度校验）。
+超库 / 空库 / 破平确定性 / 维度校验）、chunk_text_for_embedding（参数校验 /
+空文本 / 短文本单块 / 长文本边界优先 + overlap + 块数封顶 / 常量口径）。
 """
 
 from __future__ import annotations
@@ -14,7 +15,12 @@ import pytest
 
 from musespiral.core.materials.vector import (
     BGE_M3_DIM,
+    CHUNK_THRESHOLD_CHARS,
+    DEFAULT_CHUNK_CHARS,
+    DEFAULT_CHUNK_OVERLAP,
+    MAX_CHUNKS_PER_MATERIAL,
     VectorDimensionError,
+    chunk_text_for_embedding,
     cosine_similarity,
     normalize,
     top_k,
@@ -125,3 +131,80 @@ class TestTopK:
 def test_bge_m3_dim_constant_matches_live_probe() -> None:
     # 文档常量：2026-11-22 实测 /api/embed bge-m3 dim=1024（见 infra/embedding.py）
     assert BGE_M3_DIM == 1024
+
+
+# ── chunk_text_for_embedding（P0-3a 分块多向量）──────────────────────
+
+
+class TestChunkTextForEmbedding:
+    def _filler(self, n_chars: int) -> str:
+        """边界友好的长文填充（句末标点每 6 字一个，无词面噪声）。"""
+        unit = "这是背景句。"
+        assert n_chars % len(unit) == 0  # 调用方保证整倍数（长度精确可控）
+        return unit * (n_chars // len(unit))
+
+    def test_param_validation_raises(self) -> None:
+        text = "x" * 2000
+        with pytest.raises(ValueError, match="chunk_chars"):
+            chunk_text_for_embedding(text, chunk_chars=0)
+        with pytest.raises(ValueError, match="overlap"):
+            chunk_text_for_embedding(text, overlap=-1)
+        with pytest.raises(ValueError, match="overlap"):
+            chunk_text_for_embedding(text, chunk_chars=100, overlap=100)
+        with pytest.raises(ValueError, match="max_chunks"):
+            chunk_text_for_embedding(text, max_chunks=0)
+
+    def test_empty_and_whitespace_returns_empty(self) -> None:
+        assert chunk_text_for_embedding("") == []
+        assert chunk_text_for_embedding("   \n\t  ") == []
+
+    def test_short_text_single_chunk(self) -> None:
+        text = "短文本零分块开销"
+        assert chunk_text_for_embedding(text) == [
+            {"chunk_index": 0, "start": 0, "end": len(text), "text": text}
+        ]
+        # 阈值边界：恰好 threshold 长仍是单块
+        edge = self._filler(CHUNK_THRESHOLD_CHARS)
+        assert len(chunk_text_for_embedding(edge)) == 1
+
+    def test_long_text_chunks_cover_with_overlap_and_boundaries(self) -> None:
+        text = self._filler(6000)
+        chunks = chunk_text_for_embedding(text)
+        assert len(chunks) > 1
+        # 块字典结构
+        for c in chunks:
+            assert set(c) == {"chunk_index", "start", "end", "text"}
+            assert c["text"] == text[c["start"] : c["end"]]
+        # chunk_index 连续从 0 起
+        assert [c["chunk_index"] for c in chunks] == list(range(len(chunks)))
+        # 边界优先：非末块的切点落在句末标点上（回看窗口内必有「。」）
+        for c in chunks[:-1]:
+            assert text[c["end"] - 1] in "。！？!?."
+        # 块间重叠 = overlap（下一块起点在本块尾回 overlap 字）
+        for prev, nxt in zip(chunks, chunks[1:]):
+            assert nxt["start"] == prev["end"] - DEFAULT_CHUNK_OVERLAP
+            assert nxt["start"] < prev["end"]  # 正向重叠（保语义连续）
+        # 末块收在文末（全覆盖）
+        assert chunks[-1]["end"] == len(text)
+
+    def test_max_chunks_cap(self) -> None:
+        text = self._filler(24000)
+        chunks = chunk_text_for_embedding(text)
+        assert len(chunks) == MAX_CHUNKS_PER_MATERIAL
+        # 设计口径：12 块覆盖约 8,000-9,600 字
+        assert 8_000 <= chunks[-1]["end"] <= 9_600
+
+    def test_custom_params(self) -> None:
+        text = self._filler(1998)  # 6 的整倍数（填充单位长度）
+        chunks = chunk_text_for_embedding(
+            text, chunk_chars=100, overlap=20, max_chunks=5, threshold=500
+        )
+        assert len(chunks) == 5
+        for c in chunks:
+            assert c["end"] - c["start"] <= 100
+
+    def test_defaults_match_design(self) -> None:
+        assert CHUNK_THRESHOLD_CHARS == 1_500
+        assert DEFAULT_CHUNK_CHARS == 800
+        assert DEFAULT_CHUNK_OVERLAP == 120
+        assert MAX_CHUNKS_PER_MATERIAL == 12

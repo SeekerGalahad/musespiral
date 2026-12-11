@@ -96,6 +96,10 @@ CONTRACT_PATHS = {
     "/api/settings",
     "/api/settings/kb",
     "/api/settings/ai",
+    # Wave B-1 B1-S3（2026-12-08）：新建书稿对话框的「拆书节拍配方」下拉读
+    # GET /api/deconstruct 的 templates 列表（失败静默隐藏、不阻塞建书）；
+    # 端点本身早已在册（后端路由锁 test_architecture.CONTRACT_GET_EXACT）。
+    "/api/deconstruct",
     # /api/compose* 为第十八期 F48-F52 新增（创作台：两 GET + 五 POST 动作，M3 UI）
     "/api/compose",
     "/api/compose/session",
@@ -993,7 +997,16 @@ def test_detail_view_structure() -> None:
     # 编辑为默认 Tab：路由缺省 tab=edit、卡片入口带 tab=edit
     assert "route.params.get('tab')||'edit'" in src
     assert "'&tab=edit'" in src
-    assert "['edit','variants','checks','preview','review','versions','actions'].indexOf(tab)>=0?tab:'edit'" in src
+    # Wave B-2 BUG-B2-3：白名单补齐 editorial / multimodal（深链 #article?tab=editorial
+    # 此前静默跌回 edit）。此处锚的是「深链可落到哪些页签」，白名单只许增不许减——
+    # 既有七页签仍须在列，缺任何一个都会让对应深链失效。
+    _m = re.search(r"state\.tab=\[([^\]]*)\]\.indexOf\(tab\)", src)
+    assert _m, "壳内 article 路由缺少 ?tab= 白名单表达式"
+    _allowed = {s.strip().strip("'\"") for s in _m.group(1).split(",") if s.strip()}
+    assert {
+        "edit", "variants", "checks", "preview", "review", "versions", "actions",
+        "editorial", "multimodal",
+    } <= _allowed, f"?tab= 白名单缺口: {sorted(_allowed)}"
     assert "677px" in src
     assert "无配对笔记" in src
     for label in ("编辑", "变体", "检查", "预览", "对照", "版本历史", "操作"):
@@ -1552,7 +1565,7 @@ def test_hash_routing_is_complete() -> None:
     # P1 六视图 hash 白名单（§2.2）+ 旧名别名兼容（HALIAS）
     for h in ("#sources", "#material", "#compose", "#publish", "#insight", "#settings", "#article?path="):
         assert h in src, h
-    assert "var HALIAS={queue:'publish',dashboard:'insight',discover:'material','plugin-pipeline':'plugin-run'};" in src
+    assert "var HALIAS={queue:'publish',dashboard:'insight',discover:'material','plugin-pipeline':'plugin-run',manuscript:'book'};" in src
     # [锚预算 2026-11-26 棘轮] 本锚与 test_d3_nav_active_state_toggle 同串（其语料域 ⊆ 本测域，删重复不删检查面）。
     # [锚预算 2026-11-26 棘轮] 本锚与 test_command_palette_action_execution 同串（其语料域 ⊆ 本测域，删重复不删检查面）。
     assert "URLSearchParams" in src

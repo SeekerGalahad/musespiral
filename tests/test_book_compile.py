@@ -365,4 +365,4 @@ def test_overview_carries_preflight_compile(book: str, ctx: _StudioContext) -> N
 def test_route_fragment_and_kind_registered() -> None:
     assert set(COMPILE_ROUTES) == {"/api/book/compile"}
     assert COMPILE_ROUTES["/api/book/compile"] in studio_actions._ACTION_ROUTES.values()
-    assert "book_compile" in KINDS and len(KINDS) == 36  # C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；F3 +fiction_animatic；拆书 +fiction_deconstruct
+    assert "book_compile" in KINDS and len(KINDS) == 40  # C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；F3 +fiction_animatic；拆书 +fiction_deconstruct；跨菜单 +book_export_txt；P1-2 +material_enrich

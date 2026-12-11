@@ -216,7 +216,7 @@ def test_cli_choice_derives_from_whitelist() -> None:
     """CLI 的 --voice 选项从 VOICE_NAMES 派生（单一事实源，加声音两侧同时生效）。"""
     from musespiral.commands.tts_cmds import tts as tts_cmd
 
-    opt = next(p for p in tts_cmd.params if p.name == "voice")
+    opt = next(p for p in tts_cmd.commands["speak"].params if p.name == "voice")
     assert tuple(opt.type.choices) == VOICE_NAMES
 
 
@@ -507,7 +507,7 @@ def test_jobs_kinds_include_tts_generate() -> None:
     from musespiral.jobs.store import KINDS
 
     assert "tts_generate" in KINDS
-    assert len(KINDS) == 36  # B1 本地书籍批 +localbook_fetch；Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic；拆书 +fiction_deconstruct
+    assert len(KINDS) == 40  # B1 本地书籍批 +localbook_fetch；Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic；拆书 +fiction_deconstruct；跨菜单 +book_export_txt；P1-2 +material_enrich
     for kind in (
         "adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite",
         "fetch", "sync_stats", "compose_generate", "ingest", "clip",

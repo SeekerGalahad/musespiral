@@ -16,6 +16,8 @@
 from __future__ import annotations
 
 import ast
+import math
+import time
 from pathlib import Path
 
 import pytest
@@ -31,15 +33,38 @@ from musespiral.core.fiction.beats import (
 )
 from musespiral.core.fiction.deconstruct import (
     CONFLICT_WORDS,
+    DEFAULT_ARC_MAX_LEN,
+    DEFAULT_ARC_MIN_LEN,
+    DEFAULT_CARRY_TAIL_CHARS,
+    DEFAULT_GOLD_COUNT,
+    DEFAULT_MAP_HEAD_CHARS,
+    DEFAULT_MAP_TAIL_CHARS,
+    DEFAULT_PEAK_RATIO,
+    PAYOFF_ROLES,
     DEFAULT_TARGET_CHARS,
     HOOK_TYPES,
     TENSION_BASIS,
     TENSION_WEIGHTS,
+    TIERS,
+    ArcSpan,
+    TierTag,
+    build_carry_tail,
+    chapter_tension_score,
+    classify_chapter_tiers,
     classify_hooks,
+    compute_book_hash,
     compute_tension,
     extract_structure,
+    extract_yaml_fence,
+    fallback_arc_card,
+    fallback_map_card,
     normalize_beats,
+    parse_arc_card,
+    parse_map_card,
+    sample_chapter_head_tail,
+    segment_story_arcs,
 )
+from musespiral.infra.ai.profiles import TASKS, is_local_endpoint
 
 MODULE_PATH = (
     Path(__file__).resolve().parent.parent / "musespiral" / "core" / "fiction" / "deconstruct.py"
@@ -423,3 +448,420 @@ def test_deconstruct_imports_reference_paths_exist() -> None:
     for module in relative:
         target = _resolve_relative(MODULE_PATH.parent, module).resolve()
         assert target.is_file(), f"相对 import 目标不存在: {module} → {target}"
+
+
+# ── D-M0：四级漏斗 L2 纯函数 + L1 路由端点判定 ───────────────────────────
+
+
+def test_chapter_tension_score_matches_compute_tension_mean() -> None:
+    """单章张力分为逐段张力均值（4 位小数），空章 0.0，完全确定性。"""
+    assert chapter_tension_score("") == 0.0
+    vals = compute_tension(CHAPTER)["tension"]
+    expected = round(sum(vals) / len(vals), 4)
+    first = chapter_tension_score(CHAPTER)
+    second = chapter_tension_score(CHAPTER)
+    assert first == second == expected
+    assert 0.0 <= first <= 1.0
+
+
+def test_classify_chapter_tiers_small_books_and_validation() -> None:
+    """小书（0/1/5 章）全标 gold；非法参数抛 ValueError。"""
+    assert classify_chapter_tiers([]) == []
+    assert TIERS == ("gold", "peak", "body")
+    assert DEFAULT_GOLD_COUNT == 5
+    assert DEFAULT_PEAK_RATIO == pytest.approx(0.12)
+
+    for n in (1, 3, 5):
+        stats = [{"index": i, "tension_score": 0.1 * i} for i in range(1, n + 1)]
+        tags = classify_chapter_tiers(stats)
+        assert len(tags) == n
+        assert all(isinstance(t, TierTag) and t.tier == "gold" for t in tags)
+
+    with pytest.raises(ValueError):
+        classify_chapter_tiers([{"index": 1, "tension_score": 0.5}], gold_count=-1)
+    with pytest.raises(ValueError):
+        classify_chapter_tiers([{"index": 1, "tension_score": 0.5}], peak_ratio=-0.1)
+    with pytest.raises(ValueError):
+        classify_chapter_tiers([{"index": 1, "tension_score": 0.5}], peak_ratio=1.1)
+
+
+def test_classify_chapter_tiers_peak_selection_and_tiebreak() -> None:
+    """前 5 章 gold，其余按 (-tension_score, index) 取 Top peak_ratio，支持 mean 兜底。"""
+    # 10 章，peak_k = max(1, round(10 * 0.12)) = 1；第 7、8 章并列最高，取较小章号 7
+    stats = [
+        {"index": 1, "mean": 0.9},
+        {"index": 2, "mean": 0.8},
+        {"index": 3, "mean": 0.7},
+        {"index": 4, "mean": 0.6},
+        {"index": 5, "mean": 0.5},
+        {"index": 6, "mean": 0.2},
+        {"index": 7, "mean": 0.85},
+        {"index": 8, "mean": 0.85},
+        {"index": 9, "mean": 0.1},
+        {"index": 10, "mean": 0.3},
+    ]
+    tags = classify_chapter_tiers(stats)
+    assert [t.index for t in tags] == list(range(1, 11))
+    assert [t.tier for t in tags[:5]] == ["gold"] * 5
+    assert [t.index for t in tags if t.tier == "peak"] == [7]
+    assert [t.index for t in tags if t.tier == "body"] == [6, 8, 9, 10]
+
+    # peak_ratio == 0.0 → 无 peak
+    zero_peak = classify_chapter_tiers(stats, peak_ratio=0.0)
+    assert [t.tier for t in zero_peak] == ["gold"] * 5 + ["body"] * 5
+
+
+def test_segment_story_arcs_small_and_narrow_band_edges() -> None:
+    """0 章空；<=25 章单单元；26..29 窄带均衡二分；非法界抛 ValueError。"""
+    assert DEFAULT_ARC_MIN_LEN == 15
+    assert DEFAULT_ARC_MAX_LEN == 25
+    assert segment_story_arcs([]) == []
+
+    with pytest.raises(ValueError):
+        segment_story_arcs([0.5], min_len=0, max_len=10)
+    with pytest.raises(ValueError):
+        segment_story_arcs([0.5], min_len=20, max_len=15)
+
+    for n in (1, 5, 10, 14, 15, 25):
+        curve = [0.2 + 0.01 * i for i in range(n)]
+        arcs = segment_story_arcs(curve)
+        assert len(arcs) == 1
+        assert isinstance(arcs[0], ArcSpan)
+        assert arcs[0].arc_index == 1
+        assert arcs[0].start_chapter == 1
+        assert arcs[0].end_chapter == n
+        assert len(arcs[0].chapter_indices) == n
+
+    # N = 28（max_len < N < 2 * min_len）→ 均衡二分 [14, 14]
+    arcs_28 = segment_story_arcs([0.5] * 28)
+    assert [len(a.chapter_indices) for a in arcs_28] == [14, 14]
+    assert arcs_28[0].start_chapter == 1 and arcs_28[0].end_chapter == 14
+    assert arcs_28[1].start_chapter == 15 and arcs_28[1].end_chapter == 28
+
+
+def test_segment_story_arcs_valley_and_partition_guarantee() -> None:
+    """谷底切分选中最低张力章后断开；N=52 即使 25 章为谷底也保证全段落于 [15, 25]。"""
+    # 40 章：第 18 章（index 18, 0-based 17）为明显谷底，切点应在 18 后（[1..18], [19..40]）
+    curve = [0.6] * 40
+    curve[17] = 0.05  # 第 18 章张力最低
+    curve[5] = 0.95  # 第 6 章为第 1 单元峰值
+    curve[29] = 0.92  # 第 30 章为第 2 单元峰值
+    arcs = segment_story_arcs(curve)
+    assert len(arcs) == 2
+    assert arcs[0].start_chapter == 1 and arcs[0].end_chapter == 18
+    assert arcs[0].peak_chapter == 6
+    assert arcs[1].start_chapter == 19 and arcs[1].end_chapter == 40
+    assert arcs[1].peak_chapter == 30
+
+    # N=52 极端情形：若盲选第 25 章切点会留 27 章落入死区；算法必须守住每段 [15, 25]
+    tricky = [0.5] * 52
+    tricky[24] = 0.01  # 第 25 章极低谷
+    arcs_52 = segment_story_arcs(tricky)
+    assert all(15 <= len(a.chapter_indices) <= 25 for a in arcs_52)
+    assert [idx for a in arcs_52 for idx in a.chapter_indices] == list(range(1, 53))
+
+    # 支持映射输入 + peak_chapter 并列取较小章号
+    mapped = [{"index": i, "tension_score": 0.8 if i in (3, 7) else 0.2} for i in range(1, 11)]
+    arcs_mapped = segment_story_arcs(mapped)
+    assert len(arcs_mapped) == 1
+    assert arcs_mapped[0].peak_chapter == 3
+
+
+def test_thousand_chapter_tiers_and_arcs_benchmark_under_20ms() -> None:
+    """D-M0 验收硬指标：1,000 章分层 + 单元切分总耗时 < 20ms，全段严格落于 [15, 25]。"""
+    curve = [round(0.5 + 0.4 * math.sin(i * 0.31), 4) for i in range(1000)]
+    stats = [{"index": i + 1, "tension_score": score} for i, score in enumerate(curve)]
+
+    t0 = time.perf_counter()
+    tiers_1 = classify_chapter_tiers(stats)
+    arcs_1 = segment_story_arcs(stats)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+    tiers_2 = classify_chapter_tiers(stats)
+    arcs_2 = segment_story_arcs(stats)
+
+    assert tiers_1 == tiers_2
+    assert arcs_1 == arcs_2
+    assert elapsed_ms < 20.0, f"1000 章耗时 {elapsed_ms:.2f}ms 超过 20ms 红线"
+    assert sum(1 for t in tiers_1 if t.tier == "gold") == 5
+    assert sum(1 for t in tiers_1 if t.tier == "peak") == 120
+    assert sum(1 for t in tiers_1 if t.tier == "body") == 875
+    assert all(15 <= len(a.chapter_indices) <= 25 for a in arcs_1)
+    assert [idx for a in arcs_1 for idx in a.chapter_indices] == list(range(1, 1001))
+
+
+def test_extract_yaml_fence_and_map_card_parsing() -> None:
+    """YAML 围栏提取 + parse_map_card 宽容归一化与异常拒绝。"""
+    fenced = (
+        "以下是单章事实卡：\n"
+        "```yaml\n"
+        "summary: 大殿退婚，主角触发玉佩异变。\n"
+        "characters: 林默、苏婉，林默\n"
+        "conflict_type: 当众羞辱-隐忍反击\n"
+        "end_hook: 玉佩传出神秘声音。\n"
+        "```\n"
+        "完。"
+    )
+    assert extract_yaml_fence(fenced).startswith("summary:")
+    assert extract_yaml_fence("```\na: 1\n```") == "a: 1"
+    assert extract_yaml_fence("  a: 1  ") == "a: 1"
+
+    card = parse_map_card(
+        fenced,
+        chapter_index=1,
+        title="第一章 退婚风波",
+        tier="gold",
+        tension_score=0.82345,
+        source_sha256="sha256:abc",
+    )
+    assert card["chapter_index"] == 1
+    assert card["tier"] == "gold"
+    assert card["tension_score"] == 0.8235
+    assert card["characters"] == ["林默", "苏婉"]
+    assert card["degraded"] is False
+
+    for bad in ("", "not: [valid: yaml", "- just a list", "characters: [a]"):
+        with pytest.raises(ValueError):
+            parse_map_card(
+                bad,
+                chapter_index=1,
+                title="t",
+                tier="body",
+                tension_score=0.1,
+                source_sha256="sha256:x",
+            )
+
+
+def test_fallback_map_card_never_quotes_original_sentences() -> None:
+    """降级占位卡标记 degraded=True，仅含统计摘要，不摘抄原文句子。"""
+    unique_phrase = "绝密暗号紫金葫芦九十九号"
+    text = f"她看着{unique_phrase}。\n「你到底为什么藏着它？」\n杀意逼近，刀锋出鞘。"
+    card = fallback_map_card(
+        text,
+        chapter_index=3,
+        title="第三章",
+        tier="peak",
+        tension_score=0.77,
+        source_sha256="sha256:def",
+    )
+    assert card["degraded"] is True
+    assert card["characters"] == []
+    assert unique_phrase not in str(card)
+    assert "共3段" in card["summary"]
+
+
+def test_build_carry_tail_formats_and_truncates() -> None:
+    """carry_tail 空态返空串；正常拼装三段；超限硬截断 <= max_chars。"""
+    assert DEFAULT_CARRY_TAIL_CHARS == 300
+    assert build_carry_tail(None) == ""
+    assert build_carry_tail({}) == ""
+
+    normal = build_carry_tail(
+        {
+            "characters": ["林默", "苏婉"],
+            "summary": "大殿退婚立下三年之约。",
+            "end_hook": "残玉发光。",
+        }
+    )
+    assert "林默、苏婉" in normal
+    assert "大殿退婚" in normal
+    assert "残玉发光" in normal
+    assert len(normal) <= DEFAULT_CARRY_TAIL_CHARS
+
+    huge = build_carry_tail({"summary": "甲" * 600, "end_hook": "乙" * 200}, max_chars=80)
+    assert len(huge) <= 80
+    assert huge.endswith("…")
+
+
+def test_parse_arc_card_and_fallback_arc_card() -> None:
+    """Stage 2 单元卡解析与降级占位。"""
+    arc = ArcSpan(
+        arc_index=2,
+        start_chapter=16,
+        end_chapter=35,
+        chapter_indices=tuple(range(16, 36)),
+        mean_tension=0.4567,
+        peak_chapter=32,
+    )
+    raw = (
+        "```yaml\n"
+        "arc_title: 宗门大比\n"
+        "core_conflict: 内门打压与反击\n"
+        "payoff_type: 打脸逆袭\n"
+        "progression_summary: 主角连胜三场晋级核心弟子。\n"
+        "key_characters: [林默, 苏婉, 林默]\n"
+        "```"
+    )
+    card = parse_arc_card(raw, arc=arc, arc_sha256="sha256:arc2")
+    assert card["arc_index"] == 2
+    assert card["chapter_count"] == 20
+    assert card["key_characters"] == ["林默", "苏婉"]
+    assert card["degraded"] is False
+
+    with pytest.raises(ValueError):
+        parse_arc_card("arc_title: 无摘要", arc=arc, arc_sha256="sha256:arc2")
+
+    fb = fallback_arc_card(
+        [
+            {"characters": ["林默"], "conflict_type": "试炼", "summary": "开局受阻。"},
+            {"characters": ["苏婉", "林默"], "conflict_type": "反杀", "summary": "终局胜出。"},
+        ],
+        arc=arc,
+        arc_sha256="sha256:arc2",
+    )
+    assert fb["degraded"] is True
+    assert fb["key_characters"] == ["林默", "苏婉"]
+    assert "第16-35章" in fb["progression_summary"]
+
+
+def test_compute_book_hash_is_deterministic_and_distinct() -> None:
+    """book_hash 为 16 位十六进制，同源一致，异源区分。"""
+    h1 = compute_book_hash({"kind": "local", "book_id": "novel-001"})
+    h2 = compute_book_hash({"kind": "local", "book_id": "novel-001"})
+    h3 = compute_book_hash({"kind": "local", "book_id": "novel-002"})
+    h4 = compute_book_hash(
+        {"kind": "bookengine", "sourceUrl": "https://s.example", "bookUrl": "https://s.example/b/1"}
+    )
+    assert h1 == h2
+    assert len(h1) == 16 and all(c in "0123456789abcdef" for c in h1)
+    assert len({h1, h3, h4}) == 3
+
+
+def test_sample_chapter_head_tail_preserves_end_hook() -> None:
+    """P0-1：7,000 字大章保首尾且 <= 4,000；短章原样；非法预算抛 ValueError。"""
+    head = "开篇钩子：" + "甲" * 3_000
+    body = "中段正文：" + "乙" * 2_000
+    tail = "丙" * 1_500 + "\n章末高潮钩子：秘宝深处传来低语。" + "丁" * 20
+    text = head + "\n\n" + body + "\n\n" + tail
+    assert len(text) > 4_000  # 长章（>4,000）才触发采样
+
+    sampled = sample_chapter_head_tail(text)
+    assert len(sampled) <= 4_000
+    assert sampled.startswith("开篇钩子")
+    assert "章末高潮钩子" in sampled
+    assert "字省略" in sampled
+    assert sampled.count("乙") < 100  # 中段确被省略（尾采样不含中段正文标记段）
+
+    short = "短章正文。" * 10
+    assert sample_chapter_head_tail(short) == short
+    exact = "字" * 4_000
+    assert sample_chapter_head_tail(exact) == exact
+
+    assert DEFAULT_MAP_HEAD_CHARS == 2_600 and DEFAULT_MAP_TAIL_CHARS == 1_400
+    for kwargs in (
+        {"head_chars": 0},
+        {"tail_chars": -1},
+        {"head_chars": 3_000, "tail_chars": 2_000},
+    ):
+        with pytest.raises(ValueError):
+            sample_chapter_head_tail(text, **kwargs)
+
+
+def test_map_card_backward_compat_and_new_fields() -> None:
+    """P0-2：旧 YAML 无三字段 → 默认值平滑补齐；新字段宽容归一（角色回退/布尔解析）。"""
+    old = (
+        "```yaml\n"
+        "summary: 大殿退婚，主角触发玉佩异变。\n"
+        "characters: [林默]\n"
+        "conflict_type: 当众羞辱-隐忍反击\n"
+        "end_hook: 玉佩传出神秘声音。\n"
+        "```"
+    )
+    card = parse_map_card(old, chapter_index=1, title="第一章", tier="gold",
+                          tension_score=0.8, source_sha256="sha256:a")
+    assert card["value_shift"] == ""
+    assert card["payoff_or_setup"] == "transition"
+    assert card["arc_shift"] is False
+
+    new = (
+        "```yaml\n"
+        "summary: 主角当众认输却暗中破局。\n"
+        "value_shift: 地位由受辱转为掌控全局\n"
+        "payoff_or_setup: Payoff\n"
+        "arc_shift: 是\n"
+        "```"
+    )
+    card2 = parse_map_card(new, chapter_index=2, title="第二章", tier="body",
+                           tension_score=0.5, source_sha256="sha256:b")
+    assert card2["value_shift"] == "地位由受辱转为掌控全局"
+    assert card2["payoff_or_setup"] == "payoff"
+    assert card2["arc_shift"] is True
+    assert PAYOFF_ROLES == ("setup", "escalate", "payoff", "transition")
+
+    bad_role = new.replace("Payoff", "乱写的节奏")
+    card3 = parse_map_card(bad_role, chapter_index=3, title="第三章", tier="body",
+                           tension_score=0.5, source_sha256="sha256:c")
+    assert card3["payoff_or_setup"] == "transition"
+
+    fb = fallback_map_card("一段正文。\n", chapter_index=1, title="t", tier="body",
+                           tension_score=0.1, source_sha256="sha256:d")
+    assert fb["value_shift"] == "" and fb["payoff_or_setup"] == "transition"
+    assert fb["arc_shift"] is False
+
+
+def test_build_carry_tail_preserves_hook_over_summary() -> None:
+    """P0-2：carry_tail 拼装顺序含价值翻转；超限截断摘要保钩子（<= max_chars）。"""
+    card = {
+        "characters": ["林默"],
+        "value_shift": "由受辱转为掌控",
+        "end_hook": "秘宝传出低语",
+        "summary": "甲" * 400,
+    }
+    tail = build_carry_tail(card)  # 默认 300
+    assert "价值翻转: 由受辱转为掌控" in tail
+    assert "秘宝传出低语" in tail
+    assert len(tail) <= 300
+    assert tail.endswith("…")
+
+    tight = build_carry_tail(
+        {"value_shift": "翻转点", "end_hook": "钩子落点", "summary": "乙" * 300},
+        max_chars=60,
+    )
+    assert len(tight) <= 60
+    assert "翻转点" in tight and "钩子落点" in tight
+
+
+def test_segment_story_arcs_prefers_arc_shift_within_bounds() -> None:
+    """P0-2：arc_shifts 等长校验；全 False 与 None 逐元素一致；标记优先且区间守恒。"""
+    curve = [0.6] * 40
+    base = segment_story_arcs(curve)
+    assert segment_story_arcs(curve, arc_shifts=[False] * 40) == base
+
+    with pytest.raises(ValueError):
+        segment_story_arcs(curve, arc_shifts=[True] * 39)
+
+    # 第 20 章（下标 19）为张力中平点但带 arc_shift：-0.35 后应胜过第 18 章谷底。
+    shifted = list(curve)
+    shifted[17] = 0.4  # 纯谷底在第 18 章
+    shifts = [False] * 40
+    shifts[19] = True  # 第 20 章副本切换
+    arcs = segment_story_arcs(shifted, arc_shifts=shifts)
+    assert arcs[0].end_chapter == 20
+    assert all(15 <= len(a.chapter_indices) <= 25 for a in arcs)
+
+    # 1,000 章 benchmark：带 arc_shifts 仍 < 20ms、每段严格 [15, 25]、无缺漏。
+    big = [round(0.5 + 0.4 * math.sin(i * 0.31), 4) for i in range(1000)]
+    big_shifts = [i % 97 == 0 for i in range(len(big))]
+    t0 = time.perf_counter()
+    big_arcs = segment_story_arcs(big, arc_shifts=big_shifts)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert elapsed_ms < 20.0, f"带 arc_shifts 1000 章耗时 {elapsed_ms:.2f}ms 超限"
+    assert all(15 <= len(a.chapter_indices) <= 25 for a in big_arcs)
+    assert [idx for a in big_arcs for idx in a.chapter_indices] == list(range(1, 1001))
+
+
+def test_profiles_funnel_tasks_and_is_local_endpoint() -> None:
+    """L1 新增三拆书任务键与本地回环端点判定。"""
+    assert {
+        "fiction_deconstruct_map",
+        "fiction_deconstruct_arc",
+        "fiction_deconstruct_reduce",
+    } <= set(TASKS)
+    assert is_local_endpoint({"base_url": "http://127.0.0.1:11434/v1"}) is True
+    assert is_local_endpoint({"base_url": "http://localhost:11434/v1"}) is True
+    assert is_local_endpoint({"base_url": "http://[::1]:11434/v1"}) is True
+    assert is_local_endpoint({"base_url": "http://0.0.0.0:8000/v1"}) is True
+    assert is_local_endpoint({"base_url": "https://api.example.com/v1"}) is False
+    assert is_local_endpoint({"base_url": ""}) is False
+    assert is_local_endpoint({}) is False
+    assert is_local_endpoint(None) is False

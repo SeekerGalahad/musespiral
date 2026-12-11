@@ -1,0 +1,26 @@
+/* P2-2 多源证据对比矩阵弹层（懒加载 chunk 样式，随 evidence_matrix_modal.js 注入，首屏 0 B）。 */
+.mx-config { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.mx-mat { font-size: 13px; color: var(--fg, #d8dee9); }
+.mx-mats { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow: auto; }
+.mx-topic, .mx-cols { padding: 6px 8px; border: 1px solid var(--border, #3b4252); border-radius: 6px; background: transparent; color: inherit; }
+.mx-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.mx-preset { border: 1px solid var(--border, #3b4252); border-radius: 999px; padding: 3px 10px; cursor: pointer; background: transparent; color: inherit; }
+.mx-summary { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.mx-submit { align-self: flex-start; padding: 6px 14px; border-radius: 6px; cursor: pointer; border: 1px solid var(--accent, #5e81ac); background: var(--accent, #5e81ac); color: #fff; }
+.mx-submit:disabled { opacity: .55; cursor: default; }
+.mx-review { padding: 8px 12px; }
+.mx-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.mx-table th, .mx-table td { border: 1px solid var(--border, #3b4252); padding: 6px 8px; text-align: left; vertical-align: top; }
+.mx-cell { cursor: default; }
+.mx-cell.mx-ok { background: rgba(122, 190, 122, .10); }
+.mx-cell.mx-warn { background: rgba(214, 178, 78, .12); }
+.mx-cell.mx-err { background: rgba(191, 97, 106, .12); }
+.mx-badge { font-size: 11px; opacity: .85; }
+.mx-claim { margin-top: 4px; }
+.mx-quote { margin-top: 6px; padding: 6px 8px; border-left: 3px solid var(--accent, #5e81ac); font-size: 12px; opacity: .85; }
+.mx-stats { margin-top: 10px; font-size: 12px; opacity: .8; }
+.mx-summary-md { margin-top: 10px; font-size: 13px; white-space: pre-wrap; }
+.mx-adopt { display: flex; gap: 8px; margin-top: 12px; }
+.mx-adopt-btn { padding: 6px 12px; border-radius: 6px; cursor: pointer; border: 1px solid var(--border, #3b4252); background: transparent; color: inherit; }
+.mx-adopt-btn:disabled { opacity: .5; cursor: default; }
+.mx-empty { opacity: .7; }

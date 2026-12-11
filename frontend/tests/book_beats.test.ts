@@ -21,6 +21,8 @@ import {
   contextTail,
   contractReport,
   countCharsStrip,
+  expandBidSet,
+  expandingBeats,
   findAnchorLine,
   ghostTitle,
   insertLineAfterAnchor,
@@ -66,6 +68,22 @@ describe('beatChip（节拍步进条状态）', () => {
     expect(beatChip(beat({ status: 'drafting', binding: 'empty' }))).toEqual({ state: 'drafting', label: '起草中' });
     expect(beatChip(beat({ status: 'todo', binding: 'empty' }))).toEqual({ state: 'todo', label: '待写' });
     expect(beatChip(beat({ status: 'dropped', binding: 'unbound' }))).toEqual({ state: 'dropped', label: '弃用' });
+  });
+});
+
+describe('P2-2 多拍扩写进行态匹配（expandBidSet / expandingBeats）', () => {
+  const all = [beat({ id: 'b01', title: '开场' }), beat({ id: 'b02', title: '冲突' }), beat({ id: 'b03', title: '收尾' })];
+
+  it('matches both single-beat and comma-joined multi-beat expandBid', () => {
+    expect([...expandBidSet('b01')]).toEqual(['b01']);
+    expect([...expandBidSet('b01,b02')]).toEqual(['b01', 'b02']);
+    expect(expandingBeats(all, 'b01', true).map((b) => b.id)).toEqual(['b01']);
+    expect(expandingBeats(all, 'b01,b02', true).map((b) => b.id)).toEqual(['b01', 'b02']);
+  });
+
+  it('returns empty when busyExpand is false or expandBid is empty', () => {
+    expect(expandingBeats(all, 'b01,b02', false)).toEqual([]);
+    expect(expandingBeats(all, '', true)).toEqual([]);
   });
 });
 

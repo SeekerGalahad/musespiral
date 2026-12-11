@@ -82,7 +82,14 @@ from .book_compile_actions import ROUTES as _BOOK_COMPILE_ROUTES  # Tier C C1 �
 from .fiction_actions import ROUTES as _FICTION_ROUTES  # Tier C C2/C3/C4 小说能力包（契约 §3.30）
 from .derive_actions import ROUTES as _DERIVE_ROUTES  # Tier C C5 IP 衍生（契约 §3.31）
 from .deconstruct_actions import ROUTES as _DECONSTRUCT_ROUTES  # 拆书实验室（契约 §3.32）
+from .voice_actions import ROUTES as _VOICE_ROUTES  # Wave D-1 M1：文风蒸馏与保存
+from .insight_actions import ROUTES as _INSIGHT_ROUTES  # Wave D-1 M2：归因简报
+from .backup_actions import ROUTES as _BACKUP_ROUTES  # Wave D-1 M2：Git 灾备
 from .plugin_actions import ROUTES as _PLUGIN_ROUTES  # PL-3 接驳批（复核修复 2026-11-20）
+from .enrich_actions import ROUTES as _MATERIALS_ENRICH_ROUTES  # P1-2：预加工批次（job material_enrich）
+from .materials_compact_actions import ROUTES as _MATERIALS_COMPACT_ROUTES  # P0-3b：JSONL 压缩（同步零 job）
+from .highlights_actions import ROUTES as _HIGHLIGHTS_ROUTES  # P2-1：文内 Highlight 四动作（confirm 闸门）
+from .capture_actions import ROUTES as _CAPTURE_ROUTES  # Wave E E-S2：捕获窄门三 JSON 动作
 from .security import _StudioContext
 
 _ACTION_ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = {
@@ -124,4 +131,26 @@ _ACTION_ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, A
     # beats/<node>.yaml 同 schema）/ discard 共 4 条，执行体在
     # deconstruct_actions.py。本表 139→143（+ 二进制旁路 1 + 动态段 3 = POST 147）。
     **_DECONSTRUCT_ROUTES,
+    # Wave D-1 M1（2026-12-10）：文风蒸馏（样本不足不建 job）与保存。POST 151→153。
+    **_VOICE_ROUTES,
+    # Wave D-1 M2（2026-12-10）：归因简报与 Git 灾备。POST 153→155。
+    **_INSIGHT_ROUTES,
+    **_BACKUP_ROUTES,
+    # 拆书与素材架构补强（2026-12-11）：压缩维护（POST /api/materials/compact，
+    # 同步零 job）+ 空闲预加工（POST /api/materials/enrich，job material_enrich）。
+    # POST 155→157。
+    **_MATERIALS_COMPACT_ROUTES,
+    **_MATERIALS_ENRICH_ROUTES,
+    # 素材架构 P2-1（2026-12-11，正典=《musespiral-素材架构P2-Highlight与证据矩阵-
+    # 详细设计-2026-12-10》§1.4）：POST /api/materials/highlights 四动作合一
+    # （add/update/delete/promote_spark，confirm 闸门），执行体在 highlights_actions.py。
+    # POST 157→158。
+    **_HIGHLIGHTS_ROUTES,
+    # Wave E 移动端传书（2026-12-11，正典=《musespiral-WaveE-移动端传书与碎片捕获-
+    # 详细设计-2026-12-10》§3.2）：捕获窄门三 JSON 动作——一次性配对码换 Token
+    # （/api/capture/pair）/ 随手灵感与剪藏（/api/capture/item，512 KiB 体量门）/
+    # 写 CORS 白名单（/api/capture/config，仅本机回环）。执行体在 capture_actions.py；
+    # 另 2 条二进制 POST（/api/localbook/upload、/api/capture/media）走
+    # server._BINARY_POST_ROUTES 旁路。POST 158→163。
+    **_CAPTURE_ROUTES,
 }

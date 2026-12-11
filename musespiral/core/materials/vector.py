@@ -22,11 +22,27 @@ sqlite3（materials 包加严纪律，见包 __init__，架构门规则 3 之上
 from __future__ import annotations
 
 import math
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 # bge-m3 经 Ollama 输出的维度（2026-11-22 实测 /api/embed dim=1024）。
 # 仅作文档常量：本层不强制——dim 由调用方的向量自带，校验按实际长度做。
 BGE_M3_DIM = 1024
+
+# ── 分块多向量索引（P0-3a，正典=拆书与素材架构补强详细设计 §3.2 B1）──────
+# 长素材不再整篇单向量：超阈值文本切成多块分别嵌（块间 overlap 保语义
+# 连续），检索侧对同素材全部块做 max-pooling。参数口径：
+#   - 阈值 1,500 字：以内零分块开销（单块直嵌，短素材行为不变）；
+#   - 块长 800 / 重叠 120：块级步进 680，12 块封顶覆盖约 8,000-9,600 字。
+CHUNK_THRESHOLD_CHARS: int = 1_500
+DEFAULT_CHUNK_CHARS: int = 800
+DEFAULT_CHUNK_OVERLAP: int = 120
+MAX_CHUNKS_PER_MATERIAL: int = 12
+
+# 切块边界字符：段落/行分隔由 "\n" 识别，句末标点含中英问叹句号形态。
+_SENTENCE_END_CHARS = "。！？!?."
+# 从目标切点回看边界 search 的窗口比例（1/3 块长）——窗口内找不到任何
+# 边界才硬切（防回看过深把块切得过碎）。
+_BOUNDARY_WINDOW_DIV = 3
 
 
 class VectorDimensionError(ValueError):
@@ -85,3 +101,80 @@ def top_k(
     if k <= 0:
         return []
     return scored[:k]
+
+
+# ── 长文本分块（P0-3a）──────────────────────────────────────────────
+
+
+def _boundary_cut(text: str, low: int, target: int) -> int:
+    """在 (low, target] 内从后向前找优先级边界，返回块尾（排他索引）。
+
+    优先级：段落边界（"\n\n"）→ 行边界（"\n"）→ 句末标点；窗口内
+    （约 chunk_chars/3 回看）一个都找不到时回 target（硬切）。切点处
+    边界字符归前块（块尾以完整句/行结束，下一块从边界后起）。
+    """
+    hi = min(target, len(text))
+    window_low = max(low, hi - max(1, (hi - low) // _BOUNDARY_WINDOW_DIV))
+    for i in range(hi - 1, window_low, -1):
+        if text[i] == "\n" and i > 0 and text[i - 1] == "\n":
+            return i + 1
+    for i in range(hi - 1, window_low, -1):
+        if text[i] == "\n":
+            return i + 1
+    for i in range(hi - 1, window_low, -1):
+        if text[i] in _SENTENCE_END_CHARS:
+            return i + 1
+    return target
+
+
+def chunk_text_for_embedding(
+    text: str,
+    *,
+    threshold: int = CHUNK_THRESHOLD_CHARS,
+    chunk_chars: int = DEFAULT_CHUNK_CHARS,
+    overlap: int = DEFAULT_CHUNK_OVERLAP,
+    max_chunks: int = MAX_CHUNKS_PER_MATERIAL,
+) -> list[dict[str, Any]]:
+    """长文本 → 嵌入用分块清单（纯函数，零 I/O）。
+
+    返回 ``[{"chunk_index", "start", "end", "text"}]``（start/end 为原文
+    偏移，供索引侧落 char_start/char_end 与 P2 溯源）：
+      - 空串/全空白 → []（零向量无语义，调用方跳过嵌入）；
+      - 短文本（len <= threshold）→ 单块原样（零额外嵌入开销）；
+      - 长文本 → 贪心窗口推进：目标块长 chunk_chars，相邻块保留 overlap
+        字重叠（块尾边界优先段落→行→句末），最多 max_chunks 块。
+
+    参数校验：chunk_chars<=0 / overlap<0 / overlap>=chunk_chars /
+    max_chunks<=0 → ValueError。
+    """
+    if chunk_chars <= 0:
+        raise ValueError(f"chunk_chars 必须为正: {chunk_chars}")
+    if overlap < 0:
+        raise ValueError(f"overlap 不能为负: {overlap}")
+    if overlap >= chunk_chars:
+        raise ValueError(f"overlap 必须小于 chunk_chars: {overlap} >= {chunk_chars}")
+    if max_chunks <= 0:
+        raise ValueError(f"max_chunks 必须为正: {max_chunks}")
+    if not text.strip():
+        return []
+    n = len(text)
+    if n <= threshold:
+        return [{"chunk_index": 0, "start": 0, "end": n, "text": text}]
+    chunks: list[dict[str, Any]] = []
+    start = 0
+    while start < n and len(chunks) < max_chunks:
+        if n - start <= chunk_chars:
+            end = n
+        else:
+            end = _boundary_cut(text, start, start + chunk_chars)
+        piece = text[start:end]
+        if piece.strip():
+            chunks.append(
+                {"chunk_index": len(chunks), "start": start, "end": end, "text": piece}
+            )
+        if end >= n:
+            break
+        # 块间重叠：下一块从本块尾回 overlap 字起（保语义连续）；至少
+        # 前进 1 字防零进展（块长 <= overlap 的退化参数下不挂死）。
+        start = max(end - overlap, start + 1)
+    return chunks

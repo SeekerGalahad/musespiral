@@ -262,7 +262,7 @@ def test_create_requires_confirm_and_validates_slug(ctx: _StudioContext) -> None
     assert out["ok"] is True and out["slug"] == "newbook"
     with pytest.raises(_HttpError) as dup:
         _action_book_create(ctx, {"confirm": True, "slug": "newbook", "title": "重名"})
-    assert dup.value.code == 400
+    assert dup.value.code == 409  # 同名书稿 = 资源冲突（B1 设计 §3.4）
 
 
 def test_update_book_merges_patch(ctx: _StudioContext, slug: str) -> None:

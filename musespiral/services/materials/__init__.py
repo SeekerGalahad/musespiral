@@ -9,7 +9,9 @@ spark（灵感速记）/ feedback（文章反哺三路径/内部源刷新）/ it
 （打磨版本链读面——自 refine_service 迁入，链写面 adopt 仍在 refine）。
 
 本 ``__init__`` 是包门面：re-export 拆分前 materials_service 全量符号
-（含下划线私有名——测试与 studio 调用面零改动，``__all__`` 锁定 85 名）；
+（含下划线私有名——测试与 studio 调用面零改动；``__all__`` 现 87 名——
+历史口径 85 已漂移 +1（annotations），P0-3b 起新增 compact_materials
+随门面导出）；
 旧路径 ``services/materials_service.py`` 保留为兼容层再转发本包。运行期
 注入缝 ``_chat_policed``（distill 的 AI 入口）由兼容门面 ``__setattr__``
 同步转发到真实消费子模块 feedback（compose_service 对 _chat/_chat_stream
@@ -124,6 +126,15 @@ from .feedback import (  # noqa: F401
 # materials_service 面上没有这七个名字（它们原属 refine_service），门面以
 # 拆分前全集为口径；消费方仍走 refine_service（已 re-import）或本子模块。
 from . import iterations  # noqa: F401
+from . import books  # noqa: F401
+from .books import (  # noqa: F401
+    get_material_book_chapters,
+    list_material_books,
+)
+# P0-3b（拆书与素材架构补强 §3.2 B2）：JSONL 压缩维护——新簇 compact。
+from .compact import compact_materials  # noqa: F401
+# P1-2（拆书与素材架构补强 §3.3 C1）：素材预加工候选 sidecar——新簇 enrich。
+from .enrich_service import TASK_ENRICH, enrich_materials, read_enrichment, read_enrichments_batch  # noqa: F401,E501
 
 # 同名消歧：上面 `from .triage import …` 的子模块装载副作用会把包属性
 # `triage` 重绑到本包子模块；拆分前命名空间里的 `triage` 指
@@ -142,6 +153,7 @@ __all__ = [
     "Path",
     "SPARK_SOURCE_ID",
     "STARS_FILE",
+    "TASK_ENRICH",
     "UPLOAD_SOURCE_ID",
     "VIDEO_SOURCE_ID",
     "_DOC_EXTRACT_PLUGIN",
@@ -182,10 +194,12 @@ __all__ = [
     "add_uploaded_image",
     "annotations",
     "cascade_preview",
+    "compact_materials",
     "confidence_mod",
     "config",
     "delete_material",
     "deleted_ids",
+    "enrich_materials",
     "drafted_uris",
     "get_character",
     "get_detail",
@@ -203,6 +217,8 @@ __all__ = [
     "migrate_p19_stars",
     "model",
     "query",
+    "read_enrichment",
+    "read_enrichments_batch",
     "query_scored",
     "re",
     "read_material_file",

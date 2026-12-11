@@ -24,6 +24,8 @@ from . import material_body, materials_service
 
 _EXCERPT_MAX_CHARS = 180
 _PARA_SPAN_RE = re.compile(r"^p(\d+)$", re.IGNORECASE)
+# P2-1 高亮引文 span：[@mid#hl:hl_<12hex>]（span 18 字符 ≤ CITATION_RE 32）
+_HL_SPAN_RE = re.compile(r"^hl:(hl_[0-9a-f]{12})$")
 
 
 def _extract_excerpt(full_text: str, span: str | None) -> str:
@@ -90,6 +92,8 @@ def resolve_article_citations(article_path: str | Path) -> dict[str, Any]:
         kind = str(binding.get("kind") or "material") if binding else "material"
         excerpt = ""
 
+        highlight_note = ""
+        matched_highlight_id: str | None = None
         if isinstance(mat, dict):
             resolved = True
             m_title, m_url, m_kind, m_excerpt = _read_material_summary(mat, tok.span)
@@ -98,6 +102,20 @@ def resolve_article_citations(article_path: str | Path) -> dict[str, Any]:
             if not binding or not binding.get("kind"):
                 kind = m_kind
             excerpt = (binding.get("excerpt") if binding else "") or m_excerpt
+            # P2-1：#hl: 高亮 span 命中时以摘录 quote 覆写 excerpt 并附 note；
+            # 未命中/高亮已删回退素材默认摘录（向后兼容不破）。
+            hm = _HL_SPAN_RE.match(tok.span.strip()) if isinstance(tok.span, str) else None
+            if hm:
+                try:
+                    from .materials import highlights_service
+
+                    hl = highlights_service.get_highlight(mat_id, hm.group(1))
+                except Exception:
+                    hl = None
+                if isinstance(hl, dict) and hl.get("quote"):
+                    excerpt = str(hl["quote"])
+                    highlight_note = str(hl.get("note") or "")
+                    matched_highlight_id = str(hl.get("id") or hm.group(1))
         elif binding is not None:
             # 仅在 frontmatter.sources 声明了元数据的外部/手工引用源同样视为已绑定
             title = str(binding.get("title") or binding.get("id") or tok.src_id)
@@ -122,6 +140,11 @@ def resolve_article_citations(article_path: str | Path) -> dict[str, Any]:
                 "url": url,
                 "excerpt": excerpt,
                 "timestamp_s": tok.timestamp_s,
+                **(
+                    {"highlight_note": highlight_note, "matched_highlight_id": matched_highlight_id}
+                    if matched_highlight_id
+                    else {}
+                ),
             }
         )
 

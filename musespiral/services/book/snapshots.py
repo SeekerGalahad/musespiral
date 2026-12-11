@@ -16,6 +16,7 @@ from .store import (
     BookNotFoundError,
     _count_chars,
     _load_book_fs,
+    _node_head_extras,
     _parent_id,
     _read_stats,
     _refresh_stats_node,
@@ -77,9 +78,15 @@ def _restore_locked(fs: BookFs, root: str | Path, slug: str, node_id: str, name:
     if meta is None:
         raise BookNotFoundError(f"节点不存在: {node_id}")
     body = split_node_text(text)[1]  # 池内文件带身份头的按头剥（手工放进去的也容忍）
+    # 回滚重建头块时保留**当前节点头块的非身份键**（池内是纯正文，无扩展键可保留；
+    # 扩展键真值在现役节点文件上，见 store.serialize_node_text/#34）。
+    keep: dict[str, Any] = {}
+    node_path = fs.node_path(node_id)
+    if node_path.is_file():
+        keep = _node_head_extras(node_path.read_text(encoding="utf-8"))
     fs.write_text_atomic(
         f"nodes/{node_id}.md",
-        serialize_node_text(meta, _parent_id(view.doc, node_id), body),
+        serialize_node_text(meta, _parent_id(view.doc, node_id), body, keep=keep),
     )
     stats = _read_stats(fs)
     _refresh_stats_node(fs, stats, node_id, body)

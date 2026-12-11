@@ -1,0 +1,83 @@
+.tray-pop {
+  width: min(370px, 92vw);
+  max-height: 500px;
+  overflow-y: auto;
+  background: var(--paper-1, #fff);
+  border: 1px solid var(--line-1, #ddd);
+  border-radius: var(--radius-card, 10px);
+  box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.14));
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.tray-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-1, #e5e5e5);
+  margin-bottom: 8px;
+}
+.tray-head b { font-size: 14px; }
+.tray-head-title { display: inline-flex; align-items: center; gap: 6px; }
+.tray-full-badge {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  color: var(--warn-ink, #8a4b00);
+  background: var(--warn-bg, #fdeecd);
+}
+.tray-group-h {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2, #666);
+  margin: 8px 0 4px;
+  text-transform: uppercase;
+}
+.tray-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line-1, #e5e5e5) 55%, transparent);
+}
+.tray-item:last-child { border-bottom: none; }
+.tray-item-main { min-width: 0; flex: 1; }
+.tray-item-title {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tray-item-sub {
+  font-size: 11px;
+  color: var(--ink-2, #666);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tray-empty {
+  padding: 18px 8px;
+  text-align: center;
+  color: var(--ink-2, #666);
+  font-size: 12px;
+}
+.tray-ctas {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-1, #e5e5e5);
+}
+.tray-ctas .btn { font-size: 12px; padding: 5px 8px; justify-content: center; }
+.tray-pipe-pick {
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--paper-2, #f7f7f7);
+  border: 1px solid var(--line-1, #e5e5e5);
+}
+.tray-pipe-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }

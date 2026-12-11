@@ -36,6 +36,7 @@ __all__ = [
     "list_cards",
     "load_cards",
     "mentions_for_node",
+    "plot_matrix_data",
     "rebuild_index",
     "save_card",
 ]
@@ -158,6 +159,30 @@ def _scan_body(index: AliasIndex, body: str) -> dict[str, int]:
     for cid, n in scan(index, body + "\n" + scene_attrs).mentions.items():
         total[cid] = total.get(cid, 0) + n
     return total
+
+
+def plot_matrix_data(root: str | Path, slug: str) -> dict[str, Any]:
+    """全书情节矩阵一次聚合（给 GET /api/book/codex?matrix=1）：每章 pov / present / mentions。"""
+    fs = _fs(root, slug)
+    cards = load_cards(root, slug)
+    index = AliasIndex.build(cards)
+    mentions: dict[str, dict[str, int]] = {}
+    appearances: list[dict[str, str]] = []
+    for path in fs.list_dir("nodes"):
+        node_id = path.stem
+        try:
+            _, body = split_node_text(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for sp in parse_scenes(body):
+            attrs = getattr(sp, "attrs", None) or {}
+            for role in ("pov", "present"):
+                for cid in str(attrs.get(role) or "").split():
+                    appearances.append({"nodeId": node_id, "cardId": cid, "role": role})
+        hits = _scan_body(index, body)
+        if hits:
+            mentions[node_id] = hits
+    return {"mentions": mentions, "appearances": appearances}
 
 
 # ---- 写面 ----

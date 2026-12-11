@@ -18,7 +18,7 @@ import json
 import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, Mapping, TypeVar
 
 import yaml
 
@@ -31,6 +31,7 @@ from ..article_apply import ConflictError, body_sha256
 
 __all__ = [
     "BookError",
+    "BookExistsError",
     "BookNotFoundError",
     "BookView",
     "NodeView",
@@ -112,6 +113,15 @@ def _serialized(fn: Callable[..., _T]) -> Callable[..., _T]:
 
 class BookError(ValueError):
     """书稿域可读失败（表现层 400 语义）。"""
+
+
+class BookExistsError(BookError):
+    """同名书稿已存在（表现层 409 语义——资源冲突，非请求形状错）。
+
+    专用子类而非裸 BookError：表现层只把这一种冲突映射为 409，其余
+    BookError 仍是 400（B1 设计 §3.4 状态口径）。继承 BookError 保证既有
+    `pytest.raises(BookError)` 与裸 `except BookError` 均不受影响。
+    """
 
 
 class BookNotFoundError(LookupError):
@@ -266,6 +276,9 @@ def tree_from_yaml(text: str) -> TreeDoc:
 
 # ---- 身份头（nodes/<id>.md）----
 
+# 身份头严格 schema 的权威键（值恒由 tree.yaml/父链派生）；其余键 = 非权威扩展
+_IDENTITY_HEAD_KEYS = frozenset(("id", "title", "parent"))
+
 
 def split_node_text(text: str) -> tuple[dict[str, str], str]:
     """节点文件 → (身份头, 正文)。无头文件按 ({}, 全文) 容忍。"""
@@ -289,11 +302,56 @@ def split_node_text(text: str) -> tuple[dict[str, str], str]:
     return head, "\n".join(lines[end + 1 :])
 
 
-def serialize_node_text(meta: NodeMeta, parent_id: str | None, body: str) -> str:
-    """身份头 + 正文（字节精确：文件 = 头块 + body 原样；body 为空则止于头块）。"""
-    head: dict[str, str] = {"id": meta.id, "title": meta.title}
+def _node_head_extras(text: str) -> dict[str, Any]:
+    """节点文件 → 身份头里**非身份键**的原生值（供 `serialize_node_text.keep`）。
+
+    身份头严格 schema 只认 id/title/parent（恒由 tree.yaml 派生、权威覆盖）；此外
+    的键（如引文溯源写入的 `sources`）是「非权威扩展」。`serialize_node_text` 若
+    只按 meta 重建头块，会把这些扩展**静默擦除**（Wave B 缺口 #34）——故保存前置
+    读既有头块并原样回写。走原生 YAML 值（不 str 化）以支持 list/dict 等结构化
+    扩展。无头/坏头 → `{}`（零扩展，行为与旧版一致）。
+    """
+    if not text.startswith("---\n"):
+        return {}
+    lines = text.split("\n")
+    end: int | None = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end = i
+            break
+    if end is None:
+        return {}
+    try:
+        parsed = yaml.safe_load("\n".join(lines[1:end]))
+    except yaml.YAMLError:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {str(k): v for k, v in parsed.items() if str(k) not in _IDENTITY_HEAD_KEYS}
+
+
+def serialize_node_text(
+    meta: NodeMeta,
+    parent_id: str | None,
+    body: str,
+    *,
+    keep: Mapping[str, Any] | None = None,
+) -> str:
+    """身份头 + 正文（字节精确：文件 = 头块 + body 原样；body 为空则止于头块）。
+
+    `keep` = 既有头块的**非身份键原生值**（`_node_head_extras` 产出）——非权威
+    扩展（如 `sources`）原样回写；身份键（id/title/parent）恒被 meta/parent_id
+    权威覆盖。缺省 `None` 时输出与旧版逐字节一致（向后兼容；无扩展的旧节点
+    读→存→读不变）。
+    """
+    head: dict[str, Any] = {"id": meta.id, "title": meta.title}
     if parent_id:
         head["parent"] = parent_id
+    if keep:
+        for key, value in keep.items():
+            name = str(key)
+            if name not in _IDENTITY_HEAD_KEYS:
+                head[name] = value
     return "---\n" + _dump_yaml(head) + "---\n" + body
 
 
@@ -495,12 +553,17 @@ def _identity_of(meta: NodeMeta, parent_id: str | None) -> dict[str, str]:
     return head
 
 
-def load_node(root: str | Path, slug: str, node_id: str) -> NodeView:
-    """节点读面：正文 + 元数据 + sha256 + 场景/锚解析结果 + issues。"""
+def load_node(
+    root: str | Path, slug: str, node_id: str, *, view: BookView | None = None
+) -> NodeView:
+    """节点读面：正文 + 元数据 + sha256 + 场景/锚解析结果 + issues。
+
+    `view` 供已持有本书 `BookView` 的调用方复用（免二次 `load_book` 磁盘读）。
+    """
     if not NODE_ID_RE.fullmatch(node_id or ""):
         raise BookNotFoundError(f"节点不存在: {node_id!r}")
     fs = _load_book_fs(root, slug)
-    view = load_book(root, slug)
+    view = view if view is not None else load_book(root, slug)
     meta = ops.find(view.doc, node_id)
     if meta is None:
         raise BookNotFoundError(f"节点不存在: {node_id}")
@@ -546,7 +609,7 @@ def create_book(
         raise BookError("缺少书名 title")
     fs = BookFs(root, slug)
     if fs.dir.exists():
-        raise BookError(f"同名书稿已存在: {slug}")
+        raise BookExistsError(f"同名书稿已存在: {slug}")
     fs.dir.mkdir(parents=True)
     fs.resolve(_NODE_DIR).mkdir(parents=True, exist_ok=True)
     fs.resolve("state").mkdir(parents=True, exist_ok=True)
@@ -691,21 +754,28 @@ def save_node(
     text: str,
     base_sha256: str,
 ) -> dict[str, Any]:
-    """保存正文：乐观锁（不匹配 → ConflictError）→ 备份 → 原子写（身份头刷新）→ 刷新 stats。"""
+    """保存正文：乐观锁（不匹配 → ConflictError）→ 备份 → 原子写（身份头刷新）→ 刷新 stats。
+
+    身份头刷新时**保留**既有头块的**非身份键**（`_node_head_extras` → `keep`），
+    避免扩展键（如 sources）被静默擦除（Wave B 缺口 #34）。
+    """
     fs = _load_book_fs(root, slug)
     view = load_book(root, slug)
     meta = ops.find(view.doc, node_id)
     if meta is None:
         raise BookNotFoundError(f"节点不存在: {node_id}")
     path = fs.node_path(node_id)
+    head_now: dict[str, Any] = {}
     if path.is_file():
-        _, body_now = split_node_text(path.read_text(encoding="utf-8"))
+        raw_now = path.read_text(encoding="utf-8")
+        head_now = _node_head_extras(raw_now)
+        _, body_now = split_node_text(raw_now)
     else:
         body_now = ""
     if body_sha256(body_now) != base_sha256:
         raise ConflictError("正文已被修改（base_sha256 过期），请刷新后再保存")
     fs.backup_to_pool(node_id, body_now)
-    new_raw = serialize_node_text(meta, _parent_id(view.doc, node_id), text)
+    new_raw = serialize_node_text(meta, _parent_id(view.doc, node_id), text, keep=head_now)
     fs.write_text_atomic(f"{_NODE_DIR}/{node_id}.md", new_raw)
     stats = _read_stats(fs)
     _refresh_stats_node(fs, stats, node_id, text)
@@ -729,12 +799,14 @@ def apply_node(
     meta = ops.find(view.doc, node_id)
     if meta is None or not fs.node_path(node_id).is_file():
         raise BookNotFoundError(f"节点不存在: {node_id}")
-    _, body = split_node_text(fs.read_text(f"{_NODE_DIR}/{node_id}.md"))
+    raw = fs.read_text(f"{_NODE_DIR}/{node_id}.md")
+    head_now = _node_head_extras(raw)  # 保留非身份键扩展（#34；同 save_node）
+    _, body = split_node_text(raw)
     new_body, applied = apply_hunks(body, hunks=hunks, base_sha256=base_sha256)
     fs.backup_to_pool(node_id, body)  # 采纳前自动快照（01 §2.6）
     fs.write_text_atomic(
         f"{_NODE_DIR}/{node_id}.md",
-        serialize_node_text(meta, _parent_id(view.doc, node_id), new_body),
+        serialize_node_text(meta, _parent_id(view.doc, node_id), new_body, keep=head_now),
     )
     stats = _read_stats(fs)
     _refresh_stats_node(fs, stats, node_id, new_body)

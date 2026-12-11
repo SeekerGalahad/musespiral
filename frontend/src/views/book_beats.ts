@@ -363,6 +363,49 @@ export function ghostTitle(beat: BeatView): string {
   return `${beat.id} ${beat.title} · ${st.label} · 目标 ${beat.target_chars} 字`;
 }
 
+// ── B1-S3 按拍扩写字数闸门（复用后端既有 expand_max_chars：前端只提示、不重复校验） ──
+export const DEFAULT_EXPAND_MAX_CHARS = 1200;
+export const HARD_EXPAND_MAX_CHARS = 3000; // = expand_service.HARD_MAX_CHARS
+const OVER_TEXT = '超出单次扩写上限，请减少勾选拍数';
+
+/** `GET /api/book` 的 `book.fiction.expand_max_chars`（缺省/坏值回落 1200，按硬顶 3000 收口）。 */
+export function expandMaxFromBook(book: unknown): number {
+  const fiction = (book as { fiction?: unknown } | null)?.fiction;
+  const raw = fiction && typeof fiction === 'object' ? (fiction as Record<string, unknown>).expand_max_chars : null;
+  const n = Number(raw);
+  return !Number.isFinite(n) || n <= 0 ? DEFAULT_EXPAND_MAX_CHARS : Math.min(n, HARD_EXPAND_MAX_CHARS);
+}
+
+export interface ExpandGate {
+  picked: number; total: number; max: number; over: boolean; label: string;
+}
+
+/** 纯函数：勾选拍的 `sum(target_chars)` 与上限比较（后端 400 是兜底闸；这里只提前拦住无效请求）。 */
+export function expandGate(beats: readonly BeatView[], pickedIds: readonly string[], maxChars: number): ExpandGate {
+  const max = Number.isFinite(maxChars) && maxChars > 0 ? maxChars : DEFAULT_EXPAND_MAX_CHARS;
+  const picked = new Set(pickedIds);
+  const chosen = beats.filter((b) => picked.has(b.id));
+  const total = chosen.reduce((acc, b) => acc + (Number(b.target_chars) || 0), 0);
+  const num = (v: number): string => v.toLocaleString('zh-CN');
+  const label = chosen.length ? `已选 ${chosen.length} 拍 · 合计 ${num(total)} / ${num(max)} 字` : '';
+  return { picked: chosen.length, total, max, over: chosen.length > 0 && total > max, label };
+}
+
+/** 纯函数：勾选/取消一拍（顺序按点击先后，取消即移除）。 */
+export function toggleExpandPick(picked: readonly string[], bid: string): string[] {
+  return picked.includes(bid) ? picked.filter((x) => x !== bid) : [...picked, bid];
+}
+
+/** 「📐 套用拆书配方」按钮（空表与有表共用；有回调才渲染）。 */
+function appendTemplateButton(host: HTMLElement, st: Pick<BeatBarState, 'locked' | 'busyBeats'>, actions: { onOpenTemplatePicker?: () => void }, emptyTable: boolean): void {
+  if (!actions.onOpenTemplatePicker) return;
+  const tpl = el('button', { className: 'btn btn-ghost btn-sm', type: 'button' }, '📐 套用拆书配方');
+  tpl.disabled = st.locked || (!emptyTable && st.busyBeats);
+  tpl.title = emptyTable ? '从拆书实验室存下的配方一键灌入本章节拍表' : '从拆书实验室存下的配方一键灌入本章节拍表（覆盖节拍表，不动正文）';
+  tpl.addEventListener('click', () => actions.onOpenTemplatePicker?.());
+  host.appendChild(tpl);
+}
+
 // ── DOM 绘制（宿主与动作由 book_desk.ts 提供；本文件不碰 hash / toast） ──
 
 export interface BeatFlowActions {
@@ -424,6 +467,11 @@ export interface BeatBarState {
   busyBeats: boolean;
   locked: boolean;
   hasScenes: boolean;
+  /** B1-S3：字数闸门上限 / 已勾选拍 / 模板灌注后的参考张力折线（折线节点由 book_desk
+   *  用已装载的 book_template_picker 预渲染——本文件不 import 那个懒加载 chunk）。 */
+  expandMaxChars?: number;
+  expandPicked?: readonly string[];
+  tensionSpark?: Node | null;
 }
 
 /**
@@ -433,7 +481,12 @@ export interface BeatBarState {
 export function paintBeatBar(
   host: HTMLElement,
   st: BeatBarState,
-  actions: Pick<BeatFlowActions, 'onGenerateBeats' | 'onBeatJump'>,
+  actions: Pick<BeatFlowActions, 'onGenerateBeats' | 'onBeatJump'> & {
+    /** B1-S3：套用拆书配方 / 勾选一拍 / 对已勾选拍发起扩写（由 book_desk 接线）。 */
+    onOpenTemplatePicker?: () => void;
+    onTogglePick?: (bid: string) => void;
+    onExpandPicked?: () => void;
+  },
 ): void {
   host.innerHTML = '';
   host.hidden = false; // 节拍条常驻（空表时给「AI 起节拍」主按钮）；宿主初始 hidden
@@ -449,9 +502,11 @@ export function paintBeatBar(
     gen.title = '将发起 1 次 AI 调用（计费）';
     gen.addEventListener('click', () => actions.onGenerateBeats());
     host.appendChild(gen);
+    appendTemplateButton(host, st, actions, true);
     if (st.busyBeats) host.appendChild(el('span', { className: 'bk-beats-busy' }, '起节拍中…'));
     return;
   }
+  const picked = new Set(st.expandPicked || []);
   for (const beat of st.sceneBeats) {
     const chip = beatChip(beat);
     const b = el('button', {
@@ -464,10 +519,19 @@ export function paintBeatBar(
         beat.binding === 'unbound' ? ' · 尚未在正文里放锚' : ''
       }`,
     });
+    b.setAttribute('aria-pressed', picked.has(beat.id) ? 'true' : 'false');
     b.appendChild(document.createTextNode(`${beat.id} ${beat.title}`));
     b.appendChild(el('span', { className: 'bk-beat-st' }, ` · ${chip.label}`));
-    b.addEventListener('click', () => actions.onBeatJump(beat.id));
-    chips.appendChild(b);
+    b.addEventListener('click', (ev) => {
+      // shift/⌘ 点击 = 勾选扩写（多选）；普通点击仍跳转到该拍锚行
+      const mev = ev as MouseEvent;
+      if (actions.onTogglePick && (mev.shiftKey || mev.metaKey || mev.ctrlKey)) {
+        mev.preventDefault();
+        actions.onTogglePick(beat.id);
+        return;
+      }
+      actions.onBeatJump(beat.id);
+    });    chips.appendChild(b);
   }
   host.appendChild(chips);
   const again = el('button', { className: 'btn btn-ghost btn-sm', type: 'button' }, 'AI 重起节拍');
@@ -475,6 +539,25 @@ export function paintBeatBar(
   again.title = '将发起 1 次 AI 调用；结果进候选区，不覆盖现有表';
   again.addEventListener('click', () => actions.onGenerateBeats());
   host.appendChild(again);
+  appendTemplateButton(host, st, actions, false);
+  // B1-S3 字数闸门：已选 N 拍 · 合计 X / 上限 字；超限标红并本地禁用提交（零无效请求）
+  const gate = expandGate(st.sheet.beats, Array.from(picked), st.expandMaxChars ?? DEFAULT_EXPAND_MAX_CHARS);
+  if (gate.picked > 0) {
+    host.appendChild(el('span', { className: `bk-expand-gate num${gate.over ? ' badge-err' : ''}`, title: gate.over ? OVER_TEXT : '' }, gate.label));
+    if (actions.onExpandPicked) {
+      const go = el('button', { className: 'btn btn-primary btn-sm', type: 'button' }, `按拍扩写（${gate.picked} 拍）`);
+      go.disabled = gate.over || st.busyExpand || st.busyBeats || st.locked;
+      go.title = gate.over ? OVER_TEXT : '将发起 1 次 AI 调用（计费）';
+      go.addEventListener('click', () => actions.onExpandPicked?.());
+      host.appendChild(go);
+    }
+    if (gate.over) host.appendChild(el('span', { className: 'bk-beats-issue' }, OVER_TEXT));
+  }
+  if (st.tensionSpark) {
+    const wrap = el('span', { className: 'bk-beats-tension', title: '拆书配方的参考张力曲线（只作节奏参考）' }, ['参考张力']);
+    wrap.appendChild(st.tensionSpark);
+    host.appendChild(wrap);
+  }
   if (st.busyExpand) {
     host.appendChild(el('span', { className: 'bk-beats-busy' }, '扩写任务进行中，其余扩写已暂停'));
   }
@@ -504,6 +587,23 @@ export interface BeatWorkState {
   hasScenes: boolean;
 }
 
+/** 解析正在扩写的节拍 id 集（兼容单拍 `'b01'` 与多拍 `'b01,b02'`）。 */
+export function expandBidSet(expandBid: string): Set<string> {
+  return new Set(
+    String(expandBid || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+}
+
+/** 返回当前正在扩写的节拍列表（单拍或多拍；非 busyExpand 时为空）。 */
+export function expandingBeats(all: readonly BeatView[], expandBid: string, busyExpand: boolean): BeatView[] {
+  if (!busyExpand) return [];
+  const ids = expandBidSet(expandBid);
+  return ids.size ? all.filter((b) => ids.has(b.id)) : [];
+}
+
 /**
  * 节拍工作区（幽灵段落 / 进行态 / 候选卡的落点；呈现位置见文件头偏离说明）。
  * 硬性点：同章单扩写 job 期间其余「扩写」置灰（busyExpand）。
@@ -521,16 +621,17 @@ export function paintBeatWork(
   host.hidden = false;
   const beatsWithCards = new Set(st.candidates.map((c) => c.bid));
   const all = st.sheet ? st.sheet.beats : [];
-  const expandBeat = st.busyExpand && st.expandBid ? all.find((b) => b.id === st.expandBid) : null;
-  const ghosts = st.sceneBeats.filter((b) => b.id !== st.expandBid && (b.binding !== 'bound' || beatsWithCards.has(b.id)));
-  if (!ghosts.length && !st.candidates.length && !expandBeat) {
+  const expandBeats = expandingBeats(all, st.expandBid, st.busyExpand);
+  const expandingIds = new Set(expandBeats.map((b) => b.id));
+  const ghosts = st.sceneBeats.filter((b) => !expandingIds.has(b.id) && (b.binding !== 'bound' || beatsWithCards.has(b.id)));
+  if (!ghosts.length && !st.candidates.length && !expandBeats.length) {
     host.hidden = true;
     return;
   }
-  if (expandBeat) {
-    host.appendChild(busyCard(expandBeat, actions));
+  if (expandBeats.length) {
+    host.appendChild(busyCard(expandBeats, actions));
     // 重写（rewrite）已写拍时，该拍可能已有别的未裁决候选——照常并列呈现
-    for (const cand of st.candidates.filter((c) => c.bid === expandBeat.id)) {
+    for (const cand of st.candidates.filter((c) => expandingIds.has(c.bid))) {
       host.appendChild(candidateCard(cand, true, actions));
     }
     return;
@@ -574,11 +675,15 @@ function ghostCard(
 }
 
 function busyCard(
-  beat: BeatView,
+  beats: BeatView[],
   actions: Pick<BeatFlowActions, 'onCancelExpand'>,
 ): HTMLElement {
-  const box = el('div', { className: 'bk-ghost bk-ghost-busy', 'data-bid': beat.id });
-  box.appendChild(el('strong', { className: 'bk-ghost-t' }, `${beat.id} ${beat.title} · 扩写中…`));
+  const first = beats[0];
+  const label = beats.length === 1
+    ? `${first.id} ${first.title} · 扩写中…`
+    : `${beats.map((b) => b.id).join(' + ')}（共 ${beats.length} 拍）· 扩写中…`;
+  const box = el('div', { className: 'bk-ghost bk-ghost-busy', 'data-bid': beats.map((b) => b.id).join(',') });
+  box.appendChild(el('strong', { className: 'bk-ghost-t' }, label));
   const foot = el('div', { className: 'bk-ghost-foot' });
   const cancel = el(
     'button',

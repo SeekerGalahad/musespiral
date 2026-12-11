@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<!-- musespiral Wave E E-S3（2026-12-11）：移动端 /m 独立单页。
+     零外部 CDN（全部引用同源 assets/）；零进 app.js（独立壳，app.js 增量 0 B）。
+     服务面：主站 127.0.0.1:8766 与窄门 --lan-drop 共用（capture_actions.static_face）。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14161c">
+<title>musespiral · 传书与剪藏</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/mobile.css">
+</head>
+<body>
+<div id="m-root" class="m-root">
+  <header class="m-head">
+    <span class="m-logo" aria-hidden="true">m</span>
+    <div class="m-head-txt">
+      <h1>传书 · 剪藏</h1>
+      <p id="m-status" class="m-status">连接中…</p>
+    </div>
+    <span id="m-inbox-badge" class="m-badge" hidden></span>
+  </header>
+
+  <section id="m-pair" class="m-card" hidden>
+    <h2>扫码配对</h2>
+    <p class="m-hint">在终端（musespiral studio --lan-drop）扫 ASCII 二维码打开本页，
+      或输入 5 分钟内有效的一次性配对码：</p>
+    <form id="m-pair-form" class="m-row">
+      <input id="m-pair-code" class="m-input" inputmode="latin" autocomplete="off"
+             placeholder="6 位配对码" maxlength="6" aria-label="配对码">
+      <button type="submit" class="m-btn">配对</button>
+    </form>
+    <p id="m-pair-err" class="m-err" role="alert" hidden></p>
+  </section>
+
+  <section id="m-main" class="m-main" hidden>
+    <section class="m-card">
+      <h2>传书 <small>.txt / .epub / .md · ≤64 MiB</small></h2>
+      <label class="m-pick">
+        <input id="m-files" type="file" multiple
+               accept=".txt,.text,.epub,.md,text/plain,text/markdown,application/epub+zip,image/*">
+        <span class="m-pick-btn">选择 / 拍摄文件</span>
+      </label>
+      <div class="m-row m-toggles">
+        <label><input type="checkbox" id="m-auto-bundle" checked> 整书素材包</label>
+        <label><input type="checkbox" id="m-auto-decon"> 拆书计划</label>
+      </div>
+      <ul id="m-queue" class="m-queue" aria-live="polite"></ul>
+    </section>
+
+    <section class="m-card">
+      <h2>灵感快捕</h2>
+      <textarea id="m-capture-text" class="m-input m-area" rows="4"
+                placeholder="想到什么写什么（可含链接，自动识别）"></textarea>
+      <input id="m-capture-tags" class="m-input" placeholder="标签（逗号分隔，选填）">
+      <div class="m-row">
+        <button type="button" id="m-capture-send" class="m-btn">存一条</button>
+        <span id="m-outbox-info" class="m-hint"></span>
+      </div>
+    </section>
+
+    <section class="m-card">
+      <h2>最近</h2>
+      <ul id="m-recent-books" class="m-list"></ul>
+      <ul id="m-recent-caps" class="m-list"></ul>
+      <p class="m-hint">共享菜单（系统分享）发送的文件与文本会自动落库并回到本页。</p>
+    </section>
+  </section>
+</div>
+<script type="module" src="/assets/mobile.js"></script>
+</body>
+</html>

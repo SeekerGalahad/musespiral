@@ -1,0 +1,22 @@
+.pr-wf-override {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-card, 8px);
+  border: 1px solid var(--indigo, #4f46e5);
+  background: color-mix(in srgb, var(--indigo, #4f46e5) 8%, var(--paper-1, #fff));
+  font-size: 13px;
+}
+.pr-wf-savebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-1, #e5e5e5);
+}

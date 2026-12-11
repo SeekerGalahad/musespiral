@@ -33,60 +33,44 @@ export interface StudioViewDescriptor {
   readonly esmFeatures: readonly string[];
 }
 
-export const STUDIO_VIEWS: readonly StudioViewDescriptor[] = Object.freeze([
+const VIEW_SPECS = [
   {
     id: 'sources',
-    hash: '#sources',
-    sectionId: 'view-sources',
     group: 'supply',
     esmFeatures: ['sse-jobs'],
   },
   {
     id: 'material',
-    hash: '#material',
-    sectionId: 'view-material',
     group: 'supply',
     esmFeatures: ['sse-media', 'media-cancel'],
   },
   {
     id: 'books',
-    hash: '#books',
-    sectionId: 'view-books',
     group: 'supply',
     esmFeatures: ['sse-jobs'],
   },
   {
     id: 'prompts',
-    hash: '#prompts',
-    sectionId: 'view-prompts',
     group: 'supply',
     esmFeatures: ['sse-media'],
   },
   {
     id: 'design',
-    hash: '#design',
-    sectionId: 'view-design',
     group: 'transform',
     esmFeatures: ['draft-guard', 'sse-media', 'xhs-deck'],
   },
   {
     id: 'compose',
-    hash: '#compose',
-    sectionId: 'view-compose',
     group: 'transform',
     esmFeatures: ['draft-guard', 'sse-jobs'],
   },
   {
     id: 'publish',
-    hash: '#publish',
-    sectionId: 'view-publish',
     group: 'publish',
     esmFeatures: ['sse-jobs'],
   },
   {
     id: 'article',
-    hash: '#article',
-    sectionId: 'view-article',
     group: 'publish',
     esmFeatures: [
       'cm6-lazy',
@@ -100,36 +84,26 @@ export const STUDIO_VIEWS: readonly StudioViewDescriptor[] = Object.freeze([
   },
   {
     id: 'insight',
-    hash: '#insight',
-    sectionId: 'view-insight',
     group: 'insight',
     esmFeatures: ['feedback-import'],
   },
   {
     id: 'plugins',
-    hash: '#plugins',
-    sectionId: 'view-plugins',
     group: 'tools',
     esmFeatures: ['sse-jobs'],
   },
   {
     id: 'plugin-run',
-    hash: '#plugin-run',
-    sectionId: 'view-plugin-run',
     group: 'tools',
     esmFeatures: ['sse-jobs'],
   },
   {
     id: 'settings',
-    hash: '#settings',
-    sectionId: 'view-settings',
     group: 'system',
     esmFeatures: ['sse-status'],
   },
   {
     id: 'reader',
-    hash: '#reader',
-    sectionId: 'view-reader',
     group: 'supply',
     esmFeatures: ['router-gen'],
   },
@@ -137,57 +111,62 @@ export const STUDIO_VIEWS: readonly StudioViewDescriptor[] = Object.freeze([
     // Tier C F0（2026-12-04）：#book 书稿视图——书架 + 三栏写作台。写作台本体
     // （book_desk 块）懒加载，经典壳只背路由/书架/三对话框。
     id: 'book',
-    hash: '#book',
-    sectionId: 'view-book',
     group: 'transform',
     esmFeatures: ['draft-guard', 'sse-jobs'],
   },
-]);
+] as const;
 
-type MultimodalPanelModule = typeof import('./multimodal_panel');
-type FeedbackPanelModule = typeof import('./feedback_panel');
+export const STUDIO_VIEWS: readonly StudioViewDescriptor[] = Object.freeze(
+  VIEW_SPECS.map((v) => ({
+    ...v,
+    hash: `#${v.id}` as StudioViewDescriptor['hash'],
+    sectionId: `view-${v.id}` as StudioViewDescriptor['sectionId'],
+  })),
+);
+
 type BookDeskModule = typeof import('./book_desk');
-type DeconstructPanelModule = typeof import('./deconstruct_panel');
+type ColumnWorkbenchModule = typeof import('./column_workbench');
 
-let cachedMultimodalMod: Promise<MultimodalPanelModule> | null = null;
-let cachedFeedbackMod: Promise<FeedbackPanelModule> | null = null;
-let cachedBookDeskMod: Promise<BookDeskModule> | null = null;
-let cachedDeconstructMod: Promise<DeconstructPanelModule> | null = null;
-
-export function loadMultimodalPanel(): Promise<MultimodalPanelModule> {
-  if (!cachedMultimodalMod) {
-    cachedMultimodalMod = import('./multimodal_panel');
-  }
-  return cachedMultimodalMod;
+/**
+ * 懒加载块缓存器：成功即缓存同一 promise（不重复装载）；**装载失败清缓存**，下次调用重新
+ * `import()`（丢失的 chunk 可重取，配合 §B1-2 判例）。
+ */
+export function memoLoader<T>(load: () => Promise<T>): () => Promise<T> {
+  let cached: Promise<T> | null = null;
+  return () => (cached ??= load().catch((err: unknown) => {
+    cached = null;
+    throw err;
+  }));
 }
 
-export function loadFeedbackPanel(): Promise<FeedbackPanelModule> {
-  if (!cachedFeedbackMod) {
-    cachedFeedbackMod = import('./feedback_panel');
-  }
-  return cachedFeedbackMod;
-}
+const loadComposeFocusMod = memoLoader(() => import('./column_compose_focus'));
 
-/** Tier C F0/F2：#book 写作台懒加载块（缓存 Promise、失败清缓存可重试，同上两款）。
- *  F2（04 §6.1 体积门）：右栏页签拆成独立块 book_panels，与本块同批 Promise.all
- *  装载——不改用户感知的装载时机，只改构建切分（book_desk 块 gzip ≤ 24,576B）。 */
-export function loadBookDesk(): Promise<BookDeskModule> {
-  if (!cachedBookDeskMod) {
-    cachedBookDeskMod = Promise.all([import('./book_desk'), import('./book_panels')]).then(
-      ([desk]) => desk,
-    );
-  }
-  return cachedBookDeskMod;
-}
+export const loadMultimodalPanel = memoLoader(() => import('./multimodal_panel'));
+export const loadFeedbackPanel = memoLoader(() => import('./feedback_panel'));
+export const loadBookDesk = memoLoader((): Promise<BookDeskModule> =>
+  Promise.all([import('./book_desk'), import('./book_panels')]).then(([desk]) => desk));
+export const loadDeconstructPanel = memoLoader(() => import('./deconstruct_panel'));
+export const loadStagingTrayUI = memoLoader(() => import('./staging_tray_ui'));
+export const loadBooksBridge = memoLoader(() => import('./books_bridge'));
+export const loadMaterialBooksPanel = memoLoader(() => import('./material_books_panel'));
+export const loadPipelineBridge = memoLoader(() => import('./pipeline_bridge'));
+export const loadContextBanners = memoLoader(() => import('./context_banners'));
+export const loadColumnWorkbench = memoLoader((): Promise<ColumnWorkbenchModule> => import('./column_workbench'));
+export const loadDesignWorkbench = memoLoader(() => import('./design_workbench'));
 
-/** 拆书实验室（拆书设计 §7.1 M2）：#books 内「拆书」面板懒加载块。
- *  不新建视图（视图仍 14）；与 multimodal_panel 同款——进面板才装载。 */
-export function loadDeconstructPanel(): Promise<DeconstructPanelModule> {
-  if (!cachedDeconstructMod) {
-    cachedDeconstructMod = import('./deconstruct_panel');
-  }
-  return cachedDeconstructMod;
-}
+/** Wave D-1 面板枢纽（单入口进 app.js 守首屏门，内部按需加载 4 个面板 JS+CSS）。 */
+export const loadD1Panels = memoLoader(() => import('./d1_panels'));
+
+/** B2-S3：`#compose` 去噪 / `#publish` 就绪徽标懒加载块（`view` 非空即就地挂载）。
+ *  **挂载必须在被缓存的 promise 之外**：`#compose` 与 `#publish` 是两份视图、各一单例，
+ *  每次视图进入都要执行 `mountColumnFocus(view)`（重复进入只刷新）。若把 mount 塞进被
+ *  记忆化的 promise 内部，第二次传另一 view 会直接命中缓存 → 该视图的入口永不执行
+ *  （B2-S3 判例：`#publish` 就绪徽标永不挂载）。装载失败走 `memoLoader` 清缓存可重试。 */
+export const loadColumnComposeFocus = (view = ''): Promise<typeof import('./column_compose_focus')> =>
+  loadComposeFocusMod().then((m) => {
+    m.mountColumnFocus(view);
+    return m;
+  });
 
 export function getViewDescriptor(id: string): StudioViewDescriptor | undefined {
   return STUDIO_VIEWS.find((v) => v.id === id);
@@ -205,4 +184,13 @@ export const viewRegistry = Object.freeze({
   loadFeedbackPanel,
   loadBookDesk,
   loadDeconstructPanel,
+  loadStagingTrayUI,
+  loadBooksBridge,
+  loadMaterialBooksPanel,
+  loadPipelineBridge,
+  loadContextBanners,
+  loadColumnWorkbench,
+  loadColumnComposeFocus,
+  loadDesignWorkbench,
+  loadD1Panels,
 });

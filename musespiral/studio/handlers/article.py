@@ -1,10 +1,14 @@
-"""article 域动作：/api/article/* + /api/editor/* + /api/annotations/* + /api/visual/* + /api/action/{quality_loop,title_ab}（15 条）。
+"""article 域动作：/api/article/* + /api/editor/* + /api/annotations/* + /api/visual/* + /api/action/{quality_loop,title_ab}（17 条）。
 
 R-2 按域登记（行为零变更）：执行体在前批已下沉的既有模块——edit_actions
 （R7 保存/批注增删/按批注 AI 改写 + 闭环收口 C3 应用改写稿）、editor_actions（E-3 微操作 + G-T1
 Ghost Text）、visual_actions（Phase C F70-F74 四动作）、version_actions
 （E-6 版本恢复）、quality_actions（P1 双件 2026-11-23），本模块按域 re-export
 并登记 ROUTES 片段（执行体模块原位不动：测试按文件路径/模块属性锚定）。
+
+Wave B-2 B2-S1（2026-12-08，正典=《musespiral-WaveB2-专栏与深度长文工作台-详细设计-
+2026-12-07》§3.4.2）：本域新增两条 POST——`/api/article/slop-check`（零 LLM 实时
+AI 味检测）与 `/api/article/bind-sources`（素材绑定写入 frontmatter.sources）。
 """
 from __future__ import annotations
 
@@ -23,7 +27,9 @@ from ..editor_actions import (  # E-3 编辑器 AI 微操作（§3.11）+ G-T1 G
     _action_insert_media,
 )
 from ..feedback_actions import _action_feedback_import  # Wave 5 B6-3：受众反馈导入反哺 #insight
-from ..quality_actions import (  # P1 双件（契约 §3.26）+ B5 编审委员会（2026-12-03）
+from ..quality_actions import (  # P1 双件（契约 §3.26）+ B5 编审委员会（2026-12-03）+ B2-S1 双轻接口
+    _action_article_bind_sources,
+    _action_article_slop_check,
     _action_editorial_resolve,
     _action_editorial_review,
     _action_quality_loop,
@@ -53,6 +59,11 @@ ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = 
     "/api/article/save": _action_save,  # R7：编辑保存（frontmatter 不动；edit_actions）
     "/api/article/apply": _action_article_apply,  # 闭环收口 C3 §6.1：应用 AI 改写/修复稿（同步，不建 job）
     "/api/article/restore": _action_article_restore,  # E-6 2026-11-19：版本池恢复（§3.17；当前版先入池）
+    # Wave B-2 B2-S1（2026-12-08，正典=WaveB2 详细设计 §3.4.2）：零 LLM 实时 AI 味
+    # 检测（纯本地确定性，永不因 AI 未配置报错）
+    "/api/article/slop-check": _action_article_slop_check,
+    # Wave B-2 B2-S1：素材绑定写入 frontmatter.sources（正文零改动；写前 .md.bak）
+    "/api/article/bind-sources": _action_article_bind_sources,
     "/api/annotations/add": _action_annotation_add,  # R7：批注追加（GET 读端点在 routing）
     "/api/annotations/delete": _action_annotation_delete,  # R7：批注删除（裁决：POST 承载）
     "/api/action/annotate_rewrite": _action_annotate_rewrite,  # R7：按批注 AI 改写预览

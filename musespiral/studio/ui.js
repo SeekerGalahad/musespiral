@@ -194,7 +194,7 @@ $('jobs-badge').textContent=n;$('jobs-badge').hidden=!n;
 if(!JM.hidden)renderJobs();
 }
 var JSTAT={queued:'排队',running:'运行中',done:'完成',failed:'失败'};
-var JN={adapt:'生成变体',pack:'生成物料包',publish:'创建草稿',batch_adapt:'批量生成变体',fetch:'URL 抓取',status:'标记已审',annotate_rewrite:'批注 AI 修改',sync_stats:'数据回采',compose_generate:'创作再生成',ingest:'源刷新',clip:'网页剪藏',visual_export:'导出图片',pipeline:'一键金路径',book_search:'书籍搜索',book_fetch:'取文入素材库',tts_generate:'朗读合成',plugin_pipeline:'插件流水线',agent_run:'智能体编排',topic_radar:'选题雷达',quality_loop:'质量循环',editorial_review:'对抗编审',xhs_deck_render:'小红书图卡',video_render:'讲解视频'};
+var JN={adapt:'生成变体',pack:'生成物料包',publish:'创建草稿',batch_adapt:'批量生成变体',fetch:'URL 抓取',status:'标记已审',annotate_rewrite:'批注 AI 修改',sync_stats:'数据回采',compose_generate:'创作再生成',ingest:'源刷新',clip:'网页剪藏',visual_export:'导出图片',pipeline:'一键金路径',book_search:'书籍搜索',book_fetch:'取文入素材库',book_export_txt:'导出整书TXT',tts_generate:'朗读合成',plugin_pipeline:'插件流水线',agent_run:'智能体编排',topic_radar:'选题雷达',quality_loop:'质量循环',editorial_review:'对抗编审',xhs_deck_render:'小红书图卡',video_render:'讲解视频'};
 (function(){var bt=0,on=0;function wire(d){if(on||!d||!d.sse)return;on=1;d.sse.on('job.*',function(){clearTimeout(bt);bt=setTimeout(refreshJobs,120);});}if(window.__msDist)wire(window.__msDist);else window.addEventListener('ms:dist-ready',function(e){wire(e.detail||window.__msDist);},{once:true});})();
 var jobsDismissed={};
 function jobAgo(t){var d=new Date(String(t||'').replace(' ','T')),s;
@@ -477,7 +477,7 @@ el.textContent=count>0?count:'';
 var VIEWS=['sources','material','books','compose','design','publish','insight','article','settings','plugins','plugin-run','prompts','book'];
 // 旧 hash 别名（P1 视图重命名，深链兼容）：queue→publish / dashboard→insight / discover→material
 // PL-3：plugin-pipeline（画布按流水线定义打开）别名到 plugin-run 视图（插件系统设计 §八/评审 §2.3 拆分）
-var HALIAS={queue:'publish',dashboard:'insight',discover:'material','plugin-pipeline':'plugin-run'};
+var HALIAS={queue:'publish',dashboard:'insight',discover:'material','plugin-pipeline':'plugin-run',manuscript:'book'};
 function showView(view){
 // P1-1 浮层统一收口（2026-11-25 R2 交互批）：视图**切换**（CURVIEW 变化）即
 // 离开当前上下文——壳级浮层与阅读面板一并关净（⌘K 面板跨视图残留遮挡页面
@@ -626,6 +626,7 @@ showView(view);
 await ensureView(view); // M3：脚本注入完成后再渲染视图
 var va=VAPI[view]; // 各视图登记的路由入口（分支体见各 @view 块 VAPI.<view>=…）
 if(va&&va.enter)await va.enter(route);
+window.dispatchEvent(new CustomEvent('ms:view-enter',{detail:{view:view,route:route}}));
 renderRoot();
 }
 var DD=[['深度','depth',40],['独特','uniqueness',30],['可读','readability',20],['适配','adaptability',10]];
@@ -5381,8 +5382,9 @@ if(found){sel.value=found.path;dvLoad();}
 async function dvEnter(){
 await dvFillArts();
 await dvLoadSlots();dvColorChips();dvBgParamsPaint();
-if(DV.loadedOnce)return;
-var path=new URLSearchParams((location.hash||'').split('?')[1]||'').get('article')||state.detailPath||($('dv-art').options[1]||{}).value;
+var hp=new URLSearchParams((location.hash||'').split('?')[1]||'').get('article');
+if(DV.loadedOnce&&(!hp||hp===DV.art))return;
+var path=hp||state.detailPath||($('dv-art').options[1]||{}).value;
 if(path){$('dv-art').value=path;dvLoad();}
 }
 
@@ -6179,7 +6181,16 @@ var rg=route.params.get('range');
 if(rg==='30'||rg==='90')state.irange=+rg;
 await Promise.all([loadStats(),loadPlatforms(),loadArticles(),loadMaterials(),loadCompose(true),refreshJobs(),renderHealth(),loadRadar(),loadWriting(true)]);
 renderInsight();
+mountAttribution();
 },repaint:renderInsight};
+function mountAttribution(){
+var host=$('attribution-host');if(!host)return;
+if(host._ah&&host._ah.destroy){host._ah.destroy();host._ah=null;}
+var v=window.__msDist&&window.__msDist.views;
+if(!v||!v.loadD1Panels){window.addEventListener('ms:dist-ready',mountAttribution,{once:true});return;}
+var ticket=(host._at=(host._at||0)+1);
+v.loadD1Panels().then(function(p){return p.loadAttributionPanel();}).then(function(mod){if(ticket!==host._at||!host.isConnected)return;host._ah=mod.mountAttributionPanel(host,{days:state.irange||90});}).catch(function(err){toast('归因面板装载失败：'+(err&&err.message||'未知错误'),ER);});
+}
 function bindInsight(){
 // 洞察（§3.5）：range 30/90 replaceState + 趋势重绘
 $('insight-range').addEventListener('click',function(e){
@@ -6188,6 +6199,7 @@ if(!c)return;
 state.irange=+c.getAttribute('data-irange');
 history.replaceState(null,'','#insight'+(state.irange!==30?'?range='+state.irange:''));
 renderInsight();
+mountAttribution();
 });
 // FEAT-3：数据趋势周/月粒度切换（只重绘 SVG，零请求）
 var SR=$('stats-range');
@@ -6437,7 +6449,7 @@ d.loadMultimodalPanel().then(function(m){
 if(state.detailPath!==p)return;
 _edPanelUnsub=m.mountEditorialPanel(h,p,{
 onJumpLine:function(ln){setTab('edit',false);if(window.__mdpubEditor&&window.__mdpubEditor.cm)window.__mdpubEditor.cm.setCursor({line:Math.max(0,ln-1),ch:0});},
-onApplyAnnotation:function(ann){return d.workbench?d.workbench.applyAnnotationSuggestion(ann).then(function(){var sh=d.workbench.getShell();if(sh){EA.value=sh.getValue();renderHl();scheduleLive();updateStatusbar();}}):Promise.resolve();}
+onApplyAnnotation:function(ann){return d.workbench?d.workbench.applyAnnotationSuggestion(ann).then(function(ok){if(!ok)return;var b=d.workbench.lastSyncedBody;if(b){var s=window.__mdpubArtApply&&window.__mdpubArtApply._session;if(s)s.internalWrite=true;try{EA.value=b;if(window.__mdpubEditor&&window.__mdpubEditor.cm)(window.__mdpubEditor.activate?window.__mdpubEditor.activate(EA):window.__mdpubEditor.cm.setValue(b));}finally{if(s)s.internalWrite=false;}state.saveSt='saved';renderHl();scheduleLive();updateStatusbar();}}):Promise.resolve();}
 });
 }).catch(function(e){toast('编审面板加载失败：'+e.message,ER);});
 }
@@ -6846,7 +6858,7 @@ toast('封面已更新 · '+MG_COVER.mp[0]+'×'+MG_COVER.mp[1],OK,{label:'打开
 VAPI.article={enter:async function(route){
 var path=route.params.get('path')||'';
 var tab=route.params.get('tab')||'edit';
-state.tab=['edit','variants','checks','preview','review','versions','actions'].indexOf(tab)>=0?tab:'edit';
+state.tab=['edit','variants','checks','preview','review','versions','actions','editorial','multimodal'].indexOf(tab)>=0?tab:'edit';
 if(tab==='diff')state.tab='diff';
 if(!path){
 location.hash='#publish';
@@ -7017,11 +7029,20 @@ pickPrompt();
 }
 // P0-3：设置读取失败的重试入口（重载后重绘设置面）
 function setFailRetry(){return loadSettings().then(renderSettings);}
+function mountBackup(){
+var host=$('backup-host');if(!host)return;
+if(host._bh&&host._bh.destroy){host._bh.destroy();host._bh=null;}
+var v=window.__msDist&&window.__msDist.views;
+if(!v||!v.loadD1Panels){window.addEventListener('ms:dist-ready',mountBackup,{once:true});return;}
+var ticket=(host._bt=(host._bt||0)+1);
+v.loadD1Panels().then(function(p){return p.loadBackupBadge();}).then(function(mod){if(ticket!==host._bt||!host.isConnected)return;host._bh=mod.mountBackupBadge(host);}).catch(function(err){toast('灾备面板装载失败：'+(err&&err.message||'未知错误'),ER);});
+}
 // 路由入口（原 renderRoute settings 分支整体迁入——A 类专项：分支归视图）
 VAPI.settings={enter:async function(){
 await loadSettings();
 renderSettings();
 loadAiMeter();
+mountBackup();
 }};
 function bindSettings(){
 $('cred-verify-btn').addEventListener('click',async function(){
@@ -7062,6 +7083,14 @@ aiPost(b,'档案已保存：'+n);
 $('ai-default-save').addEventListener('click',function(){aiPost({action:'set_default',name:$('ai-default-select').value},'默认档案已设置');});
 $('ai-route-save').addEventListener('click',function(){aiPost({action:'set_route',task:$('ai-route-task').value,profile:$('ai-route-profile').value},'路由已设置');});
 $('style-save').addEventListener('click',function(){aiPost({action:'save_style',content:$('style-area').value},'风格资产已保存');});
+var voiceOpen=$('voice-distill-open');
+if(voiceOpen)voiceOpen.addEventListener('click',function(){
+var host=$('voice-distill-host');if(!host)return;
+var v=window.__msDist&&window.__msDist.views;
+if(!v||!v.loadD1Panels){toast('文风蒸馏面板尚未就绪',ER);return;}
+var ticket=(host._vt=(host._vt||0)+1);
+v.loadD1Panels().then(function(p){return p.loadVoiceDistillPanel();}).then(function(mod){if(ticket!==host._vt||!host.isConnected)return;if(host._vh&&host._vh.destroy)host._vh.destroy();host._vh=mod.mountVoiceDistill(host);}).catch(function(err){toast('文风蒸馏面板装载失败：'+(err&&err.message||'未知错误'),ER);});
+});
 $('prompt-task-select').addEventListener('change',pickPrompt);
 $('prompt-save').addEventListener('click',function(){aiPost({action:'save_prompt',task:$('prompt-task-select').value,content:$('prompt-area').value},'覆盖已保存');});
 }
@@ -8670,13 +8699,33 @@ function bkDlgNew() {
     + '<p class="bk-field-error" id="bk-nb-err" role="alert" hidden></p></div>'
     + '<div class="bk-field"><label for="bk-nb-kind">类型</label><select class="input" id="bk-nb-kind"><option value="novel">长篇小说</option><option value="shorts">短篇小说集</option><option value="course">课程或专栏</option></select></div>'
     + '<div class="bk-field"><label for="bk-nb-target">目标字数</label><input class="input" id="bk-nb-target" type="text" inputmode="numeric" value="300000"></div>'
+    + '<div class="bk-field" id="bk-nb-tpl-f" hidden><label for="bk-nb-tpl">拆书节拍配方</label>'
+    + '<select class="input" id="bk-nb-tpl"><option value="blank">不使用模板（空白书稿）</option></select>'
+    + '<p class="hint">套用配方后首章自动携带模板节拍表，正文照常从零写。</p></div>'
     + '<div class="bk-dlg-foot"><button class="btn" id="bk-nb-cancel" type="button">取消</button><button class="btn btn-primary" id="bk-nb-go" type="button">创建</button></div>');
   var ti = $('bk-nb-title');
   ti.focus();
   ti.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); bkCreate(); } });
   on2('bk-nb-cancel', bkCloseDlg);
   on2('bk-nb-go', bkCreate);
+  bkFillTemplates();
   void dlg;
+}
+// B1-S3：拆书配方下拉（GET /api/deconstruct 的 templates；失败静默隐藏、不阻塞建书）
+function bkFillTemplates() {
+  getJSON('/api/deconstruct').then(function (d) {
+    var sel = $('bk-nb-tpl'), wrap = $('bk-nb-tpl-f');
+    var list = (d && d.templates) || [];
+    if (!sel || !wrap || !list.length) return;
+    list.forEach(function (t) {
+      if (!t || !t.name) return;
+      var o = document.createElement('option');
+      o.value = String(t.name);
+      o.textContent = String(t.name) + (t.beats ? '（' + Number(t.beats) + ' 拍）' : '');
+      sel.appendChild(o);
+    });
+    wrap.hidden = false;
+  }).catch(function () { /* 配方读面不可用 → 保持隐藏，建书照常 */ });
 }
 function bkCreate() {
   var t = ($('bk-nb-title').value || '').trim();
@@ -8688,9 +8737,13 @@ function bkCreate() {
     return;
   }
   var target = parseInt(($('bk-nb-target').value || '').replace(/[^0-9]/g, ''), 10) || 0;
+  var tpl = $('bk-nb-tpl');
+  var template = tpl && tpl.value ? tpl.value : '';
   var go = $('bk-nb-go');
   go.disabled = true;
-  postJSON('/api/book/create', { confirm: true, slug: bkSlug(t), title: t, kind: $('bk-nb-kind').value, target_chars: target }).then(function (r) {
+  var body = { confirm: true, slug: bkSlug(t), title: t, kind: $('bk-nb-kind').value, target_chars: target };
+  if (template && template !== 'blank') body.template = template;
+  postJSON('/api/book/create', body).then(function (r) {
     bkCloseDlg();
     BK.list = null;
     toast('书稿已创建', OK);
@@ -8791,8 +8844,26 @@ async function bkDlgCompile() {
     + '<div class="bk-field"><label for="bk-cf-profile">输出格式</label><select class="input" id="bk-cf-profile" disabled></select>'
     + '<p class="hint">格式是一套编译配置档案：标题模板、段间距、要不要卷标。</p></div>'
     + '<div id="bk-cf-checks"><p class="hint" id="bk-cf-state">正在读预检…</p></div>'
-    + '<div class="bk-dlg-foot"><button class="btn" id="bk-cf-cancel" type="button">取消</button><button class="btn btn-primary" id="bk-cf-go" type="button" disabled>开始编译</button></div>');
+    + '<div id="bk-prov-host"></div>'
+    + '<div class="bk-dlg-foot"><button class="btn" id="bk-prov-btn" type="button">查血统</button><button class="btn" id="bk-cf-cancel" type="button">取消</button><button class="btn btn-primary" id="bk-cf-go" type="button" disabled>开始编译</button></div>');
   on2('bk-cf-cancel', bkCloseDlg);
+  on2('bk-prov-btn', function () {
+    var host = $('bk-prov-host');
+    if (!host || !BK.slug) return;
+    var v = window.__msDist && window.__msDist.views;
+    if (!v || !v.loadD1Panels) {
+      host.textContent = '血统面板尚未就绪';
+      return;
+    }
+    var ticket = (host._pt = (host._pt || 0) + 1);
+    v.loadD1Panels().then(function (p) { return p.loadProvenanceCard(); }).then(function (mod) {
+      if (ticket !== host._pt || !host.isConnected) return;
+      if (host._ph && host._ph.destroy) host._ph.destroy();
+      host._ph = mod.mountProvenanceCard(host, { targetType: 'book', target: BK.slug });
+    }).catch(function (err) {
+      host.textContent = '血统面板装载失败：' + ((err && err.message) || '未知错误');
+    });
+  });
   var profiles = null;
   var issues = null;
   try {

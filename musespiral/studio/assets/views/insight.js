@@ -190,7 +190,16 @@ var rg=route.params.get('range');
 if(rg==='30'||rg==='90')state.irange=+rg;
 await Promise.all([loadStats(),loadPlatforms(),loadArticles(),loadMaterials(),loadCompose(true),refreshJobs(),renderHealth(),loadRadar(),loadWriting(true)]);
 renderInsight();
+mountAttribution();
 },repaint:renderInsight};
+function mountAttribution(){
+var host=$('attribution-host');if(!host)return;
+if(host._ah&&host._ah.destroy){host._ah.destroy();host._ah=null;}
+var v=window.__msDist&&window.__msDist.views;
+if(!v||!v.loadD1Panels){window.addEventListener('ms:dist-ready',mountAttribution,{once:true});return;}
+var ticket=(host._at=(host._at||0)+1);
+v.loadD1Panels().then(function(p){return p.loadAttributionPanel();}).then(function(mod){if(ticket!==host._at||!host.isConnected)return;host._ah=mod.mountAttributionPanel(host,{days:state.irange||90});}).catch(function(err){toast('归因面板装载失败：'+(err&&err.message||'未知错误'),ER);});
+}
 function bindInsight(){
 $('insight-range').addEventListener('click',function(e){
 var c=e.target.closest('[data-irange]');
@@ -198,6 +207,7 @@ if(!c)return;
 state.irange=+c.getAttribute('data-irange');
 history.replaceState(null,'','#insight'+(state.irange!==30?'?range='+state.irange:''));
 renderInsight();
+mountAttribution();
 });
 var SR=$('stats-range');
 if(SR)SR.addEventListener('click',function(e){

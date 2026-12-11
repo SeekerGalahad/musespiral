@@ -250,6 +250,9 @@ def session_detail(slug: str, root: str | Path | None = None) -> dict:
         "characters": _session_characters(session),
         # FEAT-4 伏笔账本（前端伏笔面板 + 未回收徽章计数数据面）
         "foreshadowing": [dict(x) for x in session.foreshadowing],
+        # Wave B-2 B2-S1（§3.3.4）：会话绑定的文风人设（空串=档案 active_persona）
+        # ——#compose 右栏 persona 选单的回填值（B2-S3 消费）。
+        "voice_persona": session.voice_persona,
     }
 
 
@@ -269,11 +272,14 @@ def new_session(
     root: str | Path | None = None,
     *,
     kind: str = KIND_ARTICLE,
+    voice_persona: str = "",
 ) -> Path:
     """建会话（目录+session.json+空 draft.md）；已存在拒绝（不覆盖）。
 
     kind（E-5 §3.6）：article 缺省 / novel（小说创作——右栏显示前情提要，
     prompt 注入前情提要 + 人物卡）。枚举外 → ComposeError。
+    voice_persona（Wave B-2 B2-S1 §3.3.4）：可选文风人设 id，空串=档案
+    active_persona（旧会话读缺省 "" 零破坏）。
     """
     if kind not in SESSION_KINDS:
         raise ComposeError(f"kind 必须是 {'/'.join(SESSION_KINDS)} 之一: {kind!r}")
@@ -299,10 +305,30 @@ def new_session(
         "characters": [],
         # FEAT-4：伏笔账本空态显式落盘（存量会话无该键由 from_meta 归一 []）
         "foreshadowing": [],
+        # Wave B-2 B2-S1：文风人设（空串=档案 active_persona，adopt 时不落 frontmatter）
+        "voice_persona": (voice_persona or "").strip(),
     }
     _write_json_atomic(_meta_path(d), meta)
     _atomic_write(_draft_path(d), b"")
     return d
+
+
+@_serialized
+def set_session_persona(
+    slug: str, voice_persona: str, root: str | Path | None = None
+) -> dict:
+    """更新 session.json 的 voice_persona（Wave B-2 B2-S1 §3.3.4；≤20 行）。
+
+    只改元数据，不动 draft/轮次；封版（adopted）会话拒绝（与其余写面同口径）。
+    空串 = 回到档案 active_persona（显式回退，不做删除键语义）。
+    """
+    persona = (voice_persona or "").strip()
+    session, d = _load_session(slug, root)
+    if session.status != STATUS_COMPOSING:
+        raise ComposeError(f"会话已采纳（{session.status}），voice_persona 不可改")
+    session.voice_persona = persona
+    _save_meta(session, d)
+    return {"slug": slug, "voice_persona": persona}
 
 
 def list_source_sections(path: str | Path) -> list[str]:

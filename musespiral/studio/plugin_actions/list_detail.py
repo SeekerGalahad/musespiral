@@ -21,6 +21,7 @@ from ... import config
 from ...core.plugins.version import HASH_KEY as VER_HASH_KEY
 from ...core.plugins.version import version_warnings
 from ...services import plugins_service
+from ...services.pipeline import recipes_service
 from ..security import _HttpError, _StudioContext
 
 
@@ -58,6 +59,16 @@ def _load_pipeline(pid: str) -> dict[str, Any]:
     if not isinstance(data, dict) or not isinstance(data.get("nodes"), list):
         raise _HttpError(500, f"流水线定义损坏: {pid}")
     return data
+
+
+def load_pipeline_or_recipe(pid: str) -> dict[str, Any]:
+    """C7 只读回退（HTTP 错误面）：已存定义优先 → 内置官方配方 → 404/500。"""
+    try:
+        return recipes_service.load_pipeline_or_recipe(pid)
+    except recipes_service.PipelineNotFound:
+        raise _HttpError(404, f"流水线不存在: {pid}") from None
+    except recipes_service.RecipeError as err:
+        raise _HttpError(500, str(err)) from None
 
 
 # ── GET 读面（routing._get_response 分派）──────────────────────
@@ -116,8 +127,12 @@ def _pipeline_detail_payload(ctx: _StudioContext, pid: str) -> dict[str, Any]:
     version_warnings（ARCH-4 §四）：保存时节点 hash 与当前已装插件 hash 不一致
     即给可读警告（可读字段 ``warnings``，前端横幅展示）——不阻塞加载，用户自行
     判断「插件升级后这条流水线是否仍兼容」。老流水线无 hash 键 → 零警告。
+
+    Phase 1 C7：本地无同名定义文件时**只读回退内置官方配方**（recipes id 形，
+    引擎形状节点 → 再水化同一条路）；两者皆无才 404。配方节点恒用当前插件
+    manifest 再水化且无保存期 hash 键 → warnings 恒空（零漂移面）。
     """
-    data = _load_pipeline(pid)
+    data = load_pipeline_or_recipe(pid)  # C7：已存定义优先 → 内置配方 → 404/500
     by_id = _manifests_by_id()
     return {
         "id": str(data.get("id") or pid),

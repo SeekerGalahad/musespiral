@@ -394,14 +394,15 @@ def test_contract_lock_membership() -> None:
     # TierC C0（2026-12-04，契约 §3.29）：GET 65→69（书稿树四读面）；POST 110→122（书稿树十一动作 + C1 compile）
     # TierC C5（2026-12-04）：GET +1（derive）；POST +8（storyboard/{build,save,render,approve} + audiobook/{speakers,script/save,cast,render}）
     # TierC F3（2026-12-05）：GET 77→78（derive/file 关键帧图）；POST 142→143（storyboard/animatic）
-    assert len(CONTRACT_GET_EXACT) == 79 and len(CONTRACT_POST_EXACT) == 147  # TierC C2 +2 GET +2 POST；C3 +1 GET +4 POST；C4 +4 GET（hooks/patches/pov audit/reopen impact）+6 POST（patch/{adopt,discard} + hooks/save + pov/audit_llm + finalize/reopen）；拆书 2026-12-06：GET +1（/api/deconstruct）/ POST +4
+    # Studio 2.0 Phase 1（2026-12-10，契约 §3.34）：GET 86→88（pipelines/recipes、pipelines/preflight）
+    assert len(CONTRACT_GET_EXACT) == 93 and len(CONTRACT_POST_EXACT) == 163  # Phase1 后 88/155；补强 +1/+2；P2 +1 GET +1 POST；WaveE +3/+5
 
 
 def test_job_kind_and_provenance_op_registered() -> None:
     from musespiral.core.materials import model
     from musespiral.jobs.store import KINDS
 
-    assert "localbook_fetch" in KINDS and len(KINDS) == 36  # TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；F3 +fiction_animatic；拆书 +fiction_deconstruct
+    assert "localbook_fetch" in KINDS and len(KINDS) == 40  # TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；F3 +fiction_animatic；拆书 +fiction_deconstruct；跨菜单 +book_export_txt；P1-2 +material_enrich
     assert "adopt" in model.PROVENANCE_OPS
     # 单链豁免真的生效（原始 text 携带单条 adopt 链可通过校验）
     row = model.make_material(

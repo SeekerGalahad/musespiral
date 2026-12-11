@@ -42,7 +42,14 @@ from ...core.fiction.context_layers import (
     layer_specs,
     visibility_filter,
 )
+from ...core.fiction.hooks import (
+    HookThresholds,
+    HooksError,
+    derive_hook_state,
+    hook_from_data,
+)
 from ...core.fiction.scenes import chapter_pov_default, scene_pov, scene_present
+from ...core.fiction.surfacing import build_surfacing
 from ...core.tree import ops
 from ...core.tree.count import count_chars
 from ...core.tree.scene_parse import strip_for_compile
@@ -189,6 +196,29 @@ def _scene_body(text: str, span: SceneSpan) -> str:
 # ---- 装配 ----
 
 
+def _derive_hook_rows(hooks: Sequence[Mapping[str, Any]], cursor: Cursor) -> list[dict[str, Any]]:
+    """宿主记录 → hooks_view 同形行（`derived` / `planted_chapter_display`）。
+
+    只读已读入内存的 hooks（零额外磁盘读）；坏行跳过不塌。`chapter_exists` /
+    `known_hook_ids` 不注入（判据缺失按通过计），与 `hooks_view` 的缺省口径一致。
+    """
+    out: list[dict[str, Any]] = []
+    for raw in hooks:
+        try:
+            record = hook_from_data(raw)
+        except HooksError:
+            continue
+        derived = derive_hook_state(record, cursor, HookThresholds())
+        out.append(
+            {
+                **record.to_dict(),
+                "derived": derived,
+                "planted_chapter_display": (record.planted[0] + 1) if record.planted else None,
+            }
+        )
+    return out
+
+
 def assemble_context(
     root: str | Path,
     req: SceneRequest,
@@ -202,18 +232,24 @@ def assemble_context(
     `embed_fn` / `available` 只供测试注入（零出网）；缺省走真实语义召回，
     Ollama 不可用时 `recalled` 层显式 `unavailable`，其余层不受影响。
     """
-    node_view = load_node(root, req.slug, req.node_id)  # 书/节点不存在 → BookNotFoundError
+    book_view = load_book(root, req.slug)  # 一次读齐；书不存在 → BookNotFoundError
+    node_view = load_node(root, req.slug, req.node_id, view=book_view)  # 节点不存在 → BookNotFoundError
     fs = BookFs(root, req.slug)
     span = _scene_span(node_view, req.scene_id)
     if span is None:
         raise ContextError("本章没有场景围栏" if req.scene_id is None else f"场景不存在: {req.scene_id!r}")
-    doc = load_book(root, req.slug).doc
+    doc = book_view.doc
     meta = ops.find(doc, req.node_id)
     chapters = [m for m in ops.flatten(doc) if m.kind == "chapter"]
     chapter_idx = next((i for i, m in enumerate(chapters) if m.id == req.node_id), 0)
     scene_idx = next(i for i, s in enumerate(node_view.scene_map.values()) if s.sid == span.sid)
     cursor: Cursor = (chapter_idx, scene_idx)
     pov = scene_pov(span, chapter_pov_default(meta) if meta else None)
+    pov_source = (
+        "scene"
+        if span.attrs.get("pov", "").strip()
+        else ("chapter_default" if meta and chapter_pov_default(meta) else "none")
+    )
     present = scene_present(span)
     focus = tuple(span.attrs.get("focus", "").split())
     body = _scene_body(node_view.text, span)
@@ -252,8 +288,18 @@ def assemble_context(
     }
     bundle.recalled = {"ok": "ok", "empty": "ok"}.get(rec.status, rec.status)
     manifest = bundle.manifest()
+    surfacing = build_surfacing(
+        cards=cards,
+        included=bundle.included,
+        cursor=cursor,
+        pov=pov,
+        pov_source=pov_source,
+        excluded_secrets=bundle.excluded_secrets,
+        hooks_rows=_derive_hook_rows(hooks, cursor),
+        scene_entity_ids=set(present) | ({pov} if pov else set()),
+    )
     fs.write_text_atomic(LAST_CONTEXT_FILE, json.dumps(manifest, ensure_ascii=False, indent=1) + "\n")
-    return {"manifest": manifest, "layers": {lo.key: lo.text for lo in bundle.layers}}
+    return {"manifest": manifest, "layers": {lo.key: lo.text for lo in bundle.layers}, "surfacing": surfacing}
 
 
 def load_last_context(root: str | Path, slug: str) -> dict[str, Any] | None:

@@ -160,6 +160,7 @@ from .store import (  # noqa: F401
     session_detail,
     session_dir,
     sessions_root,
+    set_session_persona,
     status,
 )
 from .prompt import (  # noqa: F401
@@ -410,6 +411,7 @@ __all__ = [
     "set_novel_summary",
     "set_rolling_summary",
     "set_session_kind",
+    "set_session_persona",
     "smart_start",
     "status",
     "style_block",

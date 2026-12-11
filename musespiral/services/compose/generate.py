@@ -14,6 +14,7 @@ from ...core.composition import (STATUS_ADOPTED, STATUS_COMPOSING, STATUS_EXPAND
                                  habits_pairs as _habits_pairs,
                                  validate_decision as _validate_decision)
 from ...core.habits import extract_habits, save_habits
+from ...core.article_sources import project_compose_sources
 from ...infra.ai import chat as _chat
 from ...infra.ai import chat_stream as _chat_stream
 from ...infra.ai import load_ai_config
@@ -390,6 +391,14 @@ def adopt(slug: str, root: str | Path | None = None) -> dict:
         post.metadata["source"] = session.sources[0].path
         if len(session.sources) > 1:
             post.metadata["source_extra"] = [s.path for s in session.sources[1:]]
+    # Wave B-2 B2-S1（§3.3.4）：正稿自动携带规范 sources 绑定与文风人设——
+    # 会话池 → Research Bundle 投影（material_id 作引用键；文件素材 src_NN），
+    # 空池不落键（既有正稿形状零变化）；voice_persona 空串不落键（回档案缺省）。
+    projected = project_compose_sources([s.to_dict() for s in session.sources])
+    if projected:
+        post.metadata["sources"] = [b.to_dict() for b in projected]
+    if session.voice_persona:
+        post.metadata["voice_persona"] = session.voice_persona
     final.write_text(
         frontmatter.dumps(post, allow_unicode=True, sort_keys=False), encoding="utf-8"
     )

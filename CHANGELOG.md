@@ -1,10 +1,61 @@
 # Changelog
 
-## [Unreleased]
+## [0.12.0] - 2026-12-11
 
-### 待发布
+### 后 Wave-D1 四轨落地（Studio 2.0 Phase 1 · 拆书与素材 P0+P1 · 素材架构 P2 · Wave E 移动端传书，2026-12-11）
 
-- （无）
+设计正典 = `docs/项目方案/musespiral/musespiral-后WaveD1全景路线图与ZCode实施总览-2026-12-10.md` 与四份 `2026-12-10` 详细设计文。**契约终值五元组逐一对齐总控 §3 全量合集**：`CONTRACT_GET_EXACT` 86→**93** / `CONTRACT_POST_EXACT` 155→**163** / `KINDS` 39→**40** / `TASKS` 45→**47** / MCP 16→**18**；`app.js` gzip **11,850 B ≤ 11,878 B 硬门**。整链由动态工作流串行落地：17/17 实施单元，每单元 8 道全量门禁实跑（3.13 与 3.10 双全量、tsc、vitest、两端构建、mypy、route_manifest），每轨独立验收 + 末端闭环复核（0 漂移 0 重复）。`[实测: ast/route_manifest/import 五元组 → 93/163/40/47/18；pytest 3.13 5234 passed / 3.10 5233 passed；vitest 512 passed]`
+
+- **第 1 轨 Studio 2.0 Phase 1（S1–S5）**：4 条官方流水线配方 + 插件展示元数据只读映射 + `GET /api/pipelines/{recipes,preflight}` 透明预检（0 兼容禁运行钮给推荐配方）；设置 2.0（`core/ai/routing_groups.py` 四场景分组 + `set_routes_batch` 整批原子 400 闸门 + 空 key 保留旧值零明文回显）；`#settings` 控制台 2.0 六分区（预设先预览后写盘；Wave D-1 文风蒸馏/Git 灾备双宿主租约承接；单屏唯一朱砂主按钮）；配方墙 + 人话节点卡（`#plugin-run` 首屏 4 卡）。§6.3 真浏览器走查两条独立实走全绿 `[实测: f133cab89f + 13f80b2f34 + 二次复核 :8781/:8782]`。
+- **第 2 轨 拆书与素材 P0+P1（Lane A/B/C + 收口）**：拆书首尾保真采样 `sample_chapter_head_tail` + Map 卡三字段（`value_shift/payoff_or_setup/arc_shift`）全链路 + Stage 1 后 `arc_shifts` 重算弧切分（修 Stage 0 时序缺陷）；只读 MCP 树 `deconstruct_list/deconstruct_tree_query`（MCP +2 → 18）；长素材分块多向量索引（`chunk_text_for_embedding` + `material_vector_chunks` + `INDEX_FULL_TEXT_MAX=24_000` 修 4,000 字隐性截断 + 三搜索函数 `exclude_ids`）；`materials.jsonl` 压缩维护（共享 `_WRITE_LOCK` + `compact.py` .bak 保 5 份 + L4 动作/CLI）；空闲预加工 sidecar（`enrich_service`；`core/materials` 纯度白名单为硬契约——json 解析归 L3）+ 写作期主动浮现（`material_resurface` 挂 article/compose）。
+- **第 3 轨 素材架构 P2（M1/M2/M3）**：文内 Highlight 子实体（`highlights.py` 偏移防漂移锚定 + Sidecar 零改 `materials.jsonl`（连续 10 操作 sha256 逐字节不变强断言）+ 10 线程并发零丢条 + 语义路 +0.05 加权返 `matched_snippet` + `[@mid#hl:hlid]` 引用解析 + `promote_spark` 入篮 dedup）+ 多源证据对比矩阵（`evidence_matrix_v1` 复用 `agent_run` 生命周期：反幻觉三态 `verified/paraphrased/not_mentioned` + `drop_cached` 降温重试 1 次 + 单行 `parse_error` 隔离 + 增补素材缓存命中复跑）；`GET/POST /api/materials/highlights`。
+- **第 4 轨 Wave E 移动端传书与碎片捕获（E-S0–S4）**：纯 stdlib EPUB 解析器（Zip Slip/Bomb 双门 + 产 `extracted.txt` 零改造兼容拆书实验室）+ 捕获窄门安全底层（0600 令牌/一次性配对码/爆破锁/令牌桶限流/CORS 白名单/`ms_cap_` 脱敏）+ 64 KiB 分块流式上传（边读边算 SHA-256，修整包读入内存 OOM 面）+ `/m` PWA（离线 IndexedDB 队列 + Web Share Target）+ 桌面配对抽屉（设置分区 3 经 `d1_panels.loadLanDropDrawer` 按需装载）+ 窄门对抗测试（`/api/settings`→404 / 无 Token→401 / 超限→413 / 恶意 Origin→403）+ `GET 93/POST 163` 三锁收口。
+- **收尾真浏览器走查（2026-12-11）**：T2/T3/T4 新 UI 冒烟 3/3 绿（`tests/e2e/test_wave_d1_tracks_walkthrough_e2e.py`：`/m` 页零外部 CDN 零 JS 异常；设置→`capture_drawer` 按需装载并真查询 `/api/capture/{config,recent}`；`#material` 激活按需装载 `material_books_panel → material_enrich_badge / material_highlights_shell → material_highlights + evidence_matrix_modal` 五块链路 + 整书聚合宿主与密度 chip）。`[实测: 3 passed]`
+
+### Wave D1（文风自进化与审校闭环 + 发布归因/Git 灾备 + TTS 退路，2026-12-09/10）
+
+设计正典 = `docs/项目方案/musespiral/musespiral-WaveD1-文风自进化与审校闭环-详细设计-2026-12-09.md`。
+
+- **D1-M0** 文风纯算法与密钥门 `[实测: 70a9fa15fe]`
+- **D1-M1** 文风蒸馏与原创度台账 `[实测: f413a91e2a]`
+- **D1-M2** 发布归因与 Git 灾备 `[实测: 9ecfea1c05]`
+- **D1-M3a** TTS 可插拔退路 `[实测: 56e896501d]`
+- 其后 Wave D-1 审查修复轮 `[实测: 7dc50f4837]`
+
+### Wave B（十三切片 + 缺口修复七项，2026-12-08）
+
+设计正典 = `docs/项目方案/musespiral/musespiral-WaveB{1,2,3}-*-2026-12-07.md` 与 `musespiral-WaveB-总览工作量评估与实施路线-2026-12-07.md`。随 **v0.12.0** 一并发布（原「本段不发布」的暂缓令已随发版解除）。
+
+- **十三切片**（B1 长篇书稿写作台 / B2 专栏与深度长文 / B3 视觉多页图卡与媒体）：
+  - **B1-S1** 后端纯读浮现投影 + 提案 Diff 增强 + 拆书模板接力。
+  - **B1-S2** CM6 光标感知 + 右栏「本场焦点」按需浮现检查器（`book_surfacing.ts`；请求序号 `ctxSeq` 丢弃过时回包防竞态）。
+  - **B1-S3** 拆书配方一键灌注 + 按拍扩写字数闸门 + 左树快捷过滤（`book_template_picker.ts` 懒加载 chunk）。
+  - **B1-S4** 三栏对照式提案裁决抽屉 + 双出口分流与 Stale 引导。
+  - **B2-S0** 契约与现役 P0/P1 缺陷收口（`article_workbench.ts` / `multimodal_panel.ts` / `edit_actions.py` / `article.js` ?tab 白名单）。`[实测: 提交 20748f98ec + 收编 29d89d92da]`
+  - **B2-S1** 后端语境贯通与轻接口（`core/article_sources.py` + `services/editor_context_service.py` + `compose` `voice_persona`/`adopt` 回写 + 2 条 POST：`/api/article/slop-check`、`/api/article/bind-sources`；`CONTRACT_POST_EXACT 149→151`）。
+  - **B2-S2** `#article` 同屏审改三栏工作台与引用溯源（`column_workbench.ts` + `column_workbench_panels.ts` + `column_citations.ts`，全部 Vite 懒加载，首屏零静态增量）。
+  - **B2-S3** `#compose` 专栏去噪、`#publish` 就绪徽标与全链收口（`column_compose_focus.ts` + `column_publish_readiness.ts`）。
+  - **B3-S1** 后端底座：`style_lock` + 溢出预检 + 视频轻量包出口（`GET /api/video/export`，`CONTRACT_GET_EXACT 81→82`）。
+  - **B3-S2** `#design` 多模壳 + Cover Cropper + Style Lock 检查器（`design_workbench.ts` + `design_cover_cropper.ts`）。
+  - **B3-S3** `#design` Deck Grid 多页网格 + CSS Grid 多图对比情绪板（`design_deck_grid.ts` + `design_compare_grid.ts`）。
+  - **B3-S4** `#design` 视频试片工作台 + `#insight` 反馈聚类入篮（`design_video_panel.ts` + `feedback_panel.ts`）。
+  - **B3-S5** 契约锁同步、体积门与真实本地媒体冒烟（`tests/test_wave_b3_api.py` + 三锁 + OpenAPI）。
+- **本段数字基线**：`CONTRACT_GET_EXACT=82` / `CONTRACT_POST_EXACT=151` / `KINDS=37` / `TASKS=43`；Studio 视图数不变。`[实测: python3 读 tests/test_architecture.py 两集合 len() → 82 / 151]`
+- **收口缺口修复**（设计正典 = `docs/项目方案/musespiral/musespiral-WaveB-缺口修复决策台账-2026-12-08.md`）：
+  - **#2** `POST /api/book/create` slug 重名由 **400 → 409**（新增专用异常 `BookExistsError`，只映射 slug 冲突，其余 `BookError` 仍 400）。
+  - **#14** `POST /api/article/bind-sources` 空 `material_ids` 由 **200 {ok:false} → 400**（非空校验）。
+  - **#28** 创作篮 `StagingTray.add()` 溢出返回 `truncated` 信号，三处入篮入口（`feedback_panel` / `insight_radar_tray` / `design_compare_grid`）与弹层头部「已满」角标给出提示，不再静默截断。
+  - **#18** `column_workbench_panels.ts` 的实时 Slop 回包接入 `generationGuard`（切文章作废旧回包）。
+  - **#4** `book_template_picker.ts` 收到 261→**260** 物理行（守 ≤260 门，无行为变化）。
+  - **#3/#9/#10/#20/#22/#24** 三份设计文档口径回写实际实现（首章 `n000001`、序号丢弃代替 `AbortController`、`.venv/bin/python -m pytest`、文件清单数量、真实符号引用、`CONTRACT_POST_EXACT=151`）。
+  - **#19** B2 设计首屏 `app.js` 增量预算由 `<150 B` 重锚为实测 `<400 B`（实测 +370 B；硬门 61,440 B 未破）。
+  - **#11/#6** 本 CHANGELOG 段 + B1 偏离台账（`musespiral-WaveB1-偏离台账-2026-12-08.md`）。
+- **A3 批次（跨线接线 + 风格锚点语义，2026-12-08）**（正典 = 同上台账 **§五**）：
+  - **#34** 书稿节点保存不再静默擦除身份头**非身份键**（`serialize_node_text` 通用未知键保留；旧节点头块逐字节不变）——真数据丢失缺陷修复。
+  - **#35** `#book` 创作篮横幅补「＋ 取材新建书稿」（**零新增路由**，新模块 `context_book_bridge.ts`）。
+  - **#27** 系列视觉锚点 deck 重建透传（`design_style_lock.ts::deckBuildParams` + `design_deck_grid.ts` 接线）；B3 设计 §1.1 措辞按实测口径收回（拆 `design_deck_model.ts` 守 ≤400 行）。
+  - **#32** B1 拆书模板 → B2 专栏**数据面缺桥**：降级留档（B2 设计 §五 + 下一波候选）。
+  - **#6/#33** `_action_book_node_save` docstring 注释漂移改正；「立绘延后」定性纠正为设计内延后（非缺口）。
 
 ## [0.11.0] - 2026-12-07
 

@@ -110,7 +110,15 @@ JOBS_FILE = "jobs.jsonl"
 #   （**不属于任何书目录**，零污染）；单章失败不阻塞其余章；预算超限整单
 #   failed 且 notes 写明已用次数、不产出部分模板；result={run_id,status,
 #   chapters,counts,calls,cache_hits,summary,run_dir,templates_written[]}（35→36）
-KINDS: frozenset[str] = frozenset({"adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite", "fetch", "sync_stats", "compose_generate", "ingest", "clip", "visual_export", "agent_run", "topic_radar", "pipeline", "book_search", "book_fetch", "tts_generate", "plugin_pipeline", "quality_loop", "localbook_fetch", "editorial_review", "xhs_deck_render", "video_render", "book_import", "book_compile", "fiction_beats", "fiction_expand", "fiction_extract", "fiction_pov_audit", "fiction_storyboard", "fiction_keyframe", "fiction_speaker", "fiction_audiobook", "fiction_animatic", "fiction_deconstruct"})
+# book_export_txt：跨菜单工作流打通（2026-12-07）——网络书逐章拉取（复用 book_cache）
+#   → 合并标准 UTF-8 TXT 落 `~/.musespiral/localbooks/exported/` → 可选自动注册
+#   本地书架；result={book_hash,filename,localbook_id,chapters_total,chapters_ok,
+#   failed[],bytes,download_url}（36→37）
+# voice_distill：Wave D-1 M1（2026-12-10）文风蒸馏任务。样本不足的请求不入队（37→38）
+# backup_run：Wave D-1 M2（2026-12-10）Git 文本灾备。冲突的请求不入队（38→39）
+# material_enrich：拆书与素材架构补强 P1-2（2026-12-11）素材空闲预加工批次。
+#   候选只落 enrich/<id>.json sidecar，绝不写 materials.jsonl（39→40）
+KINDS: frozenset[str] = frozenset({"adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite", "fetch", "sync_stats", "compose_generate", "ingest", "clip", "visual_export", "agent_run", "topic_radar", "pipeline", "book_search", "book_fetch", "book_export_txt", "tts_generate", "plugin_pipeline", "quality_loop", "localbook_fetch", "editorial_review", "xhs_deck_render", "video_render", "book_import", "book_compile", "fiction_beats", "fiction_expand", "fiction_extract", "fiction_pov_audit", "fiction_storyboard", "fiction_keyframe", "fiction_speaker", "fiction_audiobook", "fiction_animatic", "fiction_deconstruct", "voice_distill", "backup_run", "material_enrich"})
 # 终态集合：done / failed 之外，Tier C C5 增 rate_limited（有声书遇 edge-tts
 # 限流置暂停而非失败，由 runner.JobPaused 落盘——TierC-03 §4.3）。clean()
 # 只删 done/failed（rate_limited 行保留待用户点「继续」）。

@@ -36,6 +36,35 @@ from .security import (
 )
 
 
+def _article_context(ctx: _StudioContext, data: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Wave B-2 B2-S1（§3.4.1）：解析可选 `article`/`persona` → (persona, bundle_context)。
+
+    `article` 缺省 = 不注入文章语境（既有行为）；给了就经
+    editor_context_service.load_article_ai_context 读 voice_persona 与绑定素材块。
+    `persona` 显式优先（即使没给 article 也生效）。路径越界 → 400；文章不存在
+    → 404（_resolve_file 语义）；语境读取失败一律降级为空（AI 调用不被语境挡掉）。
+    """
+    from ..services import editor_context_service
+
+    persona = data.get("persona")
+    if persona is not None and not isinstance(persona, str):
+        raise _HttpError(400, "persona 必须是字符串（选填，VOICE.md 人设 id）")
+    persona = (persona or "").strip() or None
+    article_rel = data.get("article")
+    if article_rel is None:
+        return persona, None
+    if not isinstance(article_rel, str) or not article_rel.strip():
+        raise _HttpError(400, "article 必须是 root 内相对路径字符串（选填）")
+    article_path = _resolve_file(ctx.root, article_rel.strip())
+    try:
+        loaded = editor_context_service.load_article_ai_context(
+            article_path, persona_override=persona
+        )
+    except (OSError, ValueError):
+        return persona, None
+    return loaded["voice_persona"] or None, loaded["bundle_context"] or None
+
+
 def _action_editor_ai(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
     """POST /api/editor/ai-action → `{ok:true, action, task, gen, original}`。
 
@@ -43,9 +72,13 @@ def _action_editor_ai(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, An
     前端缓存：选区在 AI 往返期间可能被用户改动，以服务端回显的事实为对照
     基准（前端仍以自身选区做替换，回显仅供展示与校验）。
 
+    Wave B-2 B2-S1（§3.4.1）新增可选 `article` / `persona`：给了 article
+    就注入该文文章的文章语境（文风人设 + 绑定素材参考块，见
+    editor_context_service.load_article_ai_context）。
+
     400（表单校验）：action 枚举外 / text 缺失或非字符串（`_require_str` 统一
-    文案）/ context 非字符串。200 {ok:false}（业务）：文字为空/过长、
-    AI 未配置、AI 调用失败、空响应。
+    文案）/ context 非字符串 / persona 非字符串 / article 非字符串。200
+    {ok:false}（业务）：文字为空/过长、AI 未配置、AI 调用失败、空响应。
     """
     action = data.get("action")
     if not isinstance(action, str) or action not in editor_ai_service.EDITOR_ACTIONS:
@@ -59,8 +92,11 @@ def _action_editor_ai(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, An
     context = data.get("context")
     if context is not None and not isinstance(context, str):
         raise _HttpError(400, "context 必须是字符串（选填，选中文字周边的上下文）")
+    persona, bundle_context = _article_context(ctx, data)
     try:
-        result = editor_ai_service.run_action(action, text, context)
+        result = editor_ai_service.run_action(
+            action, text, context, persona=persona, bundle_context=bundle_context
+        )
     except editor_ai_service.EditorAIError as err:
         return _error_payload(err, ctx.root)
     except AIError as err:
@@ -78,8 +114,12 @@ def _action_editor_ghost(ctx: _StudioContext, data: dict[str, Any]) -> dict[str,
     task 行记账，前端请求数即台账数）。
 
     400（表单校验）：context 缺失或非字符串（`_require_str` 统一文案）/
-    title 非字符串 / tags 既非字符串数组也非字符串。200 {ok:false}（业务）：
-    context 纯空白、AI 未配置、AI 调用失败、空响应。
+    title 非字符串 / tags 既非字符串数组也非字符串 / persona 非字符串 /
+    article 非字符串。200 {ok:false}（业务）：context 纯空白、AI 未配置、
+    AI 调用失败、空响应。
+
+    Wave B-2 B2-S1（§3.4.1）：同 ai-action 的可选 `article` / `persona` 注入
+    （ghost 的参考块只取 ≤600 字短线索，见 run_ghost）。
     """
     context = _require_str(data, "context")
     title = data.get("title")
@@ -91,8 +131,11 @@ def _action_editor_ghost(ctx: _StudioContext, data: dict[str, Any]) -> dict[str,
     )
     if not tags_ok:
         raise _HttpError(400, "tags 必须是字符串数组（选填，文章标签）")
+    persona, bundle_context = _article_context(ctx, data)
     try:
-        result = editor_ai_service.run_ghost(context, title, tags)
+        result = editor_ai_service.run_ghost(
+            context, title, tags, persona=persona, bundle_context=bundle_context
+        )
     except editor_ai_service.EditorAIError as err:
         return _error_payload(err, ctx.root)
     except AIError as err:

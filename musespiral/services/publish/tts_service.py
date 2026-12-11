@@ -321,6 +321,10 @@ def synthesize_article(
     path = Path(article_path)
     if not path.is_file():
         raise TTSServiceError(f"文章不存在: {path}")
+    from ...config import home_dir
+    if (home_dir() / "tts.json").is_file():
+        from .tts_provider_service import synthesize_with_fallback
+        return synthesize_with_fallback(path, voice, rate)
     script = speech_text(parse_article(path))
     return synthesize(script, voice, rate, out_path=mp3_path_for(path))
 

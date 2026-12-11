@@ -8,7 +8,7 @@
  *   以及 Per-Hunk 乐观锁应用（`POST /api/article/apply`）。
  */
 
-import { postJSON } from '../core/api';
+import { ApiError, postJSON } from '../core/api';
 import {
   draftGuard,
   makeArticleDraftKey,
@@ -60,6 +60,8 @@ export interface ArticleWorkbenchOptions {
   rootName?: string;
   onSaveArticle?: (path: string, content: string) => Promise<void>;
   onSlashAi?: (path: string, selectionText: string) => void;
+  /** 正文经 `POST /api/article/apply` 落盘后回灌：classic 视图同步 CM5 / textarea（BUG-B2-1③）。 */
+  onBodySynced?: (body: string, bodySha256: string) => void;
 }
 
 export class ArticleWorkbench {
@@ -68,6 +70,9 @@ export class ArticleWorkbench {
   private readonly rootName: string;
   private readonly onSaveArticle?: (path: string, content: string) => Promise<void>;
   private readonly onSlashAi?: (path: string, selectionText: string) => void;
+  /** 灌正文（BUG-B2-1③）：回调供 classic 视图同步 CM5/textarea；字段供无 shell 时读取。 */
+  onBodySynced?: (body: string, bodySha256: string) => void;
+  lastSyncedBody = '';
 
   private shell: Cm6ShellHandle | null = null;
   private container: HTMLElement | null = null;
@@ -88,8 +93,8 @@ export class ArticleWorkbench {
     this.rootName = opts.rootName ?? 'default';
     this.onSaveArticle = opts.onSaveArticle;
     this.onSlashAi = opts.onSlashAi;
+    this.onBodySynced = opts.onBodySynced;
   }
-
   isMounted(): boolean {
     return this.shell !== null;
   }
@@ -228,35 +233,39 @@ export class ArticleWorkbench {
     this.shell?.setHunks(hunks);
   }
 
-  /**
-   * 一键采纳单条编审批注：转 0-based 半开 patch 并提交 POST /api/article/apply。
-   */
+  /** 一键采纳单条编审批注 → POST /api/article/apply（Wave B-2 BUG-B2-1：confirm:true +
+   *  body/body_sha256 推进乐观锁并回灌正文；409 如实提示并返回 false）。 */
   async applyAnnotationSuggestion(ann: EditorialAnnotation): Promise<boolean> {
     if (!this.activePath || !ann.suggested_replacement) return false;
-    const annotMod = await loadAnnotationsModule();
-    const patch = annotMod.annotationToHunkPatch(ann);
+    const patch = (await loadAnnotationsModule()).annotationToHunkPatch(ann);
     if (!patch) return false;
 
     const capturedPath = this.activePath;
     const capturedGen = this.store.getState().articleGen;
-    const res = await postJSON<{ ok?: boolean; body?: string; sha256?: string }>(
-      '/api/article/apply',
-      {
-        article: capturedPath,
-        source: 'editorial',
-        scope: 'hunks',
-        base_sha256: this.activeBaseSha,
-        hunks: [patch],
-      },
-      { abortKey: `article:apply:${capturedPath}` },
-    );
-
+    let res: { body?: string; body_sha256?: string; sha256?: string };
+    try {
+      res = await postJSON<typeof res>(
+        '/api/article/apply',
+        {
+          confirm: true, article: capturedPath, source: 'editorial',
+          scope: 'hunks', base_sha256: this.activeBaseSha, hunks: [patch],
+        },
+        { abortKey: `article:apply:${capturedPath}` },
+      );
+    } catch (err) {
+      // 乐观锁冲突：如实告知并让对方重算，绝不静默覆写。
+      if (!(err instanceof ApiError) || err.status !== 409) throw err;
+      showToast('正文已变更，请刷新编审或基于最新正文重算', 'info');
+      return false;
+    }
     if (capturedGen === this.store.getState().articleGen && typeof res.body === 'string') {
-      this.activeBaseSha = String(res.sha256 ?? this.activeBaseSha);
+      this.activeBaseSha = String(res.body_sha256 ?? res.sha256 ?? this.activeBaseSha);
+      this.lastSyncedBody = res.body;
       this.shell?.setValueExternal(res.body);
       this.dirty = false;
       this.updateStatusUi(res.body);
       await this.guard.remove(makeArticleDraftKey(this.rootName, capturedPath));
+      this.onBodySynced?.(res.body, this.activeBaseSha); // classic 视图同步 CM5/textarea
     }
     return true;
   }

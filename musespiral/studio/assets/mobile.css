@@ -1,0 +1,91 @@
+/* musespiral Wave E E-S3：/m 移动壳样式（<768px 单手拇指布局；零外部字体/图标）。 */
+:root {
+  --m-bg: #14161c;
+  --m-card: #1d2028;
+  --m-line: #2b303c;
+  --m-txt: #e6e9ee;
+  --m-sub: #9aa3b2;
+  --m-acc: #5e9eeb;
+  --m-ok: #4cc38a;
+  --m-err: #e5484d;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--m-bg); color: var(--m-txt); }
+body {
+  font: 16px/1.6 -apple-system, "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+.m-root {
+  max-width: 640px; margin: 0 auto; padding: 12px 12px calc(24px + env(safe-area-inset-bottom));
+}
+
+/* ── 顶栏 ── */
+.m-head { display: flex; align-items: center; gap: 12px; padding: 8px 4px 16px; }
+.m-logo {
+  width: 40px; height: 40px; border-radius: 12px; background: var(--m-card);
+  border: 1px solid var(--m-line); color: var(--m-acc);
+  font: 700 22px/40px ui-serif, Georgia, serif; text-align: center;
+}
+.m-head-txt { flex: 1; min-width: 0; }
+.m-head h1 { margin: 0; font-size: 18px; }
+.m-status { margin: 2px 0 0; font-size: 12px; color: var(--m-sub); }
+.m-status.m-on { color: var(--m-ok); }
+.m-status.m-off { color: var(--m-err); }
+.m-badge {
+  background: var(--m-acc); color: #fff; border-radius: 999px;
+  font-size: 12px; line-height: 1; padding: 6px 10px;
+}
+
+/* ── 卡片 ── */
+.m-card {
+  background: var(--m-card); border: 1px solid var(--m-line);
+  border-radius: 14px; padding: 14px; margin-bottom: 14px;
+}
+.m-card h2 { margin: 0 0 10px; font-size: 15px; }
+.m-card h2 small { color: var(--m-sub); font-weight: 400; font-size: 11px; margin-left: 6px; }
+.m-hint { color: var(--m-sub); font-size: 12px; margin: 6px 0; }
+.m-err { color: var(--m-err); font-size: 12px; margin: 8px 0 0; }
+
+/* ── 表单 ── */
+.m-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.m-input {
+  flex: 1; min-width: 0; background: var(--m-bg); color: var(--m-txt);
+  border: 1px solid var(--m-line); border-radius: 10px;
+  padding: 10px 12px; font: inherit; width: 100%;
+}
+.m-area { resize: vertical; margin-bottom: 8px; }
+.m-btn {
+  background: var(--m-acc); color: #fff; border: 0; border-radius: 10px;
+  padding: 10px 18px; font: 600 15px/1 inherit; flex: none;
+}
+.m-btn:disabled { opacity: 0.5; }
+.m-toggles { margin-top: 10px; }
+.m-toggles label { color: var(--m-sub); font-size: 13px; display: flex; gap: 4px; align-items: center; }
+.m-toggles input { accent-color: var(--m-acc); }
+
+/* ── 传书队列 ── */
+.m-pick input[type="file"] { display: none; }
+.m-pick-btn {
+  display: block; text-align: center; border: 1px dashed var(--m-acc);
+  color: var(--m-acc); border-radius: 10px; padding: 18px 10px; font-size: 14px;
+}
+.m-queue, .m-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.m-queue li {
+  padding: 8px 0; border-top: 1px solid var(--m-line); font-size: 13px;
+}
+.m-queue .m-q-line {
+  height: 4px; border-radius: 2px; background: var(--m-line);
+  margin-top: 6px; overflow: hidden;
+}
+.m-queue .m-q-bar { height: 100%; width: 0; background: var(--m-acc); transition: width 0.2s; }
+.m-queue .m-q-meta { color: var(--m-sub); font-size: 11px; }
+.m-q-ok .m-q-bar { background: var(--m-ok); }
+.m-q-fail .m-q-bar { background: var(--m-err); width: 100% !important; }
+
+/* ── 最近列表 ── */
+.m-list li {
+  padding: 8px 0; border-top: 1px solid var(--m-line);
+  font-size: 13px; display: flex; justify-content: space-between; gap: 10px;
+}
+.m-list .m-li-sub { color: var(--m-sub); font-size: 11px; flex: none; }
+.m-list li:first-child { border-top: 0; }

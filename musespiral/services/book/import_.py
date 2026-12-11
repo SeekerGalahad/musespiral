@@ -23,6 +23,7 @@ from ...core.localbook.chapters import parse_chapters, split_fixed
 from ...core.tree.model import NodeMeta, TreeDoc
 from .store import (
     BookError,
+    BookExistsError,
     _slug_lock,
     serialize_node_text,
     write_book_skeleton,
@@ -220,7 +221,7 @@ def _check_slug_free(root: Path, slug: str) -> None:
     if not SLUG_RE.fullmatch(slug or ""):
         raise BookError(f"非法书稿 slug: {slug!r}")
     if book_dir(root, slug).exists():
-        raise BookError(f"同名书稿已存在: {slug}")
+        raise BookExistsError(f"同名书稿已存在: {slug}")
 
 
 def _import_locked(
@@ -285,7 +286,7 @@ def _import_locked(
                 raise ImportCanceled("导入已取消（骨架落盘后）")
             # 整体 rename 进位（同目录 rename 原子；目标已在锁内复查不存在）
             if book_dir_final.exists():
-                raise BookError(f"同名书稿已存在: {slug}")
+                raise BookExistsError(f"同名书稿已存在: {slug}")
             tmp.rename(book_dir_final)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)

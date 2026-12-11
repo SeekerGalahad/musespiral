@@ -12,7 +12,7 @@ OSError/FileExistsError 原样上抛，路径返回绝对 Path。批注 sidecar 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import frontmatter
 
@@ -61,18 +61,36 @@ def _split_head_body(text: str) -> tuple[str, str]:
     return "".join(lines[: close + 1]), "".join(lines[close + 1 :])
 
 
-def annotate_rewrite(article_path: str | Path, annotations: list[dict[str, Any]]) -> Path:
+def annotate_rewrite(
+    article_path: str | Path,
+    annotations: list[dict[str, Any]],
+    *,
+    annotation_ids: Sequence[str] | None = None,
+    overwrite: bool = False,
+) -> Path:
     """按批注 AI 改写并产出预览文件，返回输出路径。
 
     预览文件 <stem>.annotated.md 已存在即拒绝覆盖（FileExistsError）；
     批注为空 ValueError；AI 未配置/网络失败抛 ai.AIError；写盘失败抛
     OSError。产物 frontmatter 沿袭原文并记 ai_model。
+
+    Wave B-2 B2-S1（§3.3.2）两个向后兼容参数：
+    - `annotation_ids` 非空 → 只保留 id 命中的批注（「仅按此条改写」单条
+      案）；过滤后为空抛 ValueError（可读，不空跑 AI）；
+    - `overwrite=False`（缺省）维持既有 FileExistsError 守卫（存量单测
+      零改动）；`overwrite=True` 允许覆盖已有预览件（原文仍绝不触碰）。
     """
     path = Path(article_path)
-    if not annotations:
+    picked = list(annotations)
+    if annotation_ids is not None:
+        wanted = {str(a) for a in annotation_ids}
+        picked = [item for item in picked if str(item.get("id")) in wanted]
+        if not picked:
+            raise ValueError("指定的批注不存在或已删除")
+    if not picked:
         raise ValueError("没有批注可应用：批注列表为空")
     out = path.with_name(f"{path.stem}.annotated.md")
-    if out.exists():
+    if out.exists() and not overwrite:
         raise FileExistsError(f"预览文件已存在，拒绝覆盖: {out.name}（人工确认后可删除再生成）")
     _, body = _split_head_body(_read_article_text(path))
     notes = "\n".join(
@@ -82,7 +100,7 @@ def annotate_rewrite(article_path: str | Path, annotations: list[dict[str, Any]]
             span="-" + str(item["line_end"]) if item["line_end"] != item["line_start"] else "",
             comment=item["comment"],
         )
-        for index, item in enumerate(annotations)
+        for index, item in enumerate(picked)
     )
     messages: list[dict[str, str]] = []
     # F44 + B4 style 块（优先 VOICE.md，缺失回退 habits+范文；全无 → 空串不注入）

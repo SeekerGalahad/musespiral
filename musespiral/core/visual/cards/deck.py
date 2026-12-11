@@ -22,21 +22,21 @@ from PIL import Image, ImageDraw
 
 from ...content.parser import ParsedArticle, parse_article
 from ..canvas.layout import load_font, wrap_text
-from . import templates
+from . import deck_style, templates
 
 SCHEMA_VERSION = 1
 DEFAULT_RATIO = "3:4"
 DEFAULT_THEME = "lapis"
 
-# 单卡容量上限（§4.1.2：正文 ≤180 汉字或 ≤4 条 bullet）
-MAX_BODY_CHARS = 180
-MAX_BULLETS_PER_SLIDE = 4
+# 单卡容量上限/缩字档位/风格锁上限：单一事实源在 deck_style（B3-S1）
+MAX_BODY_CHARS = deck_style.MAX_BODY_CHARS
+MAX_BULLETS_PER_SLIDE = deck_style.MAX_BULLETS_PER_SLIDE
+BODY_FONT_STEPS = deck_style.BODY_FONT_STEPS
+STYLE_LOCK_THEME_MAX = deck_style.STYLE_LOCK_THEME_MAX
+STYLE_LOCK_PREFIX_MAX = deck_style.STYLE_LOCK_PREFIX_MAX
 MAX_TAGS = 6
 SOFT_MAX_SLIDES = 12
 XHS_HARD_MAX_SLIDES = 18
-
-# 溢出缩字档位（默认 36px → 溢出降 1 档 30px → 仍溢出标记 overflow_warn=True）
-BODY_FONT_STEPS: tuple[int, ...] = (36, 30)
 
 VALID_SLIDE_KINDS: tuple[str, ...] = ("cover", "content", "ending")
 
@@ -195,8 +195,12 @@ def build_deck_outline(
     theme: str = DEFAULT_THEME,
     ratio: str = DEFAULT_RATIO,
     brand: dict[str, Any] | None = None,
+    style_lock: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """确定性文章 → 可编辑 Deck 大纲（零 LLM，绝不丢弃任何 H2 标题）。"""
+    """确定性文章 → 可编辑 Deck 大纲（零 LLM，绝不丢弃任何 H2 标题）。
+
+    B3-S1：``style_lock`` 可选透传（归一后随 deck 落盘；None=未锁定）。
+    """
     if isinstance(article_source, ParsedArticle):
         article = article_source
         fallback_stem = Path(article_rel).stem if article_rel else "untitled"
@@ -331,8 +335,18 @@ def build_deck_outline(
         "size": [size[0], size[1]],
         "theme": theme,
         "brand": brand_cfg,
+        # B3-S1：跨载体视觉锚点（与 design.json 同构；None=未锁定）
+        "style_lock": normalize_style_lock(style_lock),
         "slides": slides,
     }
+
+
+# ── B3-S1 风格锁与溢出预检：实现拆在 deck_style.py（单文件 ≤400 行红线），
+# 此处 re-export 保住设计文档点名的符号面（deck.normalize_style_lock 等恒可用）。
+normalize_style_lock = deck_style.normalize_style_lock
+estimate_slide_overflow = deck_style.estimate_slide_overflow
+check_deck_overflow = deck_style.check_deck_overflow
+resolve_style_lock_merge = deck_style.resolve_style_lock_merge
 
 
 def validate_and_normalize_deck(raw: dict[str, Any]) -> dict[str, Any]:
@@ -384,6 +398,8 @@ def validate_and_normalize_deck(raw: dict[str, Any]) -> dict[str, Any]:
         "size": [size[0], size[1]],
         "theme": theme,
         "brand": brand_cfg,
+        # B3-S1：跨载体视觉锚点（None=未锁定；老 deck.json 缺键零破坏补 None）
+        "style_lock": normalize_style_lock(raw.get("style_lock")),
         "slides": slides,
     }
 
@@ -395,6 +411,7 @@ def merge_ai_outline(
     theme: str = DEFAULT_THEME,
     ratio: str = DEFAULT_RATIO,
     brand: dict[str, Any] | None = None,
+    style_lock: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """将 AI 拆解出的 slides 列表归一为标准 deck.json。"""
     if not isinstance(ai_slides, list) or not ai_slides:
@@ -405,6 +422,7 @@ def merge_ai_outline(
         "ratio": ratio,
         "theme": theme,
         "brand": brand or {},
+        "style_lock": style_lock,
         "slides": ai_slides[:XHS_HARD_MAX_SLIDES],
     })
 
@@ -744,11 +762,17 @@ __all__ = [
     "MAX_BULLETS_PER_SLIDE",
     "SCHEMA_VERSION",
     "SOFT_MAX_SLIDES",
+    "STYLE_LOCK_PREFIX_MAX",
+    "STYLE_LOCK_THEME_MAX",
     "XHS_HARD_MAX_SLIDES",
     "build_deck_outline",
+    "check_deck_overflow",
+    "estimate_slide_overflow",
     "merge_ai_outline",
+    "normalize_style_lock",
     "render_deck_html",
     "render_slide_html",
     "render_slide_pillow",
+    "resolve_style_lock_merge",
     "validate_and_normalize_deck",
 ]

@@ -1,0 +1,8 @@
+/* P1-2 素材预加工候选卡（懒加载 chunk 样式） */
+.enrich-card { border: 1px dashed var(--border, #bbb); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.enrich-title { font-weight: 600; font-size: 12px; color: var(--muted, #666); }
+.enrich-summary { margin: 6px 0; }
+.enrich-points { margin: 4px 0 8px 18px; }
+.enrich-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.enrich-chip { border: 1px dashed currentColor; border-radius: 999px; padding: 1px 8px; background: transparent; cursor: pointer; }
+.enrich-chip:disabled { opacity: .5; cursor: wait; }

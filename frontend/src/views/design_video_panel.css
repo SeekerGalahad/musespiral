@@ -1,0 +1,65 @@
+/**
+ * B3-S4 讲解视频试片工作台样式（懒加载 chunk，随 design_video_panel 块走）。
+ *
+ * 只加 `.dv-vp*` 前缀新类：不覆写 design.css / design_workbench.css 任何既有选择器
+ * （单图 SVG 编辑器与 B3-S2/S3 各面板零回归）。零 Canvas、零绘制引擎。
+ */
+
+/* ── 控制条 ───────────────────────────────────────────────────────── */
+.dv-vp-bar { gap: 8px; flex-wrap: wrap; }
+.dv-vp-sel { width: auto; min-width: 120px; padding: 4px 8px; font-size: var(--fs-caption); }
+.dv-vp-status { font-size: var(--fs-caption); font-weight: 600; color: var(--ink-1); }
+.dv-vp-acts { gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+.dv-vp-note { font-size: var(--fs-micro); }
+
+/* ── 试片区 ───────────────────────────────────────────────────────── */
+.dv-vp-stage { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.dv-vp-video {
+  width: 100%;
+  max-width: 560px;
+  border-radius: var(--radius-card);
+  background: var(--paper-2);
+  border: 1px solid var(--line-1);
+}
+.dv-vp-chapters { display: flex; flex-wrap: wrap; gap: 6px; }
+.dv-vp-ch { padding: 3px 10px; font-size: var(--fs-micro); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── 分镜与风险诊断（默认折叠）────────────────────────────────────── */
+.dv-vp-details {
+  margin-top: 12px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-card);
+  background: var(--paper-1);
+  padding: 8px 12px;
+}
+.dv-vp-details summary {
+  cursor: pointer;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--ink-1);
+}
+.dv-vp-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: var(--fs-micro);
+}
+.dv-vp-table th,
+.dv-vp-table td {
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line-1);
+  vertical-align: top;
+}
+.dv-vp-table th { color: var(--ink-3); font-weight: 600; }
+.dv-vp-table tr.is-warn td { background: color-mix(in srgb, var(--amber) 8%, transparent); }
+.dv-vp-unmapped {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px dashed color-mix(in srgb, var(--amber) 60%, var(--line-2));
+  border-radius: var(--radius-btn);
+  font-size: var(--fs-micro);
+  color: var(--ink-2);
+}
+.dv-vp-unmapped ul { margin: 6px 0 0 18px; padding: 0; }
+.dv-vp-unmapped li { margin-bottom: 2px; }

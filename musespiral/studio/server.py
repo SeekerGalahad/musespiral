@@ -20,7 +20,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from ..infra import capture_auth
 from ..infra.events import default_bus
+from . import capture_actions
 from .actions import _ACTION_ROUTES
 from .assets import (
     _maybe_gzip,
@@ -53,7 +55,11 @@ from .security import (
 # confirm 走 query `?confirm=1` 特判（契约 §1.2 的形式修订——同文案同语义），
 # 不经 _ACTION_ROUTES 的 JSON 动作分派；路由面锁（test_architecture
 # CONTRACT_POST_EXACT）与 _ACTION_ROUTES 取并集对拍。
-_BINARY_POST_ROUTES = frozenset({"/api/materials/upload"})
+# Wave E E-S2（2026-12-10）：纳入 /api/localbook/upload（64 KiB 流式落盘）与
+# /api/capture/media（≤8 MiB 走既有上传链）——分派见 _handle_binary_upload。
+_BINARY_POST_ROUTES = frozenset(
+    {"/api/materials/upload", "/api/localbook/upload", "/api/capture/media"}
+)
 
 # B2 SSE 连接治理常量（正典=musespiral-AB演进-02 §2.4）
 _SSE_CTYPE = "text/event-stream; charset=utf-8"
@@ -104,11 +110,22 @@ def _parse_topics(query: dict[str, list[str]]) -> frozenset[str] | None:
     return frozenset(parts) if parts else None
 
 
-def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
-    """构造 Studio Handler（closure 持有上下文，与 preview._make_handler 同风格）。"""
+def _make_handler(ctx: _StudioContext, *, lan_drop: bool = False) -> type[BaseHTTPRequestHandler]:
+    """构造 Studio Handler（closure 持有上下文，与 preview._make_handler 同风格）。
+
+    `lan_drop=True`（窄门 `make_lan_drop_server`）走 `_handle_lan_drop` 白名单：
+    仅挂载移动端静态面与 6 条捕获数据面，其余路径（含 `/api/settings`、
+    `/api/capture/config`）一律 404，并强制 Bearer + CORS 白名单 + 限流。
+    """
+    # 限流桶随 Handler 类创建（每台服务器独立实例——窄门与主站互不干扰，
+    # 各测试起各自的服务器也不会跨用例串桶）。
+    general_limit = capture_auth.CaptureRateLimiter(capture_auth.RATE_LIMIT_PER_MINUTE)
+    pair_limit = capture_auth.CaptureRateLimiter(capture_auth.PAIR_RATE_LIMIT_PER_MINUTE)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "musespiral-studio"
+        _lan_drop = lan_drop
+        _cors_origin: str | None = None  # 每请求重置（keep-alive 连接复用实例）
 
         # ---- 方法表：仅 GET/POST，其余一律 405（§15.3）----
 
@@ -128,6 +145,21 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
             self._method_not_allowed()
 
         def do_OPTIONS(self) -> None:  # noqa: N802
+            # 仅捕获面开放 OPTIONS 预检（严格 CORS 白名单，绝不 `*`，§二 D-8）；
+            # 其余路径维持 405 语义不变。
+            self._cors_origin = None
+            path = urlparse(self.path).path
+            if capture_actions.is_capture_path(path):
+                try:
+                    self._send(
+                        204,
+                        "text/plain; charset=utf-8",
+                        b"",
+                        capture_actions.preflight_headers(self.headers),
+                    )
+                except _HttpError as err:
+                    self._send_json(err.code, _error_payload(err, ctx.root))
+                return
             self._method_not_allowed()
 
         def do_HEAD(self) -> None:  # noqa: N802
@@ -146,7 +178,14 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
             parsed = urlparse(self.path)
             path = parsed.path
             query = parse_qs(parsed.query, keep_blank_values=True)
+            self._cors_origin = None
             try:
+                if self._lan_drop:
+                    self._handle_lan_drop(method, path, query)
+                    return
+                if capture_actions.is_capture_path(path):
+                    # 捕获面 CORS 门（未登记 Origin → 403）；回显头由 _send 统一补。
+                    self._cors_origin = capture_actions.cors_origin(self.headers)
                 if path == "/":
                     if method != "GET":
                         raise _HttpError(405, "方法不允许（仅 GET/POST）")
@@ -189,6 +228,15 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
                     )
                     self._send_stream(status, ctype, src)
                     return
+                # Wave E E-S2（2026-12-10）：移动端静态面特判——GET /m、
+                # /manifest.webmanifest、/sw.js（主站与窄门共用；产物由 E-S3
+                # 落 musespiral/studio/mobile.html 与 assets/mobile.*）。非静态
+                # 路径 static_face 回 None；缺文件回 404（同 /assets/* 先例）。
+                if method == "GET":
+                    face = capture_actions.static_face(path)
+                    if face is not None:
+                        self._send(face[0], face[1], face[2])
+                        return
                 # 三态裁决（AI-1 批 2026-11-21，契约 §3.19 修订 3）+ 节点重
                 # 生成（AI-3 批 2026-11-21）：动态段 POST（/api/pipelines/
                 # runs/<run_id>/adopt|discard|regenerate）先于 GET 面判定
@@ -229,12 +277,14 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
                     # server 分派的点，正典 §三）——confirm query 特判
                     if method != "POST":
                         raise _HttpError(405, "方法不允许（仅 GET/POST）")
-                    self._send_json(200, self._handle_binary_upload(ctx, query))
+                    self._send_json(200, self._handle_binary_upload(ctx, path, query))
                     return
                 if path in _ACTION_ROUTES:
                     if method != "POST":
                         raise _HttpError(405, "方法不允许（动作接口仅 POST）")
-                    data = self._read_json()
+                    # 捕获面（/api/capture/*）JSON 体硬限 512 KiB：未读 body 即
+                    # 413（§二 D-8）；其余动作面不设本层门。
+                    data = self._read_json(capture_actions.json_body_limit(path))
                     _require_confirm(data)
                     self._send_json(200, _ACTION_ROUTES[path](ctx, data))
                     return
@@ -243,6 +293,82 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
                 self._send_json(err.code, _error_payload(err, ctx.root))
             except Exception as err:  # 兜底：JSON 可读错误，不吐 HTML traceback
                 self._send_json(500, _error_payload(err, ctx.root))
+
+        # ---- 捕获窄门（Wave E E-S2，--lan-drop 独立端口）----
+
+        def _handle_lan_drop(
+            self, method: str, path: str, query: dict[str, list[str]]
+        ) -> None:
+            """窄门白名单分派：仅移动端静态面 + 6 条捕获数据面，其余一律 404。
+
+            与主站的差别：① 数据面强制 `Authorization: Bearer ms_cap_…`（401）；
+            ② 恶意 Origin → 403；③ 限流（通用 60 req/min、配对 5 req/min，附
+            `Retry-After`）；④ `/api/settings`、`/api/capture/config` 等非白名单
+            路径恒 404（config 仅本机回环可见）。
+            """
+            self._cors_origin = capture_actions.cors_origin(self.headers)
+            if method == "GET":
+                face = capture_actions.static_face(path)
+                if face is not None:
+                    self._send(face[0], face[1], face[2])
+                    return
+                if path == "/api/capture/ping":
+                    if not self._lan_drop_guard(general_limit):
+                        return
+                    self._send_json(200, capture_actions.ping_payload())
+                    return
+                if path == "/api/mobile/recent":
+                    if not self._lan_drop_guard(general_limit):
+                        return
+                    self._send_json(200, capture_actions.recent_payload(query))
+                    return
+                raise _HttpError(404, f"窄门未挂载该路由: {path}")
+            if method == "POST":
+                if path == "/api/capture/pair":
+                    if not self._lan_drop_guard(pair_limit, bearer=False):
+                        return
+                    data = self._read_json(capture_actions.JSON_BODY_MAX_BYTES)
+                    _require_confirm(data)
+                    self._send_json(200, capture_actions.pair_action(ctx, data))
+                    return
+                if path in ("/api/capture/item", "/api/capture/media", "/api/localbook/upload"):
+                    if not self._lan_drop_guard(general_limit):
+                        return
+                    if path == "/api/capture/item":
+                        data = self._read_json(capture_actions.JSON_BODY_MAX_BYTES)
+                        _require_confirm(data)
+                        self._send_json(200, capture_actions.item_action(ctx, data))
+                    elif path == "/api/capture/media":
+                        self._send_json(
+                            200, capture_actions.media_action(ctx, query, self.headers, self.rfile)
+                        )
+                    else:
+                        self._send_json(
+                            200, capture_actions.upload_action(ctx, query, self.headers, self.rfile)
+                        )
+                    return
+                raise _HttpError(404, f"窄门未挂载该路由: {path}")
+            raise _HttpError(405, "方法不允许（仅 GET/POST/OPTIONS）")
+
+        def _lan_drop_guard(
+            self, limiter: capture_auth.CaptureRateLimiter, *, bearer: bool = True
+        ) -> bool:
+            """窄门数据面令牌 + 限流：已自送 429 时返回 False（调用方直接 return）。
+
+            `bearer=False` 用于配对面（一次性配对码鉴权，不带 Bearer）。
+            """
+            if bearer:
+                capture_actions.require_bearer(self.headers)
+            key = self.client_address[0]
+            if limiter.allow(key):
+                return True
+            self._send(
+                429,
+                _JSON_CTYPE,
+                _json_bytes({"ok": False, "error": "请求过于频繁"}),
+                (("Retry-After", str(max(1, limiter.retry_after(key)))),),
+            )
+            return False
 
         # ---- SSE 实时推送（B2，正典 §2.4）----
 
@@ -301,15 +427,21 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
 
         # ---- 请求体 ----
 
-        def _handle_binary_upload(self, ctx: _StudioContext, query: dict[str, list[str]]) -> dict:
-            """POST /api/materials/upload（F59 二进制旁路，唯一非 JSON 动作面）。
+        def _handle_binary_upload(
+            self, ctx: _StudioContext, path: str, query: dict[str, list[str]]
+        ) -> dict:
+            """二进制旁路 POST 分派（body 为原始字节流，非 JSON dict）。
 
-            confirm 闸门 query 特判（?confirm=1 严格等于；缺省/假值 → 400 同
-            文案同语义——契约 §1.2 的形式修订，见 mdpub-API契约 §3.2-3）；
-            Content-Length 预检：缺失/非整数/空 → 400；>8MiB **未读 body 即
-            拒**（400，不消耗请求体）；服务层校验失败（格式/枚举）→ 400
-            可读错误（过脱敏管道）。
+            `/api/materials/upload`（F59，≤8 MiB 整读进内存）、
+            `/api/capture/media`（Wave E，≤8 MiB，复用同上传链）、
+            `/api/localbook/upload`（Wave E，≤64 MiB，**64 KiB 流式落盘**——
+            修整包读入内存的 OOM 面）三分支；confirm 闸门与体量门在各分支内
+            （`?confirm=1` 严格等于；超限未读 body 即拒）。
             """
+            if path == "/api/capture/media":
+                return capture_actions.media_action(ctx, query, self.headers, self.rfile)
+            if path == "/api/localbook/upload":
+                return capture_actions.upload_action(ctx, query, self.headers, self.rfile)
             from ..infra import media_store
             from ..services import materials_service
 
@@ -340,9 +472,12 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
                 raise _HttpError(400, _sanitize_error(err, ctx.root)) from None
             return {"ok": True, **result}
 
+        def _read_json(self, max_bytes: int | None = None) -> dict[str, Any]:
+            """读 JSON 对象请求体（缺失/非法/非对象一律 400）。
 
-        def _read_json(self) -> dict[str, Any]:
-            """读 JSON 对象请求体（缺失/非法/非对象一律 400）。"""
+            `max_bytes` 非空时先查 Content-Length：超限 **未读 body 即 413**
+            （Wave E 捕获面 512 KiB 门，§二 D-8）。
+            """
             length = self.headers.get("Content-Length")
             if not length:
                 raise _HttpError(400, "请求体为空（动作接口需 JSON body）")
@@ -352,6 +487,8 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
                 raise _HttpError(400, "Content-Length 非法") from None
             if size <= 0:
                 raise _HttpError(400, "请求体为空（动作接口需 JSON body）")
+            if max_bytes is not None and size > max_bytes:
+                raise _HttpError(413, "请求体超过上限（未读 body 即拒）")
             raw = self.rfile.read(size)
             try:
                 data = json.loads(raw.decode("utf-8"))
@@ -375,6 +512,9 @@ def _make_handler(ctx: _StudioContext) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Length", str(len(body)))
             for key, value in extra_headers:  # F60 素材文件服务：immutable 缓存头等
                 self.send_header(key, value)
+            if self._cors_origin:  # 捕获面命中白名单的 Origin 回显（绝不 `*`）
+                self.send_header("Access-Control-Allow-Origin", self._cors_origin)
+                self.send_header("Vary", "Origin")
             self.end_headers()
             if self.command == "HEAD":
                 return
@@ -444,3 +584,18 @@ def make_server(root: str | Path, port: int = 0, db: str | Path | None = None) -
         raise FileNotFoundError(f"工作目录不存在: {root_path}")
     ctx = _StudioContext(root=root_path, db=db)
     return StudioHTTPServer(("127.0.0.1", port), _make_handler(ctx))
+
+
+def make_lan_drop_server(
+    ctx: _StudioContext, host: str, port: int
+) -> ThreadingHTTPServer:
+    """构造捕获窄门服务器（独立 ThreadingHTTPServer；未启动，调用方线程自起）。
+
+    Wave E E-S2（2026-12-10，设计 §二 D-2 / §3.1 L4）：显式 opt-in 的局域网
+    监听——绑定 `--lan-drop <HOST:PORT>`（`0.0.0.0` / Tailscale IP），仅挂载
+    移动端静态面与 6 条捕获数据面（白名单见 `Handler._handle_lan_drop`），
+    其余路径（含 `/api/settings`、`/api/capture/config`）一律 404，并强制
+    Bearer + CORS 白名单 + 限流。与主站 `127.0.0.1:8766` 同进程共享模块级
+    线程锁（localbook/capture 写入锁），主站绑定/免密体验零改动。
+    """
+    return StudioHTTPServer((host, port), _make_handler(ctx, lan_drop=True))

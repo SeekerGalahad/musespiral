@@ -10,6 +10,7 @@ document.getElementById('view-book').innerHTML=`
 <button class="btn" id="bk-finalize-btn" type="button" hidden>定稿</button>
 <button class="btn" id="bk-reopen-btn" type="button" hidden>重开</button>
 <button class="btn" id="bk-compile-btn" type="button" hidden>编译</button>
+<button class="btn" id="bk-plot-matrix" type="button" aria-label="打开情节矩阵">情节矩阵</button>
 </div>
 </header>
 <div class="bk-desk-msg" id="bk-msg" role="status" data-k=""></div>

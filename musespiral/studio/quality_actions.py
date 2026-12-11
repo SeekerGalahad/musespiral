@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..core.quality.editorial import EDITORIAL_ROLES, RESOLUTIONS
-from ..services import citation_service, editorial_service, quality_loop, title_ab
+from ..services import citation_service, editorial_service, provenance_service, quality_loop, title_ab
 from .security import (
     _HttpError,
     _StudioContext,
@@ -84,6 +84,76 @@ def _action_title_ab(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any
     except (OSError, ValueError) as exc:
         return _error_payload(exc, ctx.root)
     return {"ok": True, "source": out["source"], "variants": out["variants"]}
+
+
+def _action_article_slop_check(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/article/slop-check {confirm:true, content, article?, persona?}（Wave B-2 B2-S1）。
+
+    纯本地确定性检测（零 LLM、零写盘、永不因 AI 未配置报错）：返回 5 维得分
+    + 分级 + 行级命中 + 违禁词命中。`content` 是编辑器里的完整正文（可未保存），
+    必填字符串、上限 200,000 字；`article` 仅用于 persona 缺省时的兜底（读
+    frontmatter.voice_persona），`persona` 显式优先。
+    """
+    from ..services import editor_context_service
+
+    content = data.get("content")
+    if not isinstance(content, str):
+        raise _HttpError(400, "缺少必填字段 content（当前编辑器中的完整正文，字符串）")
+    if len(content) > editor_context_service.SLOP_CONTENT_MAX_CHARS:
+        raise _HttpError(
+            400,
+            f"content 过长（{len(content)} 字符，上限 {editor_context_service.SLOP_CONTENT_MAX_CHARS}）",
+        )
+    persona = data.get("persona")
+    if persona is not None and not isinstance(persona, str):
+        raise _HttpError(400, "persona 必须是字符串（选填，VOICE.md 人设 id）")
+    article_path = None
+    article_rel = data.get("article")
+    if article_rel is not None:
+        if not isinstance(article_rel, str) or not article_rel.strip():
+            raise _HttpError(400, "article 必须是 root 内相对路径字符串（选填）")
+        article_path = _resolve_file(ctx.root, article_rel.strip())
+    try:
+        return editor_context_service.slop_check_buffer(
+            content,
+            article_path=article_path,
+            persona=(persona or "").strip() or None,
+        )
+    except (OSError, ValueError) as exc:
+        return _error_payload(exc, ctx.root)
+
+
+def _action_article_bind_sources(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/article/bind-sources {confirm:true, article, material_ids, extra_bindings?}。
+
+    Wave B-2 B2-S1：素材 ID 列表（及可选手工条目）去重合并进 frontmatter.sources，
+    正文零改动；写前 `.md.bak` 版本池留档。无效 material_id 记入 skipped 不中断
+    有效条目；全部无效 200 {ok:false} 可读错误（形状错才 400；**空数组属形状错
+    → 400**，无素材可绑没有成功语义，B2 设计 §3.4.2）。
+    """
+    from ..services import editor_context_service
+
+    article_rel = _require_str(data, "article")
+    article_path = _resolve_file(ctx.root, article_rel)
+    raw_ids = data.get("material_ids")
+    if (
+        not isinstance(raw_ids, list)
+        or not all(isinstance(x, str) for x in raw_ids)
+        or not raw_ids
+    ):
+        raise _HttpError(400, "material_ids 必须是非空字符串数组（素材库 id 清单）")
+    extra = data.get("extra_bindings")
+    if extra is not None:
+        if not isinstance(extra, list) or not all(isinstance(x, dict) for x in extra):
+            raise _HttpError(400, "extra_bindings 必须是对象数组（选填，手工外链条目）")
+    try:
+        return editor_context_service.bind_article_sources(
+            article_path, raw_ids, extra_bindings=extra
+        )
+    except ValueError as exc:
+        return _error_payload(exc, ctx.root)
+    except OSError as exc:
+        return _error_payload(exc, ctx.root)
 
 
 def _article_citations_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
@@ -185,11 +255,32 @@ def _action_editorial_resolve(ctx: _StudioContext, data: dict[str, Any]) -> dict
         return _error_payload(exc, ctx.root)
 
 
+def provenance_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
+    """GET /api/provenance/report?target_type=article|book&target=。只读。"""
+    target_type = _first(query, "target_type").strip()
+    target = _first(query, "target").strip()
+    if target_type not in {"article", "book"}:
+        raise _HttpError(400, "target_type 必须是 article|book")
+    if not target:
+        raise _HttpError(400, "缺少 target")
+    try:
+        if target_type == "article":
+            return provenance_service.build_article_provenance(
+                ctx.root, _resolve_file(ctx.root, target), home_dir=None,
+            )
+        return provenance_service.build_book_provenance(ctx.root, target)
+    except provenance_service.ProvenanceError as exc:
+        raise _HttpError(400, str(exc)) from None
+
+
 __all__ = [
+    "_action_article_bind_sources",
+    "_action_article_slop_check",
     "_action_editorial_resolve",
     "_action_editorial_review",
     "_action_quality_loop",
     "_action_title_ab",
     "_article_citations_payload",
     "_editorial_latest_payload",
+    "provenance_payload",
 ]

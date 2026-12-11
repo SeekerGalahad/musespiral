@@ -140,9 +140,10 @@ from .security import (
     _resolve_inside,
     _sanitize_error,
 )
-from .server import ThreadingHTTPServer, _make_handler, make_server
+from .server import ThreadingHTTPServer, _make_handler, make_lan_drop_server, make_server
 
 __all__ = [
+    "make_lan_drop_server",
     "make_server",
     "ThreadingHTTPServer",
 ]

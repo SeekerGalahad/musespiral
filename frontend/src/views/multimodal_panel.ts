@@ -18,18 +18,33 @@ import { escHtml, showToast } from '../core/dom';
 import { on as sseOn } from '../core/sse';
 import type { EditorialAnnotation } from '../editor/annotations';
 
+/**
+ * 引用卡单个令牌（100% 对齐 `services/citation_service.py::resolve_article_citations`
+ * 的返回形状，Wave B-2 BUG-B2-2 修复）。
+ *
+ * 此前前端读 `key` / `lines` / `timestamp` / `payload.unresolved`，而后端只发
+ * `token` / `line` / `timestamp_s` / `broken_count`——于是徽章显示 `undefined`、
+ * 跳转按钮永不渲染、摘录与断链数全部丢失。
+ */
+export interface ResolvedCitationItem {
+  token: string;
+  src_id: string;
+  span: string | null;
+  kind: string;
+  line: number;
+  col: number;
+  resolved: boolean;
+  material_id: string | null;
+  title: string;
+  url: string;
+  excerpt: string;
+  timestamp_s: number | null;
+}
+
 export interface CitationsPayload {
   ok: boolean;
-  article?: string;
-  citations: Array<{
-    key: string;
-    material_id: string;
-    resolved: boolean;
-    title?: string;
-    timestamp?: string | null;
-    lines?: number[];
-  }>;
-  unresolved?: string[];
+  citations: ResolvedCitationItem[];
+  broken_count: number;
 }
 
 /** 单角色编审结果（后端 `editorial_service` 记录形状）。 */
@@ -325,6 +340,56 @@ export function attachVideoToArticle(
   );
 }
 
+/** `mm:ss`（视频时间戳；`timestamp_s` 非法/null 时返回空串）。纯函数，vitest 可锁。 */
+export function fmtTs(sec: number | null | undefined): string {
+  if (typeof sec !== 'number' || !Number.isFinite(sec) || sec < 0) return '';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/**
+ * 引用卡列表 HTML（纯函数：`CitationsPayload` → 字符串；DOM 赋值在 renderCitations）。
+ * 逐条消费后端 `resolve_article_citations` 的真实字段（token/span/title/url/excerpt/
+ * `timestamp_s`/line/resolved/src_id），跳转按钮的真实行号来自 `c.line`（此前读错字段
+ * 恒为 0 → 按钮永不渲染，BUG-B2-2）。
+ */
+export function citationsHtml(payload: CitationsPayload): string {
+  const items = Array.isArray(payload.citations) ? payload.citations : [];
+  const broken = typeof payload.broken_count === 'number' ? payload.broken_count : 0;
+  const brokenHtml = broken > 0
+    ? `<p class="badge warn">未解析引用 ${broken} 条（正文令牌在 frontmatter.sources 与素材库中都找不到）</p>`
+    : '';
+  return brokenHtml +
+    (items.length
+      ? items
+          .map((c) => {
+            const ts = fmtTs(c.timestamp_s);
+            const span = c.span ? `<code>#${escHtml(c.span)}</code>` : '';
+            const excerpt = c.excerpt
+              ? `<div class="action-hint">${escHtml(c.excerpt)}</div>`
+              : '';
+            const safeUrl = /^https?:\/\//i.test(String(c.url ?? '').trim()) ? String(c.url).trim() : '';
+            const link = safeUrl
+              ? `<a class="badge" href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">外链</a>`
+              : '';
+            return `<div class="annot-row">
+                <div class="annot-meta">
+                  <span class="badge ${c.resolved ? 'pass' : 'warn'}">${escHtml(c.token)}</span>
+                  ${span}
+                  <b>${escHtml(c.title || c.src_id)}</b>
+                  ${ts ? `<span class="badge queued">${escHtml(ts)}</span>` : ''}
+                  ${c.line > 0 ? `<span class="muted">第 ${c.line} 行</span>` : ''}
+                  ${link}
+                  ${c.line > 0 ? `<button class="btn btn-ghost" type="button" data-ed-jump="${c.line}" style="margin-left:auto">跳转第 ${c.line} 行</button>` : ''}
+                </div>
+                ${excerpt}
+              </div>`;
+          })
+          .join('')
+      : '<p class="action-hint">正文暂无 [@src_id] / [@vid_id#mm:ss] 引用。</p>');
+}
+
 export interface EditorialPanelOptions {
   onJumpLine?: (line: number) => void;
   onApplyAnnotation?: (ann: EditorialAnnotation) => Promise<void> | void;
@@ -434,30 +499,7 @@ export function mountEditorialPanel(
 
   const renderCitations = (payload: CitationsPayload) => {
     if (disposed || !citeListEl) return;
-    const items = Array.isArray(payload.citations) ? payload.citations : [];
-    const unresolved = Array.isArray(payload.unresolved) ? payload.unresolved : [];
-    const unresHtml = unresolved.length
-      ? `<p class="badge warn">未解析引用：${unresolved.map((u) => escHtml(u)).join('、')}</p>`
-      : '';
-    citeListEl.innerHTML =
-      unresHtml +
-      (items.length
-        ? items
-            .map((c) => {
-              const lines = Array.isArray(c.lines) && c.lines.length ? `第 ${c.lines.join(', ')} 行` : '';
-              const firstLine = Array.isArray(c.lines) && c.lines.length ? c.lines[0] : 0;
-              return `<div class="annot-row">
-                <div class="annot-meta">
-                  <span class="badge ${c.resolved ? 'pass' : 'warn'}">${escHtml(c.key)}</span>
-                  <b>${escHtml(c.title || c.material_id)}</b>
-                  ${c.timestamp ? `<span class="badge queued">${escHtml(c.timestamp)}</span>` : ''}
-                  <span class="muted">${escHtml(lines)}</span>
-                  ${firstLine ? `<button class="btn btn-ghost" type="button" data-ed-jump="${firstLine}" style="margin-left:auto">跳转</button>` : ''}
-                </div>
-              </div>`;
-            })
-            .join('')
-        : '<p class="action-hint">正文暂无 [@src_id] / [@vid_id#mm:ss] 引用。</p>');
+    citeListEl.innerHTML = citationsHtml(payload);
   };
 
   const refresh = async (): Promise<EditorialLatestPayload | null> => {

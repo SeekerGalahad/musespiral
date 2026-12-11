@@ -24,6 +24,7 @@ import { paintBookTree, type BookTreeOpts } from './book_tree';
 // 一次）——值面在 ensureDerivePanel 里动态 import 取得；这里只留类型（import type
 // 不进运行依赖，不把衍生块拖进 book_desk 块）。
 import type { BookDeriveHandle } from './book_derive';
+import type { AdoptOutcome, EnrichedProposalView } from './book_patch_drawer';
 // book_panels 是独立 chunk（04 §6.1 体积门：book_desk 块 gzip ≤ 24,576B，超档时把
 // 右栏页签拆成独立块并与本块同批装载）——值面在 mountBookDesk 里 await import 取得，
 // 这里只留类型（import type 不进运行依赖）。
@@ -48,6 +49,8 @@ import {
   contextTail,
   contractReport,
   countCharsStrip,
+  expandGate,
+  expandMaxFromBook,
   findAnchorLine,
   insertLineAfterAnchor,
   openAdoptDialog,
@@ -56,9 +59,11 @@ import {
   paintBeatBar,
   paintBeatWork,
   paintSceneStrip,
+  parseFenceLine,
   renderScenePanelBody,
   sceneBodyChars,
   serializeFenceLine,
+  toggleExpandPick,
   type BeatIssueRow,
   type BeatSheetView,
   type BeatSpan,
@@ -67,6 +72,15 @@ import {
   type ContextView,
   type SceneSpanView,
 } from './book_beats';
+
+import {
+  findSceneAtLine,
+  createSceneSwitchScheduler,
+  renderSurfacingPanel,
+  surfacingFromContext,
+  nextHookId,
+  type SceneSwitchScheduler,
+} from './book_surfacing';
 
 // 样式随块走（04 §2.3）：Vite cssCodeSplit → chunks/book_desk-<hash>.css
 import './book_desk.css';
@@ -215,6 +229,17 @@ export function fmtInt(n: number): string {
   return Number(n || 0).toLocaleString('zh-CN');
 }
 
+/**
+ * B1-S2 一键设防的纯变换：把 `lineText` 围栏行的属性保留、置 `pov=<charId>` 后重新
+ * 序列化（映 `scene.sid`）。**保留其余属性/顺序**、覆盖既有 `pov`（换视角即改）。
+ * 返回值可被 `parseFenceLine` 逐字段往返读回。抽纯函数便于 vitest 锁（`quickSetPov`
+ * 本体触碰 CM6 视图，DOM 由走查覆盖）。
+ */
+export function fenceLineWithPov(sid: string, lineText: string, charId: string): string {
+  const attrs = { ...parseFenceLine(lineText).attrs, pov: charId };
+  return serializeFenceLine(sid, attrs);
+}
+
 type Cm6Module = typeof import('../editor/cm6_shell');
 let cachedCm6: Promise<Cm6Module> | null = null;
 /** CM6 壳懒加载（独立 chunk；静态引用会把 @codemirror 拖进本块——绝不静态 import）。 */
@@ -301,9 +326,25 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
   let expandBid = '';
   let expandJobId = '';
   let beatsJobId = '';
+  // ── B1-S3 状态：字数闸门上限 / 勾选拍 / 模板张力折线 / 超期伏笔节点集 ──
+  let expandPicked: string[] = [];
+  let tensionSpark: Node | null = null;
+  let templatePicker: typeof import('./book_template_picker') | null = null;
   let ctx: ContextView | null = null;
   let ctxState: 'loading' | 'ok' | 'err' = 'loading';
   let ctxError = '';
+  let ctxSeq = 0; // 上下文请求序号：防抖切场时旧响应直接丢弃，防竞态覆盖（B1-S2）
+  const sceneSwitcher: SceneSwitchScheduler = createSceneSwitchScheduler({
+    getScenes: () => scenes,
+    getCurrentSid: () => curScene,
+    onSwitch: (sid) => {
+      if (destroyed || !scenes.some((s) => s.sid === sid)) return;
+      curScene = sid;
+      onRoute({ scene: sid });
+      paintBeats();
+      if ((route.tab || 'scene') === 'scene') void loadContext();
+    },
+  });
   // ── F2 状态：设定 / 伏笔 / 提案三页签 + POV 审计 + 定稿 / 重开 ──
   let nodeIssues: Array<{ code?: string; message?: string }> = [];
   const faces: PanelFaceState = {
@@ -311,6 +352,7 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
     hooks: { state: 'idle', err: '', data: null },
     props: { state: 'idle', err: '', locked: false, extracting: false, extractErr: '', proposals: [] },
   };
+  const facePending: Partial<Record<'codex' | 'hooks' | 'props', Promise<void>>> = {};
   let audit: AuditState = { running: false, ran: false, err: '', findings: [], scenes: [], coverage: 0 };
   let auditLlmJobId = '';
   let extractJobId = '';
@@ -498,6 +540,7 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
       onSave: () => {
         void saveNow();
       },
+      onCursorLineChange: (line1) => { if (!destroyed) sceneSwitcher.onCursorLine(line1); },
       // POV 批注 gutter 标记（行号位 !）：点击跳到该行并显示违规码与原因（04 §4.3）
       onSelectAnnotation: (ann) => {
         const line = Number((ann as unknown as { line_start?: number }).line_start) || 1;
@@ -534,6 +577,7 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
       `/api/book/node?slug=${encodeURIComponent(slug)}&node=${encodeURIComponent(nodeId)}`,
     );
     if (destroyed) return;
+    sceneSwitcher.cancel();
     const meta = (nv.meta || {}) as { id?: string; title?: string; status?: string; target_chars?: number };
     curNodeId = String(nv.node_id || meta.id || nodeId);
     curTitle = String(meta.title || '');
@@ -543,6 +587,9 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
     curTarget = Number(meta.target_chars || 0);
     dirty = false;
     conflictPending = false;
+    expandPicked = [];
+    tensionSpark = null;
+    deriveStale = false;
     // 换章后场景复位：route.scene 仍在本章 → 保留；否则落第一场
     const wanted = route.scene;
     curScene = wanted && (nv.scenes || []).some((s) => (s as ScenePayloadRow).sid === wanted)
@@ -550,6 +597,9 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
       : '';
     absorbNodePayload(nv);
     // 换章：三页签数据面与审计全部失效（下次切到该页签时重取，04 §4.4 待刷新口径）
+    delete facePending.codex;
+    delete facePending.hooks;
+    delete facePending.props;
     faces.codex.state = 'idle';
     faces.hooks.state = 'idle';
     faces.props.state = 'idle';
@@ -568,6 +618,9 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
     paintBeats();
     if ((route.tab || 'scene') === 'scene') void loadContext();
     else paintPanel();
+    // B1-S2/S3：预载 codex（POV 设防下拉）与 hooks（左树超期伏笔过滤 + 新建伏笔防覆盖 h001）
+    if (faces.codex.state === 'idle') void loadFace('codex');
+    if (faces.hooks.state === 'idle') void loadFace('hooks');
     if (route.node !== curNodeId) onRoute({ node: curNodeId });
   }
 
@@ -747,39 +800,54 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
 
   async function loadFace(tab: 'codex' | 'hooks' | 'props'): Promise<void> {
     const f = faces[tab];
+    if (f.state === 'loading' && facePending[tab]) return facePending[tab];
     if (f.state !== 'idle' || !curNodeId) return;
+    const reqNode = curNodeId;
     f.state = 'loading';
     f.err = '';
-    paintPanel();
-    try {
-      if (tab === 'codex') {
-        const r = await getJSON<{ cards?: CodexCardView[] }>(
-          `/api/book/codex?slug=${encodeURIComponent(slug)}&node=${encodeURIComponent(curNodeId)}`,
-        );
-        const cf = faces.codex;
-        cf.cards = Array.isArray(r.cards) ? r.cards : [];
-        if (!cf.picked || !cf.cards.some((c) => c.id === cf.picked)) {
-          cf.picked = cf.cards.length ? cf.cards[0].id : '';
+    if ((route.tab || 'scene') === tab) paintPanel();
+    let task!: Promise<void>;
+    task = (async () => {
+      try {
+        if (tab === 'codex') {
+          const r = await getJSON<{ cards?: CodexCardView[] }>(
+            `/api/book/codex?slug=${encodeURIComponent(slug)}&node=${encodeURIComponent(reqNode)}`,
+          );
+          if (destroyed || curNodeId !== reqNode) return;
+          const cf = faces.codex;
+          cf.cards = Array.isArray(r.cards) ? r.cards : [];
+          if (!cf.picked || !cf.cards.some((c) => c.id === cf.picked)) {
+            cf.picked = cf.cards.length ? cf.cards[0].id : '';
+          }
+        } else if (tab === 'hooks') {
+          const r = await getJSON<HooksFaceState['data']>(
+            `/api/book/hooks?slug=${encodeURIComponent(slug)}&node=${encodeURIComponent(reqNode)}`,
+          );
+          if (destroyed || curNodeId !== reqNode) return;
+          faces.hooks.data = r;
+        } else {
+          const r = await getJSON<{ proposals?: ProposalView[] }>(
+            `/api/book/patches?slug=${encodeURIComponent(slug)}&node=${encodeURIComponent(reqNode)}`,
+          );
+          if (destroyed || curNodeId !== reqNode) return;
+          faces.props.proposals = Array.isArray(r.proposals) ? r.proposals : [];
+          faces.props.locked = curStatus === 'locked';
         }
-      } else if (tab === 'hooks') {
-        const r = await getJSON<HooksFaceState['data']>(
-          `/api/book/hooks?slug=${encodeURIComponent(slug)}&node=${encodeURIComponent(curNodeId)}`,
-        );
-        faces.hooks.data = r;
-      } else {
-        const r = await getJSON<{ proposals?: ProposalView[] }>(
-          `/api/book/patches?slug=${encodeURIComponent(slug)}&node=${encodeURIComponent(curNodeId)}`,
-        );
-        faces.props.proposals = Array.isArray(r.proposals) ? r.proposals : [];
-        faces.props.locked = curStatus === 'locked';
+        f.state = 'ok';
+      } catch (err) {
+        if (destroyed || curNodeId !== reqNode) return;
+        f.state = 'err';
+        f.err = err instanceof Error ? err.message : '未知错误';
+      } finally {
+        if (facePending[tab] === task) delete facePending[tab];
       }
-      f.state = 'ok';
-    } catch (err) {
-      if (destroyed) return;
-      f.state = 'err';
-      f.err = err instanceof Error ? err.message : '未知错误';
-    }
-    if (!destroyed) paintPanel();
+      if (!destroyed && curNodeId === reqNode) {
+        paintPanel();
+        if (tab === 'hooks') paintTree();
+      }
+    })();
+    facePending[tab] = task;
+    return task;
   }
 
   /** 三页签数据面 → PanelFaceActions（回调全在此收口，块不碰浮层之外的东西）。 */
@@ -824,15 +892,10 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
       onExempt: (hook, alert) => {
         void exemptHook(hook, alert);
       },
-      onAdopt: (ids) => {
-        void adoptProposals(ids);
-      },
-      onDiscard: (ids) => {
-        void discardProposals(ids);
-      },
-      onLocate: (p) => {
-        locateProposal(p);
-      },
+      onAdopt: (ids) => { void adoptProposals(ids); },
+      onDiscard: (ids) => { void discardProposals(ids); },
+      onLocate: (p) => { locateProposal(p); },
+      onOpenDrawer: () => { void openPatchDrawer(); },
       onFinalize: () => {
         openFinalizeFlow();
       },
@@ -1140,27 +1203,31 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
 
   // ── 提案采纳 / 丢弃 / 原句定位（04 §4.4 提案行、§4.6 B） ────────────────
 
-  async function adoptProposals(ids: string[]): Promise<void> {
-    if (!ids.length) return;
+  async function adoptProposals(ids: string[]): Promise<AdoptOutcome> {
+    if (!ids.length) return { adopted: [], stale: [] };
     try {
       const r = await postJSON<{ adopted?: string[]; stale?: string[]; skipped?: string[] }>(
         '/api/book/patch/adopt',
         { confirm: true, slug, ids },
       );
-      const stale = Array.isArray(r.stale) ? r.stale.length : 0;
+      const adopted = Array.isArray(r.adopted) ? r.adopted : [];
+      const stale = Array.isArray(r.stale) ? r.stale : [];
       msg(
-        stale
-          ? `已采纳 ${(r.adopted || []).length} 条；${stale} 条双陈旧检查未过，已作废（请重新抽取）`
-          : `已采纳 ${(r.adopted || []).length} 条（每条都已留快照）`,
-        stale ? 'err' : 'ok',
+        stale.length
+          ? `已采纳 ${adopted.length} 条；${stale.length} 条双陈旧检查未过，已作废（请重新抽取）`
+          : `已采纳 ${adopted.length} 条（每条都已留快照）`,
+        stale.length ? 'err' : 'ok',
       );
       faces.codex.state = 'idle';
       faces.hooks.state = 'idle';
       faces.props.state = 'idle';
-      paintPanel();
+      await loadFace('props');
+      if (!destroyed) paintPanel();
+      return { adopted, stale, proposals: faces.props.proposals as EnrichedProposalView[] };
     } catch (err) {
-      if (destroyed) return;
+      if (destroyed) return { adopted: [], stale: [] };
       msg(`采纳失败：${err instanceof Error ? err.message : '未知错误'}（设定未改）`, 'err');
+      throw err; // B1-S4：抽屉据此标红并保留勾选（不谎报成功）
     }
   }
 
@@ -1174,6 +1241,7 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
     } catch (err) {
       if (destroyed) return;
       msg(`丢弃失败：${err instanceof Error ? err.message : '未知错误'}`, 'err');
+      throw err;
     }
   }
 
@@ -1187,6 +1255,21 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
       return;
     }
     cm.jumpToLine(line);
+  }
+
+  /** B1-S4 三栏对照裁决抽屉：点亮才 import（独立 chunk）；采纳/丢弃回走 adoptProposals /
+   *  discardProposals（confirm:true + 内联消息条），跳行只手动触发。按钮只在 props 数据面
+   *  state==='ok' 时渲染，此处提案快照必然已就绪。 */
+  async function openPatchDrawer(): Promise<void> {
+    try {
+      const mod = await import('./book_patch_drawer');
+      if (!destroyed) mod.openPatchReviewDrawer({
+        dialogHost: hosts.dialog, docText: docText(), proposals: faces.props.proposals,
+        onAdopt: adoptProposals, onDiscard: discardProposals, onJumpLine: (l) => cm?.jumpToLine(l),
+      });
+    } catch (err) {
+      msg(`裁决抽屉装载失败：${err instanceof Error ? err.message : '未知错误'}`, 'err');
+    }
   }
 
   // ── 伏笔豁免 / 编辑（hooks/save） ───────────────────────────────────────
@@ -1284,6 +1367,18 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
     }
   }
 
+  /** B1-S3：超期伏笔的「埋设章」节点 id 集（hooks 的 planted_chapter_display 是 1 基章序）。 */
+  function overdueNodeIdSet(): Set<string> {
+    const chapters = flatChapters();
+    const out = new Set<string>();
+    for (const h of faces.hooks.data?.hooks || []) {
+      const idx = Number(h.planted_chapter_display);
+      const ch = Number.isFinite(idx) && idx >= 1 ? chapters[idx - 1] : undefined;
+      if (h.derived === 'overdue' && ch) out.add(ch.id);
+    }
+    return out;
+  }
+
   function paintTree(): void {
     if (!book) return;
     const treeOpts: BookTreeOpts = {
@@ -1300,6 +1395,15 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
       },
       onRename: (id, title) => {
         void renameNode(id, title);
+      },
+      // B1-S3：超期伏笔节点集（hooks 派生态 overdue 的埋设章）+ 双出口（编译走壳里的按钮）
+      overdueNodeIds: overdueNodeIdSet(),
+      deriveStale,
+      onOpenCompile: () => {
+        qs<HTMLButtonElement>('#bk-compile-btn', hosts.head)?.click();
+      },
+      onOpenDerive: () => {
+        panelOpts().onTab('derive');
       },
     };
     paintBookTree(hosts.tree, treeOpts);
@@ -1493,6 +1597,9 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
         busyBeats: !!beatsJobId,
         locked: lockedNow,
         hasScenes: scenes.length > 0,
+        expandMaxChars: expandMaxFromBook(book && book.book),
+        expandPicked,
+        tensionSpark,
       },
       {
         onGenerateBeats: () => {
@@ -1501,6 +1608,12 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
         onBeatJump: (bid) => {
           jumpToBeat(bid);
         },
+        onOpenTemplatePicker: () => { void openTemplatePickerDialog(); },
+        onTogglePick: (bid) => {
+          expandPicked = toggleExpandPick(expandPicked, bid);
+          paintBeats();
+        },
+        onExpandPicked: () => { void startExpandPicked(); },
       },
     );
     paintBeatWork(
@@ -1600,6 +1713,41 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
     if ((route.tab || 'scene') === 'scene') void loadContext();
   }
 
+  /** B1-S2 一键设防：围栏回写 `pov=<charId>`（applyExternalChange 不进撤销栈）→ 立即落盘 → 重取上下文刷新设防盾。 */
+  async function quickSetPov(scene: SceneSpanView, charId: string): Promise<void> {
+    if (!cm || !charId) return;
+    const doc = cm.view.state.doc;
+    if (scene.start_line < 1 || scene.start_line > doc.lines) return;
+    const line = doc.line(scene.start_line);
+    const attrs = { ...parseFenceLine(line.text).attrs, pov: charId };
+    applyExternalChange(cm.view, { from: line.from, to: line.to, insert: fenceLineWithPov(scene.sid, line.text, charId) }, { addToHistory: false });
+    scene.attrs = attrs;
+    dirty = true;
+    paintStatus();
+    paintBeats();
+    const ok = await saveNow();
+    if (destroyed || !ok) return;
+    if ((route.tab || 'scene') === 'scene') await loadContext();
+  }
+
+  /** B1-S2「+ 新建伏笔」：先确保 hooks 已载入再算 nextHookId（绝不覆盖已有 h001）→ hooks/save。 */
+  async function quickAddHook(): Promise<void> {
+    if (faces.hooks.state !== 'ok' && curNodeId) {
+      if (faces.hooks.state === 'err') faces.hooks.state = 'idle';
+      await loadFace('hooks');
+    }
+    if (destroyed) return;
+    if (faces.hooks.state !== 'ok') {
+      msg('伏笔列表尚未载入，为避免覆盖已有编号请稍后重试', 'err');
+      return;
+    }
+    const existing = (faces.hooks.data?.hooks || []).map((h) => h.id);
+    openHookEditDialog(hosts.dialog, {
+      hook: { id: nextHookId(existing), title: '', priority: 2, status: 'open', derived: 'planted' },
+      onSave: (data) => { void saveHook(data); },
+    });
+  }
+
   /**
    * 右栏页签绘制：renderBookPanel 出骨架与两态；scene 用 F1 数据面 + F2 审计卡，
    * codex/hooks/props 用 F2 数据面（正文 §4.4）。数据面自身按需装载（state=idle）。
@@ -1610,22 +1758,30 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
     const body = qs('[role="tabpanel"]', hosts.panel);
     if (!body) return;
     if (tab === 'scene') {
+      if (faces.codex.state === 'idle' && curNodeId) void loadFace('codex');
+      if (faces.hooks.state === 'idle' && curNodeId) void loadFace('hooks');
+      // 既有 9 层明细收进折叠区，顶层改渲染「本场焦点」（业务在 book_surfacing.ts / B1-S2）
+      const legacy = el('div', { className: 'bk-surf-legacy' });
       renderScenePanelBody(
-        body,
+        legacy,
         { scenes, currentSid: curScene, ctx, ctxState, ctxError },
         {
-          onEditScene: (scene) => {
-            editScene(scene);
-          },
-          onRefreshContext: () => {
-            void loadContext();
-          },
-          onShowFullPrompt: () => {
-            openFullPromptDialog(hosts.dialog, contextPreviewText(ctx ? ctx.layers : {}));
-          },
+          onEditScene: (scene) => editScene(scene),
+          onRefreshContext: () => { void loadContext(); },
+          onShowFullPrompt: () => openFullPromptDialog(hosts.dialog, contextPreviewText(ctx ? ctx.layers : {})),
         },
       );
-      renderAuditCard(body, audit, auditActions());
+      renderAuditCard(legacy, audit, auditActions());
+      renderSurfacingPanel(body, {
+        scene: scenes.find((s) => s.sid === curScene) || null,
+        surfacing: surfacingFromContext(ctx),
+        characters: faces.codex.cards.filter((c) => c.type === 'character').map((c) => ({ id: c.id, name: c.name || c.id })),
+        legacyDetailsNode: legacy,
+        onQuickSetPov: (s, id) => { void quickSetPov(s, id); },
+        onOpenHooks: () => panelOpts().onTab('hooks'),
+        onQuickAddHook: () => { void quickAddHook(); },
+        onOpenCodex: (entityId) => { faces.codex.picked = entityId; panelOpts().onTab('codex'); },
+      });
       return;
     }
     if (tab === 'codex' || tab === 'hooks' || tab === 'props') {
@@ -1711,15 +1867,19 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
 
   async function loadContext(): Promise<void> {
     if (!curNodeId) return;
+    const seq = ++ctxSeq;
     ctxState = 'loading';
     ctxError = '';
     paintPanel();
     try {
       const q = new URLSearchParams({ slug, node: curNodeId });
       if (curScene) q.set('scene', curScene);
-      ctx = await getJSON<ContextView>(`/api/book/context?${q.toString()}`);
+      const res = await getJSON<ContextView>(`/api/book/context?${q.toString()}`);
+      if (seq !== ctxSeq || destroyed) return; // 过时响应（已切场/换章）直接丢弃
+      ctx = res;
       ctxState = 'ok';
     } catch (err) {
+      if (seq !== ctxSeq || destroyed) return;
       ctxState = 'err';
       ctxError = err instanceof Error ? err.message : '未知错误';
     }
@@ -1791,7 +1951,41 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
 
   /** 按拍扩写（1 次调用 → job fiction_expand；同章单 job，409 语义）。 */
   async function startExpand(bid: string): Promise<void> {
-    if (!curNodeId || expandJobId || beatsJobId || curStatus === 'locked') return;
+    await runExpand([bid]);
+  }
+
+  /** B1-S3 多拍扩写：闸门在 paintBeatBar 已本地拦截（超限按钮 disabled），这里按同一口径
+   *  复核一次，确保超限时零 POST（后端 400 仍是兜底）。 */
+  async function startExpandPicked(): Promise<void> {
+    if (!sheet) return;
+    const gate = expandGate(sheet.beats, expandPicked, expandMaxFromBook(book && book.book));
+    if (!gate.picked || gate.over) return;
+    await runExpand([...expandPicked]);
+  }
+
+  /** B1-S3 懒加载拆书配方选择器（只在点击时 import('. /book_template_picker')，独立 chunk）。 */
+  async function openTemplatePickerDialog(): Promise<void> {
+    try {
+      if (!templatePicker) templatePicker = await import('./book_template_picker');
+      await templatePicker.openTemplatePickerDialog({
+        dialogHost: hosts.dialog,
+        hasExistingBeats: !!(sheet && sheet.beats.length),
+        onApply: async (tplSheet, curve) => {
+          await postJSON('/api/book/beats/save', { slug, node_id: curNodeId, sheet: tplSheet });
+          tensionSpark = templatePicker?.renderTensionSparkline(curve) ?? null;
+          expandPicked = [];
+          await reloadBeats();
+          msg('已灌入拆书配方节拍表（正文未改动）', 'ok');
+        },
+        onMsg: (text, kind) => msg(text, kind === 'ok' ? 'ok' : 'err'),
+      });
+    } catch (err) {
+      msg(`配方选择器装载失败：${err instanceof Error ? err.message : '未知错误'}`, 'err');
+    }
+  }
+
+  async function runExpand(bids: string[]): Promise<void> {
+    if (!curNodeId || !bids.length || expandJobId || beatsJobId || curStatus === 'locked') return;
     if (dirty) {
       const ok = await saveNow();
       if (!ok && dirty) {
@@ -1804,9 +1998,9 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
         confirm: true,
         slug,
         node_id: curNodeId,
-        bids: [bid],
+        bids,
       });
-      expandBid = bid;
+      expandBid = bids.length === 1 ? bids[0] : bids.join(',');
       expandJobId = String(res.job_id || '');
       paintBeats();
       const job = await waitForJob(expandJobId);
@@ -1996,7 +2190,17 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
         paintStatus();
         paintPanel();
       });
-      void refreshTree();
+      void refreshTree(); // 左树双出口 stale 徽标随 deriveStale 重绘
+    }),
+  );
+  unsubs.push(
+    // B1-S4 抽取完成 → props 角标重取（`fiction.extract_ready` 运行面不存在，信号 = job 终态）
+    sseOn('job.*', (p: Record<string, unknown>) => {
+      if (p.kind !== 'fiction_extract' || (p.status !== 'done' && p.status !== 'failed')) return;
+      faces.props.state = 'idle';
+      faces.props.extracting = false;
+      paintPanel();
+      void loadFace('props');
     }),
   );
   unsubs.push(
@@ -2063,6 +2267,37 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
       openReopenFlow();
     });
   }
+  const plotBtn = qs<HTMLButtonElement>('#bk-plot-matrix', hosts.head);
+  const onPlotMatrix = (): void => {
+    void import('./book_plot_matrix').then((m) => m.openPlotMatrix({
+      dialog: hosts.dialog, slug, returnFocus: plotBtn,
+      onJumpNode: (id) => { void openNode(id); qs<HTMLElement>('#bk-editor')?.focus(); },
+      load: async () => {
+        if (destroyed) throw new Error('写作台已关闭');
+        // 换章会再次进入写作台；后挂上的监听可能赶在 loadBook 之前被点到。
+        if (!book) await loadBook();
+        if (destroyed) throw new Error('写作台已关闭');
+        if (faces.codex.state === 'err') faces.codex.state = 'idle';
+        if (faces.hooks.state === 'err') faces.hooks.state = 'idle';
+        if (faces.codex.state !== 'ok') await loadFace('codex');
+        if (faces.hooks.state !== 'ok') await loadFace('hooks');
+        if (destroyed) throw new Error('写作台已关闭');
+        const chapters = flatChapters();
+        const at = chapters.findIndex((n) => n.id === curNodeId);
+        const warnings: string[] = [];
+        if (chapters.length && faces.codex.state !== 'ok') warnings.push('人物与地点未载入，伏笔仍可用');
+        if (chapters.length && faces.hooks.state !== 'ok') warnings.push('伏笔未载入，人物与地点仍可用');
+        return {
+          nodes: (book && book.tree) || [], cards: faces.codex.cards,
+          hooks: (faces.hooks.data && faces.hooks.data.hooks) || [], scenes, currentNodeId: curNodeId,
+          currentChapter: at >= 0 ? at + 1 : chapters.length, warnings,
+        };
+      },
+    })).catch((err: unknown) => {
+      if (!destroyed) msg(`情节矩阵装载失败：${err instanceof Error ? err.message : '未知错误'}`, 'err');
+    });
+  };
+  if (plotBtn) plotBtn.addEventListener('click', onPlotMatrix);
 
   // ── 进入：GET /api/book → 选章（route.node → stats.last_node_id → 第一章）→ GET /api/book/node ──
   await loadBook();
@@ -2142,6 +2377,8 @@ export async function mountBookDesk(opts: BookDeskOptions): Promise<BookDeskHand
     },
     destroy: () => {
       destroyed = true;
+      plotBtn?.removeEventListener('click', onPlotMatrix);
+      sceneSwitcher.cancel();
       if (saveTimer) clearTimeout(saveTimer);
       unsubs.splice(0).forEach((off) => off());
       if (unregisterDirty) unregisterDirty();

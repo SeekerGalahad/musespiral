@@ -1,0 +1,95 @@
+.mat-books-host {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+.mat-book-card {
+  border: 1px solid var(--line-1, #e2e2e2);
+  border-radius: var(--radius-card, 8px);
+  background: var(--paper-1, #fff);
+  padding: 12px 14px;
+}
+.mat-book-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mat-book-title { font-size: 15px; font-weight: 600; margin: 0; }
+.mat-book-meta {
+  font-size: 12px;
+  color: var(--ink-2, #666);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.mat-book-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.mat-book-chaps {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-1, #eee);
+}
+.mat-book-chap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line-1, #eee) 55%, transparent);
+  font-size: 13px;
+}
+.mat-book-chap-row:last-child { border-bottom: none; }
+.mat-book-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.mat-pipe-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 900;
+}
+.mat-pipe-box {
+  width: min(440px, 92vw);
+  max-height: 75vh;
+  overflow-y: auto;
+  background: var(--paper-1, #fff);
+  border: 1px solid var(--line-1, #ddd);
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+}
+.mat-pipe-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line-1, #e5e5e5);
+  border-radius: 6px;
+  margin-top: 6px;
+}
+.mat-pipe-item.is-compat {
+  border-color: var(--indigo, #4f46e5);
+  background: color-mix(in srgb, var(--indigo, #4f46e5) 6%, transparent);
+}
+/* Studio 2.0 Phase 1（S4）：不兼容的配方/流水线灰显但仍可点（不删除用户选项） */
+.mat-pipe-item.is-off {
+  opacity: 0.6;
+  background: color-mix(in srgb, var(--ink-1, #1a1a1a) 3%, transparent);
+}

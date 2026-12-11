@@ -29,10 +29,102 @@ export interface BookTreeOpts {
   onMenuAction: (act: 'up' | 'down' | 'new-after' | 'snapshot', id: string) => void;
   onRename: (id: string, title: string) => void;
   onNewChapter?: () => void;
+  /** B1-S3：超期伏笔节点集 / 衍生过期标记 / 双出口回调（book_desk 注入）。 */
+  overdueNodeIds?: ReadonlySet<string>;
+  deriveStale?: boolean;
+  onOpenCompile?: () => void;
+  onOpenDerive?: () => void;
 }
+
+/** B1-S3 树过滤档：全部 / 仅看草稿 / 含超期伏笔（纯前端，不改 tree.yaml）。 */
+export type TreeFilter = 'all' | 'draft' | 'overdue';
+
+/** B1-S3 树脚双出口按钮规格（纯函数产物；渲染在 paintBookTree 树脚）。 */
+export interface TreeExitSpec {
+  kind: 'compile' | 'derive';
+  label: string;
+  title: string;
+  /** derive 且有过期产物时置角标；compile 恒 false。 */
+  stale: boolean;
+}
+
+/**
+ * 纯函数（B1-S3 双出口）：按注入的回调产出树脚按钮规格——**仅在有对应回调时产出**
+ * （无 `onOpenCompile` 不画编译钮、无 `onOpenDerive` 不画衍生钮）；derive 的 title 随
+ * `deriveStale` 切换并对齐角标。抽纯函数便于 vitest 锁「画哪些出口、什么文案、是否带角标」，
+ * DOM 注入与点击回调由走查覆盖。
+ */
+export function treeExitSpecs(
+  opts: Pick<BookTreeOpts, 'onOpenCompile' | 'onOpenDerive' | 'deriveStale'>,
+): TreeExitSpec[] {
+  const specs: TreeExitSpec[] = [];
+  if (opts.onOpenCompile) {
+    specs.push({
+      kind: 'compile', label: '📖 编译成书',
+      title: 'TXT / EPUB / DOCX / PDF（走既有编译对话框）', stale: false,
+    });
+  }
+  if (opts.onOpenDerive) {
+    specs.push({
+      kind: 'derive', label: '🎬 IP 衍生台',
+      title: opts.deriveStale
+        ? '有过期产物：重开章节后分镜/关键帧需重新生成（不会自动计费）'
+        : '分镜 / 关键帧 / 动态分镜 / 有声书',
+      stale: !!opts.deriveStale,
+    });
+  }
+  return specs;
+}
+
+
+const TREE_FILTERS: ReadonlyArray<{ key: TreeFilter; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'draft', label: '仅看草稿' },
+  { key: 'overdue', label: '含超期伏笔' },
+];
+
+/** 纯函数：按过滤档裁树（只按**章**判定；卷仅在含命中章时保留，根部章原样判定）。 */
+export function filterTreeNodes(
+  nodes: readonly BookTreeNode[],
+  filter: TreeFilter,
+  overdueNodeIds: ReadonlySet<string> = new Set(),
+): BookTreeNode[] {
+  if (filter === 'all') return nodes.slice();
+  const hit = (n: BookTreeNode): boolean =>
+    filter === 'draft' ? n.status === 'drafting' || n.status === 'outline' : overdueNodeIds.has(n.id);
+  const out: BookTreeNode[] = [];
+  for (const node of nodes) {
+    if (node.kind === 'chapter') {
+      if (hit(node)) out.push(node);
+      continue;
+    }
+    const kids = (node.children || []).filter(hit);
+    if (kids.length) out.push({ ...node, children: kids });
+  }
+  return out;
+}
+
+/** 纯函数：某过滤档下的命中章数（用于空态说明）。 */
+export function treeFilterCount(
+  nodes: readonly BookTreeNode[],
+  filter: TreeFilter,
+  overdueNodeIds: ReadonlySet<string> = new Set(),
+): number {
+  return filterTreeNodes(nodes, filter, overdueNodeIds).reduce(
+    (acc, n) => acc + (n.kind === 'chapter' ? 1 : (n.children || []).length),
+    0,
+  );
+}
+
+/** 纯函数：卷行是否折叠。B1-S3 判例——过滤档生效时，命中章所在的卷必须展开（否则命中章
+ *  被上一次手动折叠的 `collapsedVols` 遮住，「含超期伏笔 / 仅看草稿」看不出命中）。 */
+export const volumeCollapsed = (filter: TreeFilter, collapsed: boolean): boolean =>
+  filter === 'all' && collapsed;
 
 // 折叠状态按卷 id 记（刷新重绘不丢）；单桌面同时只有一棵书稿树
 const collapsedVols = new Set<string>();
+// B1-S3 过滤档（纯前端；刷新重绘保留当前档）
+let activeFilter: TreeFilter = 'all';
 let closeMenu: (() => void) | null = null;
 
 function dotFor(status: string): HTMLElement {
@@ -73,6 +165,24 @@ export function paintBookTree(host: HTMLElement, opts: BookTreeOpts): void {
   head.appendChild(el('p', { className: 'hint num' }, `${fmtInt(opts.totalChars)} / ${fmtInt(opts.totalTarget)} 字`));
   host.appendChild(head);
 
+  // ── B1-S3 快捷过滤 chips（纯前端过滤，不改 tree.yaml） ──
+  const overdueIds = opts.overdueNodeIds || new Set<string>();
+  const chips = el('div', { className: 'bk-tree-filters', role: 'group', 'aria-label': '书稿树过滤' });
+  for (const f of TREE_FILTERS) {
+    const chip = el('button', { className: 'bk-tree-chip', type: 'button', 'data-filter': f.key }, f.label);
+    chip.setAttribute('aria-pressed', activeFilter === f.key ? 'true' : 'false');
+    chip.addEventListener('click', () => {
+      activeFilter = f.key;
+      paintBookTree(host, opts);
+    });
+    chips.appendChild(chip);
+  }
+  host.appendChild(chips);
+  const shown = filterTreeNodes(nodes, activeFilter, overdueIds);
+  if (activeFilter !== 'all' && !treeFilterCount(nodes, activeFilter, overdueIds)) {
+    host.appendChild(el('p', { className: 'bk-tree-empty' }, '这一档没有命中的章。切回「全部」看完整结构。'));
+  }
+
   // ── 树体 ──
   const scroll = el('div', { className: 'bk-tree-scroll' });
   const tree = el('ul', { className: 'bk-tree', role: 'tree', 'aria-label': '书稿结构' });
@@ -101,13 +211,12 @@ export function paintBookTree(host: HTMLElement, opts: BookTreeOpts): void {
     li.appendChild(row);
     return li;
   }
-  nodes.forEach((vol) => {
+  shown.forEach((vol) => {
     if (vol.kind === 'chapter') {
       tree.appendChild(chapterLi(vol, 1));
       return;
-    }
-    const kids = vol.children || [];
-    const isCollapsed = collapsedVols.has(vol.id);
+    }    const kids = vol.children || [];
+    const isCollapsed = volumeCollapsed(activeFilter, collapsedVols.has(vol.id));
     const volLi = el('li', { role: 'treeitem', 'aria-level': '1' });
     if (kids.length) volLi.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
     const volRow = el('div', {
@@ -132,15 +241,26 @@ export function paintBookTree(host: HTMLElement, opts: BookTreeOpts): void {
   scroll.appendChild(tree);
   host.appendChild(scroll);
 
-  // ── 树脚：新建章 ──
+  // ── 树脚：新建章 + B1-S3 双出口 ──
   const foot = el('div', { className: 'bk-tree-foot' });
   const newBtn = el('button', { className: 'btn btn-ghost btn-sm', type: 'button' }, '新建章');
   newBtn.addEventListener('click', () => {
     if (opts.onNewChapter) opts.onNewChapter();
   });
   foot.appendChild(newBtn);
+  const exits = el('div', { className: 'bk-tree-exits' });
+  for (const spec of treeExitSpecs(opts)) {
+    const btn = el('button', { className: 'btn btn-sm bk-exit', type: 'button' }, spec.label);
+    btn.title = spec.title;
+    if (spec.stale) btn.appendChild(el('span', { className: 'bk-dot-stale', 'aria-label': '有过期产物' }, '●'));
+    btn.addEventListener('click', () => {
+      if (spec.kind === 'compile') opts.onOpenCompile?.();
+      else opts.onOpenDerive?.();
+    });
+    exits.appendChild(btn);
+  }
+  if (exits.children.length) foot.appendChild(exits);
   host.appendChild(foot);
-
   // ── 事件（委托） ──
   host.onkeydown = (ev: Event) => {
     const kev = ev as KeyboardEvent;

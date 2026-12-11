@@ -1,0 +1,48 @@
+/**
+ * B3-S4 `#insight` 反馈聚类卡与「🧺 入篮」按钮样式（随 feedback_panel 懒加载块走）。
+ *
+ * 只加 `.fb-*` 前缀新类：不覆写 `views/insight.css` 任何既有选择器（选题雷达行零回归）。
+ * `.radar-row .fb-tray-btn` 是唯一后代选择器，且只作用于本块注入的按钮。
+ */
+
+/* ── 文件选择 / 拖拽区（≤ 2 MB 前端预算的入口）────────────────────── */
+.fb-drop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius-btn);
+  background: var(--paper-2);
+  font-size: var(--fs-micro);
+  color: var(--ink-2);
+}
+.fb-drop.is-over {
+  border-color: var(--indigo);
+  background: color-mix(in srgb, var(--indigo) 8%, transparent);
+}
+.fb-drop input[type="file"] { font-size: var(--fs-micro); }
+
+/* ── 聚类结果卡 ───────────────────────────────────────────────────── */
+.fb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-card);
+  background: var(--paper-1);
+}
+.fb-card-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fb-card-topic { font-weight: 600; color: var(--ink-1); font-size: var(--fs-caption); }
+.fb-card-acts { gap: 6px; }
+.fb-card-acts .btn { padding: 3px 9px; font-size: var(--fs-micro); }
+.fb-quotes { margin: 0; padding-left: 18px; font-size: var(--fs-micro); color: var(--ink-2); }
+.fb-quotes li { margin-bottom: 2px; }
+.fb-quotes-details summary { cursor: pointer; font-size: var(--fs-micro); color: var(--ink-3); }
+
+/* ── 选题雷达行「🧺 入篮」（无侵入追加）────────────────────────────── */
+.radar-row .fb-tray-btn { padding: 2px 8px; font-size: var(--fs-micro); margin-left: 6px; }

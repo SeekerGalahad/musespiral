@@ -13,7 +13,7 @@ def test_animatic_job_kind_registered() -> None:
     from musespiral.jobs.store import KINDS
 
     assert "fiction_animatic" in KINDS
-    assert len(KINDS) == 36
+    assert len(KINDS) == 40  # D1-M1 +voice_distill；P1-2 +material_enrich
 
 
 def test_derive_file_get_route_registered() -> None:

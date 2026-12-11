@@ -5,14 +5,17 @@
 
 存储（设计 §1.2 原文形态，`~/.musespiral/localbooks/` 随 MUSESPIRAL_HOME）::
 
-    index.json            # [{id, path, title, author, charset, chapters, size, added_at}]
+    index.json            # [{id, path, title, author, charset, chapters, size, added_at, format, content_sha256}]
     <id>/chapters.json    # [{n, title, start, end}] 字符偏移
     <id>/meta.json        # 编码探测结果、章节规则命中统计
+    <id>/extracted.txt    # 托管 EPUB 的纯文本抽取（book_chapter/deconstruct 透明读它）
+    uploaded/             # Wave E 手机传书托管落盘（<sha256[:12]>-<safe_stem>.<ext>）
 
-**红线：文件本身绝不复制**（设计 §五）——meta 只存用户磁盘上的绝对路径；
-`chapter`/素材化时现读现切（`core.localbook.reader.slice_chapter`）。库里
-没有正文副本，用户删掉 TXT 后书架如实报「文件不可读」，而不是给一份陈旧
-快照（见 `_open_book` 的 404 分支）。
+**红线：引用型书目的用户原文件绝不复制**（设计 §五）——`add_book` 的 meta 只存
+用户磁盘上的绝对路径；`chapter`/素材化时现读现切。库里没有正文副本，用户删掉
+TXT 后书架如实报「文件不可读」，而不是给一份陈旧快照（见 `_open_book` 的 404 分支）。
+**托管上传（`add_uploaded_book`）是例外**：文件已由本服务收进 `uploaded/`，
+EPUB 另产 `<id>/extracted.txt`（否则无法当纯文本读）——它管理的是自己持有的副本。
 
 三条 job/异步边界（设计 §1.2 端点表「job：大文件解析」）：
   - `add`：同步（单书解析：读+探测+切章，几十 MB 的 TXT 在 1s 级）；
@@ -30,13 +33,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import threading
+import zipfile
 from pathlib import Path
 from typing import Any, Sequence
 
 from .. import config
 from ..core.localbook import chapters as lb_chapters
 from ..core.localbook import charset as lb_charset
+from ..core.localbook import epub_parser
 from ..core.localbook import rules as lb_rules
 from ..core.localbook import toc as lb_toc
 from ..core.localbook.reader import slice_chapter
@@ -47,6 +54,11 @@ from . import materials_service
 
 # 书架根（config.home_dir() 下；随 MUSESPIRAL_HOME 漂移）
 LOCALBOOKS_DIR = "localbooks"
+EXPORTED_SUBDIR = "exported"
+# 托管上传目录（Wave E 手机传书落点；与引用型 add_book 的「用户原文件」并列）
+UPLOADED_SUBDIR = "uploaded"
+# EPUB 透明读产物（`<id>/extracted.txt`——book_chapter/deconstruct 现役链零改造读它）
+EXTRACTED_FILE = "extracted.txt"
 INDEX_FILE = "index.json"
 # 自定义规则目录（设计 §1.3：`~/.musespiral/localbook-rules/*.json`）
 RULES_DIR = "localbook-rules"
@@ -59,20 +71,34 @@ LOCALBOOK_URI_SCHEME = "localbook"
 # 单文件读入上限（fail-closed 的防御面，不是产品限制）：整书要进内存解码，
 # 超过 64MB 的 TXT 通常是误选文件（视频/压缩包改名），可读拒绝优于 OOM。
 MAX_FILE_BYTES = 64 * 1024 * 1024
-# 允许的扩展名（引用型只读面：只认纯文本，避免误把二进制当书解析）
-ALLOWED_SUFFIXES = (".txt", ".text")
+# 允许的扩展名（引用型只读面 + Wave E 托管上传面：纯文本 + 纯 stdlib EPUB）
+ALLOWED_SUFFIXES = (".txt", ".text", ".epub", ".md")
 # 摘录上限（素材 payload.excerpt，设计 §1.4 素材化链路的展示面）
 EXCERPT_CHARS = 500
 # 素材化单次章数上限（32 = 一天读得完的量；更多请分批——与 book_fetch 同
 # 「更多章请分批」的可读错误口径）
 MAX_MATERIALIZE_CHAPTERS = 32
+# 整书聚合包（create_book_bundle）单次收录章数上限与正文顶（与网络书
+# book_fetch `BOOK_BUNDLE_MAX_CHAPTERS` / `_BUNDLE_TEXT_CAP` 同形同量级）
+BOOK_BUNDLE_MAX_CHAPTERS = 2000
+_BUNDLE_TEXT_CAP = 12_000
+_BUNDLE_EXCERPT_CHARS = 600
+
+# 上传去重 + index.json upsert 临界区串行化（Wave E Q5）——主 Studio 与窄门
+# 同进程双 ThreadingHTTPServer 共享本锁，防并发双击产生重复书目行。
+_LOCALBOOK_WRITE_LOCK = threading.RLock()
 
 _ID_RE = re.compile(r"^[0-9a-f]{12}$")
 _AUTHOR_RE = re.compile(r"^(?:作\s*者|著\s*者|著)[:：\s]*(.{1,40})$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class LocalBookError(ValueError):
     """书架操作的可读错误（服务层校验失败——studio 端点转 400）。"""
+
+
+class LocalBookFormatError(LocalBookError):
+    """文件格式门失败（魔数/NUL/EPUB 结构——表现层另转 415）。"""
 
 
 # ── 路径与索引 ─────────────────────────────────────────────────────
@@ -81,6 +107,36 @@ class LocalBookError(ValueError):
 def localbooks_root() -> Path:
     """书架根目录（~/.musespiral/localbooks；每次现读 home_dir）。"""
     return config.home_dir() / LOCALBOOKS_DIR
+
+
+def exported_dir() -> Path:
+    """网络书整本导出 TXT 落盘目录（~/.musespiral/localbooks/exported）。"""
+    return localbooks_root() / EXPORTED_SUBDIR
+
+
+def uploaded_dir() -> Path:
+    """托管上传落盘目录（~/.musespiral/localbooks/uploaded；Wave E 手机传书）。"""
+    return localbooks_root() / UPLOADED_SUBDIR
+
+
+def resolve_book_file(book_id: str) -> tuple[Path, str]:
+    """三道门解析已注册本地书文件 → ``(path, display_title)``。
+
+    用于 ``GET /api/book/export/file?id=<localbook_id>``：
+      1. 校验 ``book_id`` 符合 12 位十六进制白名单；
+      2. 从 ``index.json`` 查已注册记录（严禁客户端传任意路径）；
+      3. 校验文件存在、后缀 ∈ ``ALLOWED_SUFFIXES``、大小 ∈ (0, ``MAX_FILE_BYTES``]。
+    """
+    bid = (book_id or "").strip()
+    if not _ID_RE.match(bid):
+        raise LocalBookError(f"书 id 非法（须 12 位十六进制）: {book_id!r}")
+    row = next((r for r in _load_index() if r.get("id") == bid), None)
+    if row is None:
+        raise LocalBookError(f"本地书架中不存在该书: {bid}")
+    raw_path = str(row.get("path") or "").strip()
+    path = _resolve_path(raw_path)
+    title = str(row.get("title") or path.stem or "book").strip() or "book"
+    return path, title
 
 
 def rules_root() -> Path:
@@ -293,16 +349,21 @@ def add_book(raw_path: str, *, title: str = "", author: str = "", rule: str = ""
     返回 `{id, title, author, charset, confidence, chapters, structure,
     chapter_hits, chars, size, unstructured, bytes_per_note?}`；`unstructured`
     =true 时 `structure="fixed"`（前端如实显示「未识别章节结构」）。
+    `.epub` 引用会被抽成 `<id>/extracted.txt` 并以其为读路径（见
+    `_materialize_text`）；其余后缀按纯文本现读。
     """
     path = _resolve_path(raw_path)
     book_id = _book_id(path)
-    text, info = read_book_text(path)
+    text, info, read_path = _materialize_text(book_id, path)
     rule_row = _resolve_rule(rule or None)
     base_meta = {
         "id": book_id,
-        "path": str(path),
+        "path": str(read_path),
+        "source_path": str(path),
         "title": (title or "").strip() or _guess_title(path),
         "author": (author or "").strip() or _guess_author(text),
+        "format": path.suffix.lstrip(".").lower(),
+        "managed": False,
         "charset": info["charset"],
         "charset_confidence": info["confidence"],
         "bom": info.get("bom", False),
@@ -314,6 +375,46 @@ def add_book(raw_path: str, *, title: str = "", author: str = "", rule: str = ""
     return meta
 
 
+def _parse_epub_file(path: Path) -> dict[str, Any]:
+    """EPUB 文件 → 解析结果（魔数预检 + 纯 stdlib 解析；失败 → LocalBookFormatError）。
+
+    服务层开文件、core 只解析（core 零 I/O 纪律）；魔数在服务侧先判（file-like
+    入参绕过 core 的字节魔数门，这里补上），ZIP 结构损坏（挂了魔数但不是合法
+    ZIP）同样归到 `LocalBookFormatError`（表现层 415）。
+    """
+    try:
+        with path.open("rb") as fh:
+            if fh.read(4) != epub_parser.EPUB_MAGIC:
+                raise LocalBookFormatError(f"不是合法的 EPUB（缺 ZIP 魔数）: {path.name}")
+            fh.seek(0)
+            return epub_parser.parse_epub_bytes_or_file(fh)
+    except epub_parser.EpubError as exc:
+        raise LocalBookFormatError(str(exc)) from None
+    except zipfile.BadZipFile as exc:
+        raise LocalBookFormatError(f"EPUB 归档损坏: {exc}") from None
+    except OSError as exc:
+        raise LocalBookError(f"文件不可读: {exc}") from None
+
+
+def _materialize_text(book_id: str, path: Path) -> tuple[str, dict[str, Any], Path]:
+    """读物化文本 → `(text, charset_info, 读取路径)`。
+
+    `.epub` 无法当纯文本读：经 `epub_parser` 抽正文落 `<id>/extracted.txt`
+    （现役 `book_chapter`/`deconstruct_service` 按 meta.path 透明读它）；其余
+    后缀直接读盘（`read_book_text`，整本解码）。
+    """
+    if path.suffix.lower() != ".epub":
+        text, info = read_book_text(path)
+        return text, info, path
+    text = epub_parser.to_extracted_text(_parse_epub_file(path))
+    if not text.strip():
+        raise LocalBookFormatError(f"EPUB 未抽出任何正文: {path.name}")
+    read_path = _book_dir(book_id) / EXTRACTED_FILE
+    read_path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write(read_path, text.encode("utf-8"))
+    return text, {"charset": "utf-8", "confidence": 1.0, "bom": False}, read_path
+
+
 def _upsert_index(meta: dict[str, Any]) -> None:
     """索引行 upsert（同 id 覆盖原位——更新不重排书架）。"""
     rows = _load_index()
@@ -323,6 +424,8 @@ def _upsert_index(meta: dict[str, Any]) -> None:
         "title": meta["title"],
         "author": meta.get("author", ""),
         "charset": meta.get("charset", ""),
+        "format": meta.get("format", ""),
+        "content_sha256": meta.get("content_sha256", ""),
         "chapters": meta.get("chapters", 0),
         "structure": meta.get("structure", ""),
         "chars": meta.get("chars", 0),
@@ -459,6 +562,257 @@ def remove_book(book_id: str) -> dict[str, Any]:
     rows = [r for r in _load_index() if r.get("id") != book_id]
     _save_index(rows)
     return {"ok": True, "removed": book_id, "title": meta.get("title", ""), "files": removed}
+
+
+# ── 托管上传（Wave E 手机传书：落盘 + 内容指纹去重 + EPUB 透明读）──────
+
+# 文本后缀的二进制伪装门（NUL 字节占比阈值；UTF-16/32 由 BOM 先豁免）
+_NUL_SAMPLE_BYTES = 8192
+_NUL_RATIO_MAX = 0.3
+
+
+def _safe_stem(name: str) -> str:
+    """原始文件名 → 安全 stem（去目录段/控制字符/保留字符；空则 "book"）。"""
+    stem = Path(name or "").stem
+    stem = re.sub(r"[\x00-\x1f/\\:*?\"<>|]", "_", stem).strip(" .")
+    return stem[:80] or "book"
+
+
+def _sha256_file(path: Path) -> str:
+    """流式算内容指纹（service 侧兜底——调用方一般已流式算好传入）。"""
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _unlink_quiet(path: Path) -> None:
+    """尽力删临时/半截文件（异常面全吞——清理失败不掩盖原始错误）。"""
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def _reject_binary_text(path: Path) -> None:
+    """文本后缀伪装门：采样含大量 NUL（且非 UTF-16/32 BOM）→ LocalBookFormatError。"""
+    try:
+        with path.open("rb") as fh:
+            sample = fh.read(_NUL_SAMPLE_BYTES)
+    except OSError as exc:
+        raise LocalBookError(f"文件不可读: {exc}") from None
+    if not sample:
+        raise LocalBookError("文件为空（0 字节）")
+    if sample[:2] in (b"\xff\xfe", b"\xfe\xff") or sample[:4] == b"\xff\xfe\x00\x00":
+        return  # UTF-16/32 的 NUL 是编码本征，不是伪装
+    if sample.count(0) > len(sample) * _NUL_RATIO_MAX:
+        raise LocalBookFormatError(f"疑似二进制伪装文本（NUL 字节占比过高）: {path.name}")
+
+
+def _find_uploaded_by_content(sha: str) -> dict[str, Any] | None:
+    """内容指纹查重 → 已注册且文件仍在的书目索引行（否则 None）。"""
+    for row in _load_index():
+        if row.get("content_sha256") == sha:
+            return row if Path(str(row.get("path") or "")).is_file() else None
+    return None
+
+
+def _register_uploaded(
+    book_id: str,
+    stored: Path,
+    ext: str,
+    sha: str,
+    original_name: str,
+    title: str,
+    author: str,
+    rule: str,
+) -> dict[str, Any]:
+    """托管文件 → 解析入库（meta.json + chapters.json + index.json）。"""
+    if ext == ".epub":
+        doc = _parse_epub_file(stored)
+        text = epub_parser.to_extracted_text(doc)
+        if not text.strip():
+            raise LocalBookFormatError(f"EPUB 未抽出任何正文: {original_name}")
+        read_path = _book_dir(book_id) / EXTRACTED_FILE
+        read_path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(read_path, text.encode("utf-8"))
+        info: dict[str, Any] = {"charset": "utf-8", "confidence": 1.0, "bom": False}
+        doc_title = str(doc.get("title") or "").strip()
+        doc_author = str(doc.get("author") or "").strip()
+    else:
+        _reject_binary_text(stored)
+        text, info = read_book_text(stored)
+        read_path = stored
+        doc_title = doc_author = ""
+    rule_row = _resolve_rule(rule or None)
+    base_meta = {
+        "id": book_id,
+        "path": str(read_path),
+        "source_path": str(stored),
+        "title": (title or "").strip() or doc_title or _safe_stem(original_name),
+        "author": (author or "").strip() or doc_author or _guess_author(text),
+        "format": ext.lstrip("."),
+        "content_sha256": sha,
+        "managed": True,
+        "charset": info["charset"],
+        "charset_confidence": info["confidence"],
+        "bom": info.get("bom", False),
+        "size": stored.stat().st_size,
+        "added_at": _now_iso(),
+    }
+    meta = _parse_and_store(book_id, text, rule_row, base_meta)
+    _upsert_index(meta)
+    return meta
+
+
+def add_uploaded_book(
+    tmp_path: str | Path,
+    original_name: str,
+    content_sha256: str,
+    *,
+    title: str = "",
+    author: str = "",
+    rule: str = "",
+) -> dict[str, Any]:
+    """托管上传一本书（手机传书主入口）→ 书目 meta + `deduplicated`。
+
+    `tmp_path` 是调用方已流式落盘的临时文件（须与 `uploaded/` 同文件系统）。
+    本函数在 `_LOCALBOOK_WRITE_LOCK` 内先按 `content_sha256` 查重：命中即删
+    tmp、返回既有书目（`deduplicated=True`）；否则 `os.replace` 原子转正并
+    解析入库。`.epub` 经纯 stdlib 解析产 `<id>/extracted.txt` 供现役读链透明
+    消费；`.txt/.text/.md` 直接读盘（过二进制伪装门）。任何失败清理已落盘
+    文件再抛（不留半截脏文件）。
+    """
+    name = Path(original_name or "").name  # 去任何目录段（防路径注入）
+    ext = Path(name).suffix.lower()
+    if ext not in ALLOWED_SUFFIXES:
+        raise LocalBookFormatError(f"只支持 {', '.join(ALLOWED_SUFFIXES)}: {original_name!r}")
+    src = Path(tmp_path)
+    if not src.is_file():
+        raise LocalBookError(f"上传临时文件不存在: {src}")
+    sha = str(content_sha256) if _SHA256_RE.match(str(content_sha256 or "")) else _sha256_file(src)
+    book_id = sha[:12]
+    with _LOCALBOOK_WRITE_LOCK:
+        existing = _find_uploaded_by_content(sha)
+        if existing is not None:
+            _unlink_quiet(src)
+            return {**_load_meta(existing["id"]), "deduplicated": True}
+        target = uploaded_dir() / f"{book_id}-{_safe_stem(name)}{ext}"
+        uploaded_dir().mkdir(parents=True, exist_ok=True)
+        os.replace(src, target)
+        try:
+            meta = _register_uploaded(book_id, target, ext, sha, name, title, author, rule)
+        except BaseException:
+            _unlink_quiet(target)
+            raise
+        return {**meta, "deduplicated": False}
+
+
+# ── 整书聚合包（create_book_bundle：同步零 LLM，单条 sub_type="book_bundle"）──
+
+
+def _make_book_bundle_material(
+    book_meta: dict[str, Any], chapters: list[dict[str, Any]], *, fetched_at: str
+) -> dict[str, Any]:
+    """本地书 → 整书聚合包素材行（type=text + meta.sub_type=book_bundle）。
+
+    与网络书 `book_fetch_service._make_book_bundle_material` 同形（body 是目录
+    索引 + 前三章摘录，bundle_chapters 记章偏移），但**不落章节正文副本**：正文
+    仍在 `meta.path` 指向的读物化文本里，`ref` 记字符偏移（引用型血统）。
+    """
+    path = Path(str(book_meta.get("path") or ""))
+    text, _info = read_book_text(path)
+    total = len(chapters)
+    rows = chapters[:BOOK_BUNDLE_MAX_CHAPTERS]
+    bundle_chapters = [
+        {
+            "index": int(ch["n"]),
+            "title": str(ch.get("title") or ""),
+            "start": int(ch.get("start") or 0),
+            "end": int(ch.get("end") or 0),
+            "chars": max(0, int(ch.get("end") or 0) - int(ch.get("start") or 0)),
+        }
+        for ch in rows
+    ]
+    title = str(book_meta.get("title") or "")
+    lines = [
+        f"# 《{title}》整书聚合包",
+        f"- 作者：{book_meta.get('author') or '未知'}",
+        f"- 来源：本地书架",
+        f"- 章节数：{total} 章",
+        f"- 总字数：{len(text)}",
+        "",
+        "## 目录索引",
+    ]
+    for ch in rows[:200]:
+        lines.append(f"- 第 {ch['n']} 章 {ch.get('title') or ''}")
+    if total > 200:
+        lines.append(f"- ……其余 {total - 200} 章见原书")
+    lines.append("")
+    lines.append("## 前三章摘录")
+    for ch in chapters[:3]:
+        sliced = slice_chapter(text, int(ch.get("start") or 0), int(ch.get("end") or 0))
+        excerpt = str(sliced["content"])[:_BUNDLE_EXCERPT_CHARS].strip()
+        lines.append(f"### 第 {ch['n']} 章 {ch.get('title') or ''}\n{excerpt}")
+    body = "\n".join(lines)[:_BUNDLE_TEXT_CAP]
+    meta = {
+        "sub_type": "book_bundle",
+        "is_book_root": True,
+        "book": {
+            "name": title,
+            "author": str(book_meta.get("author") or ""),
+            "source_name": "本地书架",
+            "chapter_index": 0,
+            "chapter_title": "整书聚合包",
+            "original_chars": len(text),
+            "distilled": False,
+            "local_book_id": book_meta["id"],
+            "format": str(book_meta.get("format") or ""),
+            "total_chapters": total,
+            "cached_chapters": total,
+        },
+        "bundle_chapters": bundle_chapters,
+    }
+    return material_model.make_material(
+        mtype="text",
+        source_id=LOCALBOOK_SOURCE_ID,
+        uri=f"{LOCALBOOK_URI_SCHEME}:{book_meta['id']}#bundle",
+        title=f"《{title or '本地书'}》整书聚合包（{total} 章）",
+        license="UNKNOWN",
+        payload={"text": body, "meta": meta},
+        provenance={
+            "chain": [{"from_id": f"{LOCALBOOK_URI_SCHEME}:{book_meta['id']}", "op": "adopt"}],
+            "derived_from": [],
+        },
+        triage={"read": False, "starred": False, "enabled": False, "tags": []},
+        fetched_at=fetched_at,
+    )
+
+
+def create_book_bundle(book_id: str) -> dict[str, Any]:
+    """整书聚合包（同步零 LLM）→ `{created, dedup, material_id}`。
+
+    幂等：素材 id 由 `(source_id, type, uri=localbook:<id>#bundle)` 稳定散列，
+    重跑命中既有行（不追加）；单条 `sub_type="book_bundle"` 主记录。拆书计划
+    （`deconstruct_service.plan`）是**另一条链**，本函数不触发任何计费 `run()`。
+    """
+    meta = _load_meta(book_id)
+    chapters = _load_chapters(book_id)
+    if not chapters:
+        raise LocalBookError(f"本书无章节可聚合（请先重解析）: {book_id!r}")
+    row = _make_book_bundle_material(meta, chapters, fetched_at=_now_iso())
+    with _LOCALBOOK_WRITE_LOCK:
+        existing = materials_service.get_material(row["id"])
+        if existing is not None:
+            return {"created": True, "dedup": True, "material_id": existing["id"]}
+        try:
+            saved = materials_service.add_material(row)
+        except ValueError as exc:
+            if "immutable" in str(exc):  # 竞态窗口：探活后被别处写入
+                return {"created": True, "dedup": True, "material_id": row["id"]}
+            raise
+    return {"created": True, "dedup": False, "material_id": saved["id"]}
 
 
 # ── 素材化（选章入素材库 → job localbook_fetch）────────────────────
@@ -667,19 +1021,27 @@ def submit_to_runner(
 
 __all__ = [
     "ALLOWED_SUFFIXES",
+    "BOOK_BUNDLE_MAX_CHAPTERS",
     "EXCERPT_CHARS",
+    "EXPORTED_SUBDIR",
+    "EXTRACTED_FILE",
     "LOCALBOOKS_DIR",
     "LOCALBOOK_SOURCE_ID",
     "LOCALBOOK_URI_SCHEME",
     "LocalBookError",
+    "LocalBookFormatError",
     "MAX_FILE_BYTES",
     "MAX_MATERIALIZE_CHAPTERS",
     "RULES_DIR",
+    "UPLOADED_SUBDIR",
     "add_book",
+    "add_uploaded_book",
     "all_rules",
     "book_chapter",
     "book_info",
     "book_toc",
+    "create_book_bundle",
+    "exported_dir",
     "job_fn",
     "list_books",
     "load_rules",
@@ -687,7 +1049,9 @@ __all__ = [
     "read_book_text",
     "remove_book",
     "reparse_book",
+    "resolve_book_file",
     "rules_root",
     "run_fetch",
     "submit_to_runner",
+    "uploaded_dir",
 ]

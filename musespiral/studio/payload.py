@@ -433,6 +433,8 @@ def _material_search_payload(ctx: _StudioContext, query: dict[str, list[str]]) -
     - semantic 显式要语义：embedding 缺位是**环境态不是请求错误**——
       200 ok:false 带安装引导（from-article 的 AI 降级面先例），不 5xx；
     - q 必填（400）；limit 整数钳制 [1,100]（materials 面同款纪律）；
+    - exclude_ids 可选（逗号分隔素材 id，去空截 200 个——P1-1 写作期
+      主动浮现排除已绑定素材；三 mode 统一透传）；
     - 响应附 semantic_ready（语义路是否就绪）供前端亮降级灯；
     - 条目为裁剪面（不含 payload 正文——详情走 /api/materials/detail）。
     """
@@ -449,16 +451,20 @@ def _material_search_payload(ctx: _StudioContext, query: dict[str, list[str]]) -
             limit = max(1, min(int(raw_limit), 100))
         except ValueError:
             raise _HttpError(400, f"limit 必须是整数: {raw_limit}") from None
+    raw_exclude = _query_str(query, "exclude_ids")
+    exclude_ids: list[str] | None = None
+    if raw_exclude is not None:
+        exclude_ids = [p for p in (s.strip() for s in raw_exclude.split(",")) if p][:200] or None
     from ..infra.embedding import EmbeddingError
     from ..services import search_service  # 函数体内导入（导入期解耦）
 
     try:
         if mode == "keyword":
-            items = search_service.keyword_search(q, limit=limit)
+            items = search_service.keyword_search(q, limit=limit, exclude_ids=exclude_ids)
         elif mode == "semantic":
-            items = search_service.semantic_search(q, limit=limit)
+            items = search_service.semantic_search(q, limit=limit, exclude_ids=exclude_ids)
         else:
-            items = search_service.hybrid_search(q, limit=limit)
+            items = search_service.hybrid_search(q, limit=limit, exclude_ids=exclude_ids)
     except EmbeddingError as exc:  # 环境态降级面（可读安装引导）
         return {
             "ok": False,
@@ -511,7 +517,19 @@ def _material_detail_payload(ctx: _StudioContext, query: dict[str, list[str]]) -
     from ..services import search_service  # 函数体内导入（导入期解耦）
 
     related = search_service.related(mid, limit=5)
-    return {"ok": True, "material": detail, "cascade": cascade, "related": related}
+    # P2-1（素材架构 P2 详细设计 §1.5.1）：文内高亮标量计数——O(1) 读单素材
+    # sidecar（`materials/highlights/<mid>.json`），零正文膨胀；读面异常退 0
+    # 不 500（高亮是增强面，绝不阻断素材详情）。
+    from ..services.materials import highlights_service  # 函数体内导入（导入期解耦）
+
+    try:
+        highlights_count = highlights_service.count_highlights(mid)
+    except Exception:
+        highlights_count = 0
+    return {
+        "ok": True, "material": detail, "cascade": cascade, "related": related,
+        "highlights_count": highlights_count,
+    }
 
 
 # 素材渲染截断门（查看器批：>3 万字先截断渲染，前端「加载全部」再 full=1）
@@ -616,6 +634,35 @@ def _material_tags_payload(ctx: _StudioContext) -> dict[str, Any]:
     from ..services import materials_service
 
     return {"tags": materials_service.tag_counts()}
+
+
+def _material_books_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
+    """GET /api/materials/books(?q=&book=&page=&page_size=)：素材库整书折叠聚合投影。"""
+    from ..services.materials import books as material_books
+
+    q = _query_str(query, "q") or ""
+    book = _query_str(query, "book") or ""
+    raw_page = _query_str(query, "page")
+    raw_page_size = _query_str(query, "page_size")
+    page = 1
+    page_size = 50
+    if raw_page is not None:
+        try:
+            page = int(raw_page)
+        except ValueError:
+            raise _HttpError(400, f"page 必须是整数: {raw_page!r}") from None
+        if page < 1:
+            raise _HttpError(400, f"page 必须 ≥1: {page}")
+    if raw_page_size is not None:
+        try:
+            page_size = int(raw_page_size)
+        except ValueError:
+            raise _HttpError(400, f"page_size 必须是整数: {raw_page_size!r}") from None
+        if page_size < 1:
+            raise _HttpError(400, f"page_size 必须 ≥1: {page_size}")
+    return material_books.list_material_books(
+        q=q, book=book, page=page, page_size=page_size, root=ctx.root
+    )
 
 
 def _material_collections_payload(ctx: _StudioContext) -> dict[str, Any]:

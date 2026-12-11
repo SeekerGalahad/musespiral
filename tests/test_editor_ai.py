@@ -330,7 +330,7 @@ def test_tasks_contains_five_editor_keys():
     assert expected <= set(TASKS)
     # 21→22：G-T1 Ghost Text 扩 ghost_write（2026-11-19，调研吸收 §二）——
     # 本断言是 TASKS 全量的计数锁，扩键必须在此显式登记新总数。
-    assert len(TASKS) == 40, (
+    assert len(TASKS) == 47, (  # P2 +evidence_extract
         "15 → 20（E-3 批 +5）→ 21（G-T4 +1 rolling_summary）→ 22（G-T1 +1 ghost_write）"
         " → 23（E-5 +1 novel_summary）→ 24（PL-5 +1 plugin_key_segment，key-segment 插件）"
         " → 25（PL-6 +1 plugin_article_writer，article-writer 插件）"
@@ -339,6 +339,12 @@ def test_tasks_contains_five_editor_keys():
         " → 29（提示词中心 W3 AI 起草 +2 prompt_compose / prompt_refine）"
         " → 32（Wave4 B5 +3 editorial_*）→ 34（Wave5 B6 +2 xhs_deck_outline/feedback_cluster）"
         " → 36（TierC C3 +2 fiction_beats / fiction_expand）"
+        " → 38（TierC C4 +2 fiction_extract / fiction_pov_audit）"
+        " → 40（TierC C5 +2 fiction_storyboard / fiction_speaker）"
+        " → 43（长篇拆书四级漏斗 +3 fiction_deconstruct_map / arc / reduce）"
+        " → 45（D1-M0 +2 voice_distill / attribution_brief）"
+        " → 46（拆书与素材补强 P1-2 +1 material_enrich）"
+        " → 47（素材架构 P2-2 +1 evidence_extract）"
     )
 
 

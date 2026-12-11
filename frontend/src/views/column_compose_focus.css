@@ -1,0 +1,92 @@
+/* B2-S3 `#compose` 专栏去噪 + `#publish` 就绪徽标（正典=WaveB2 §3.5.4/§3.5.5）。
+ *
+ * 只加 .cf-* 新类与 [data-compose-mode] 作用域规则：不改 compose.css / core.css，
+ * 也不动既有 class。全部规则挂在 #view-compose / #view-publish 之下，视图隐藏时零影响。
+ */
+
+/* ── ① article 模式去噪：小说专属入口收拢，中栏三态块裁决成视觉焦点 ── */
+#view-compose[data-compose-mode="article"] #cm-novel {
+  opacity: 0.72;
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+#view-compose[data-compose-mode="article"] #cm-novel:hover,
+#view-compose[data-compose-mode="article"] #cm-novel:focus-within {
+  opacity: 1;
+}
+/* 中栏裁决区在 article 模式下加重左边条，视觉引导到「保留/改后采纳/丢弃」 */
+#view-compose[data-compose-mode="article"] .cm-mid {
+  border-color: color-mix(in srgb, var(--vermilion) 28%, var(--line-1));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--vermilion) 10%, transparent);
+}
+/* novel 会话与未选会话保持原样（选择器命中不到即零变化） */
+
+/* ── ② 文风人设选单（注入至 #cm-budget 上方）────────────────────── */
+.cf-persona {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0 6px;
+  font-size: var(--fs-caption);
+}
+.cf-persona-l {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.cf-persona .input {
+  width: 100%;
+}
+.cf-persona .input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ── ③ 入稿 Toast 深链按钮沿用 .btn-ghost（classic #toast-action 自带样式）── */
+
+/* ── ④ #publish 就绪徽标 + 同屏审改深链 ─────────────────────────── */
+.cf-ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: var(--fs-micro, 12px);
+  line-height: 1.5;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.cf-ready.ready {
+  color: var(--jade, #2f7d5d);
+  background: color-mix(in srgb, var(--jade, #2f7d5d) 12%, transparent);
+  border-color: color-mix(in srgb, var(--jade, #2f7d5d) 32%, transparent);
+}
+.cf-ready.warn {
+  color: var(--amber, #9a6b00);
+  background: color-mix(in srgb, var(--amber, #9a6b00) 12%, transparent);
+  border-color: color-mix(in srgb, var(--amber, #9a6b00) 32%, transparent);
+}
+.cf-ready.blocked {
+  color: var(--vermilion, #c0392b);
+  background: color-mix(in srgb, var(--vermilion, #c0392b) 12%, transparent);
+  border-color: color-mix(in srgb, var(--vermilion, #c0392b) 32%, transparent);
+}
+.cf-editorial {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  font-size: var(--fs-micro, 12px);
+  color: var(--ink-2);
+  cursor: pointer;
+  border-bottom: 1px dashed color-mix(in srgb, var(--ink-2) 45%, transparent);
+}
+.cf-editorial:hover,
+.cf-editorial:focus-visible {
+  color: var(--vermilion);
+  border-bottom-color: var(--vermilion);
+  outline: none;
+}
+/* 行式列表（#pub-rows）空间窄：徽标与深链同行不折行 */
+.pub-row .cf-ready,
+.pub-row .cf-editorial {
+  flex: none;
+}

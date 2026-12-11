@@ -21,7 +21,8 @@ def _visual_design_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> 
     """GET /api/visual/design：设计稿全文（design.json + 白名单复验后的 SVG）。
 
     B2：v2 键（background/elements/version）原样透出；v1 老稿经 load_design
-    归一补默认（background=None / elements=[] / version=1）——前端零分叉。"""
+    归一补默认（background=None / elements=[] / version=1）——前端零分叉。
+    B3-S1：新增 ``style_lock``（dict 或 null；老稿/未锁定为 null）。"""
     rel = _query_str(query, "article")
     if not rel:
         raise _HttpError(400, "缺少必填参数 article（root 内相对路径）")
@@ -50,6 +51,8 @@ def _visual_design_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> 
         "version": design.get("version", 1),
         "background": design.get("background"),
         "elements": design.get("elements") or [],
+        # B3-S1：跨载体视觉锚点（None=未锁定；与 deck 读面同一形状）
+        "style_lock": design.get("style_lock"),
     }
 
 

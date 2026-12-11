@@ -52,6 +52,20 @@ GET_PARAMS = {
     "/api/media/preview": ["path"],
     "/api/tts/file": ["path"],
     "/api/visual/design": ["path"],
+    # Wave B-3 B3-S1（2026-12-08，正典=WaveB3 详细设计 §3.4.1/§3.4.2）：轻量物料包
+    # 导出流——article 必填（root 内相对路径，三道门）；include_mp4 为可选
+    # 0|1 开关（非字符串必有语义，不入必填表，形状见 handler docstring）。
+    "/api/video/export": ["article"],
+    # Studio 2.0 Phase 1（2026-12-10，正典=Studio2.0 Phase1 详细设计 §2.2）：
+    # 运行前透明预检——id 必填（已存流水线或官方配方 id，_PIPE_ID_RE）；mids
+    # 为可选逗号分隔素材 id（≤50；空/缺省=只做节点链与算力判定），不入必填表。
+    # 配方墙 /api/pipelines/recipes 无参，不登记。
+    "/api/pipelines/preflight": ["id"],
+    # Wave D-1 M1（2026-12-10）：原创度台账——target_type=article|book 与 target 均必填
+    "/api/provenance/report": ["target_type", "target"],
+    # 拆书与素材架构补强 P1-2（2026-12-11）：候选批量读——ids 逗号分隔可选
+    # （缺省空集回空 items，上限 100 个），不入必填表。
+    "/api/materials/enrich": [],
 }
 # 动作请求体必填参数（规范名优先；alias 列在描述里）
 ACTION_PARAMS = {
@@ -75,50 +89,126 @@ ACTION_PARAMS = {
     "/api/materials/collections": {"required": ["action"], "aliases": {}},
     "/api/action/bookengine_demo": {"required": [], "aliases": {}},
     "/api/pipelines": {"required": ["id"], "aliases": {}},
+    # Wave B-2 B2-S1（2026-12-08，正典=WaveB2 详细设计 §3.4.2）：只登记
+    # 字符串型的已核验必填项——slop-check 必填 content（当前编辑器正文，
+    # 上限 200,000 字）；bind-sources 必填 article（material_ids 为字符串
+    # 数组，非本表只产 string schema 的登记形态，形状见函数 docstring）。
+    "/api/article/slop-check": {"required": ["content"], "aliases": {}},
+    "/api/article/bind-sources": {"required": ["article"], "aliases": {}},
 }
+
+# 可选查询参数（只列有真实语义者；形状同 GET_PARAMS 的 string/integer 两型）。
+GET_OPTIONAL_PARAMS: dict[str, list[tuple[str, str]]] = {
+    # Wave D-1 M1（2026-12-10）：文风读面可按人设取
+    "/api/voice": [("persona", "string")],
+    # Wave D-1 M2（2026-12-10）：归因窗口 7–365
+    "/api/insight/attribution": [("days", "integer")],
+    # P1-2（2026-12-11）：预加工候选批量读——ids 逗号分隔（上限 100）
+    "/api/materials/enrich": [("ids", "string")],
+}
+
+# 200 响应描述覆盖（默认「OK（JSON 或字节流）」；此处是已核验的业务语义）。
+GET_RESPONSE_DESC: dict[str, str] = {
+    "/api/voice": "当前文风、提案摘要与样本预览",
+    "/api/provenance/report": "原创度与引文血统",
+    "/api/insight/attribution": "发布归因矩阵；样本不足时 sufficient:false",
+    "/api/backup/status": "Git 灾备状态与最近 tar 备份",
+    "/api/materials/enrich": "预加工候选 sidecar 批量读（{id: 候选}，纯读）",
+}
+
+# POST 额外响应（如冲突 409）与非默认 200 语义。
+POST_EXTRA_RESPONSES: dict[str, dict] = {
+    "/api/backup/run": {
+        "200": "job_id",
+        "409": "已有灾备在运行",
+    },
+}
+POST_SUMMARY_SUFFIX: dict[str, str] = {
+    "/api/voice/save": "",
+}
+# 摘要逐字覆盖（Wave D-1 M1/M2 手工入册时用「括号内分号」形态，与别名族
+# 的「括号外分号」不同；逐字节保留，勿在重生成时顺手统一）。
+POST_SUMMARY_OVERRIDE: dict[str, str] = {
+    "/api/voice/distill": "POST /api/voice/distill（动作接口，必须带 confirm:true；样本不足不建任务）",
+    "/api/insight/attribution_brief": "POST /api/insight/attribution_brief（动作接口，必须带 confirm:true；样本不足不调用模型）",
+    "/api/backup/run": "POST /api/backup/run（动作接口，必须带 confirm:true；冲突 409）",
+}
+POST_RESPONSE_DESC: dict[str, str] = {
+    "/api/voice/distill": "job_id，或 sufficient:false",
+    "/api/voice/save": "已保存或 ok:false",
+    "/api/insight/attribution_brief": "建议列表，或 ok:false",
+    "/api/materials/compact": "压缩结果（compacted / reason / 行数 / 备份名）",
+    "/api/materials/enrich": "job_id（预加工批次）",
+}
+
+# 只声明 required、不展开 properties 的 POST（Wave D-1 M1/M2 手工入册时的形态；
+# 逐字节保留，避免重生成顺手改写他轨已核验的条目）。
+POST_MINIMAL_BODY: frozenset[str] = frozenset({
+    "/api/voice/distill",
+    "/api/voice/save",
+    "/api/insight/attribution_brief",
+    "/api/backup/run",
+})
 
 
 def _op(path: str, method: str) -> dict:
-    is_action = path.startswith("/api/action/") or path in ACTION_PARAMS
     if method == "get":
         params = GET_PARAMS.get(path)
         op: dict = {
             "summary": f"GET {path}",
-            "responses": {"200": {"description": "OK（JSON 或字节流）"}},
+            "responses": {
+                "200": {"description": GET_RESPONSE_DESC.get(path, "OK（JSON 或字节流）")}
+            },
         }
-        if params:
-            op["parameters"] = [
-                {"name": p, "in": "query", "required": True, "schema": {"type": "string"}}
-                for p in params
-            ]
+        entries = [
+            {"name": p, "in": "query", "required": True, "schema": {"type": "string"}}
+            for p in (params or [])
+        ]
+        entries += [
+            # 可选参数只登记已核验者（波形见 GET_OPTIONAL_PARAMS）
+            {"name": n, "in": "query", "required": False, "schema": {"type": t}}
+            for n, t in GET_OPTIONAL_PARAMS.get(path, [])
+        ]
+        if entries:
+            op["parameters"] = entries
         return op
     spec = ACTION_PARAMS.get(path, {"required": [], "aliases": {}})
     required = spec.get("required", [])
     aliases = spec.get("aliases", {})
-    desc = f"POST {path}（动作接口，必须带 confirm:true）"
-    if aliases:
-        desc += "；参数别名：" + "、".join(f"{k}→{v}" for k, v in aliases.items())
+    if path in POST_SUMMARY_OVERRIDE:
+        desc = POST_SUMMARY_OVERRIDE[path]
+    else:
+        # 别名族形态（既有快照逐字）：`POST <path>（动作接口，必须带 confirm:true
+        # ）；参数别名：…`——别名段在括号外。
+        desc = f"POST {path}（动作接口，必须带 confirm:true）"
+        if aliases:
+            desc += "；参数别名：" + "、".join(f"{k}→{v}" for k, v in aliases.items())
+        desc += POST_SUMMARY_SUFFIX.get(path, "")
+    schema: dict = {
+        "type": "object",
+        "required": ["confirm"] + [r for r in required if "|" not in r],
+    }
+    if path not in POST_MINIMAL_BODY:
+        schema["properties"] = {
+            "confirm": {"type": "boolean", "description": "人审闸门，必须 true"},
+            **{r: {"type": "string"} for r in required},
+            **{a: {"type": "string", "description": f"别名，等价 {v}"} for a, v in aliases.items()},
+        }
     body: dict = {
         "required": True,
-        "content": {
-            "application/json": {
-                "schema": {
-                    "type": "object",
-                    "required": ["confirm"] + [r for r in required if "|" not in r],
-                    "properties": {
-                        "confirm": {"type": "boolean", "description": "人审闸门，必须 true"},
-                        **{r: {"type": "string"} for r in required},
-                        **{a: {"type": "string", "description": f"别名，等价 {v}"} for a, v in aliases.items()},
-                    },
-                }
-            }
-        },
+        "content": {"application/json": {"schema": schema}},
     }
-    return {
-        "summary": desc,
-        "requestBody": body,
-        "responses": {"200": {"description": "OK（{ok:true} 或 {ok:false} 业务层语义）"}},
-    }
+    extra = POST_EXTRA_RESPONSES.get(path, {})
+    responses: dict = {}
+    if extra:
+        responses.update({code: {"description": text} for code, text in extra.items()})
+    else:
+        responses["200"] = {
+            "description": POST_RESPONSE_DESC.get(
+                path, "OK（{ok:true} 或 {ok:false} 业务层语义）"
+            )
+        }
+    return {"summary": desc, "requestBody": body, "responses": responses}
 
 
 def build() -> dict:

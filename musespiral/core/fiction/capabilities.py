@@ -77,6 +77,7 @@ CAPABILITIES: dict[str, object] = {
         "/api/book/audiobook/render",
     ],
     "jobs": [
+        "book_export_txt",   # Wave A（2026-12-07）：网络书整本导出 UTF-8 TXT
         "book_import",       # C0
         "book_compile",      # C1
         "fiction_beats",     # C3
@@ -98,6 +99,9 @@ CAPABILITIES: dict[str, object] = {
         "fiction_pov_audit",
         "fiction_storyboard",  # C5（拆镜）
         "fiction_speaker",     # C5（台词归属 LLM 第③层）
+        "fiction_deconstruct_map",     # 拆书漏斗第 1 级（2026-12-07）
+        "fiction_deconstruct_arc",     # 拆书漏斗第 2 级
+        "fiction_deconstruct_reduce",  # 拆书漏斗第 3 级
     ],
     "mcp_tools": [
         "book_list",

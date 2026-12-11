@@ -32,9 +32,14 @@ _SECRET_RE = re.compile(r"(?i)\b(access_token|appid|secret|api_key|token)=([^&\s
 # `infra/ai/client.py` 会把上游响应体前 300 字符塞进 AIError 回给浏览器，所以这类
 # 裸 token 必须在这里遮住。只认厂商签发的前缀形态（sk-/ak-/Bearer + 足够长的串），
 # 不碰普通英文（避免把「task-123」这类正常词误伤）。
+# Wave E E-S0（2026-12-10，正典=《musespiral-WaveE-移动端传书与碎片捕获-详细
+# 设计-2026-12-10》§3.1 L4）：捕获窄门令牌 `ms_cap_<43 字符 base64url>` 也必须
+# 脱敏——它可能出现在上传/配对的错误 JSON、日志与 SSE 里。补一条厂商前缀分支
+# （与 sk-/ak-/rk- 同族：只认自签前缀形态，够长才遮，不误伤普通英文）。
 _SECRET_TOKEN_RE = re.compile(
     r"(?i)\b(?:sk|ak|rk)-[A-Za-z0-9_\-]{8,}"          # sk-xxxx / ak-xxxx / rk-xxxx
     r"|(?i:\bBearer\s+)[A-Za-z0-9_\-.]{8,}"           # Authorization: Bearer xxxxx
+    r"|ms_cap_[A-Za-z0-9_\-]{16,}"                    # 捕获窄门令牌 ms_cap_xxxx
 )
 _SECRET_TOKEN_MASK = "***"
 

@@ -281,7 +281,7 @@ def test_unknown_skip_name_rejected_zero_job(
 
 
 def test_jobs_kinds_include_pipeline() -> None:
-    assert {"pipeline", "plugin_pipeline"} <= KINDS and len(KINDS) == 36  # Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；F3 +fiction_animatic；拆书 +fiction_deconstruct
+    assert {"pipeline", "plugin_pipeline"} <= KINDS and len(KINDS) == 40  # Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；F3 +fiction_animatic；拆书 +fiction_deconstruct；跨菜单 +book_export_txt；P1-2 +material_enrich
     for kind in (
         "adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite",
         "fetch", "sync_stats", "compose_generate", "ingest", "clip",

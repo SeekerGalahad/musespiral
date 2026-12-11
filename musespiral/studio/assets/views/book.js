@@ -172,13 +172,32 @@ function bkDlgNew() {
     + '<p class="bk-field-error" id="bk-nb-err" role="alert" hidden></p></div>'
     + '<div class="bk-field"><label for="bk-nb-kind">类型</label><select class="input" id="bk-nb-kind"><option value="novel">长篇小说</option><option value="shorts">短篇小说集</option><option value="course">课程或专栏</option></select></div>'
     + '<div class="bk-field"><label for="bk-nb-target">目标字数</label><input class="input" id="bk-nb-target" type="text" inputmode="numeric" value="300000"></div>'
+    + '<div class="bk-field" id="bk-nb-tpl-f" hidden><label for="bk-nb-tpl">拆书节拍配方</label>'
+    + '<select class="input" id="bk-nb-tpl"><option value="blank">不使用模板（空白书稿）</option></select>'
+    + '<p class="hint">套用配方后首章自动携带模板节拍表，正文照常从零写。</p></div>'
     + '<div class="bk-dlg-foot"><button class="btn" id="bk-nb-cancel" type="button">取消</button><button class="btn btn-primary" id="bk-nb-go" type="button">创建</button></div>');
   var ti = $('bk-nb-title');
   ti.focus();
   ti.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); bkCreate(); } });
   on2('bk-nb-cancel', bkCloseDlg);
   on2('bk-nb-go', bkCreate);
+  bkFillTemplates();
   void dlg;
+}
+function bkFillTemplates() {
+  getJSON('/api/deconstruct').then(function (d) {
+    var sel = $('bk-nb-tpl'), wrap = $('bk-nb-tpl-f');
+    var list = (d && d.templates) || [];
+    if (!sel || !wrap || !list.length) return;
+    list.forEach(function (t) {
+      if (!t || !t.name) return;
+      var o = document.createElement('option');
+      o.value = String(t.name);
+      o.textContent = String(t.name) + (t.beats ? '（' + Number(t.beats) + ' 拍）' : '');
+      sel.appendChild(o);
+    });
+    wrap.hidden = false;
+  }).catch(function () {  });
 }
 function bkCreate() {
   var t = ($('bk-nb-title').value || '').trim();
@@ -190,9 +209,13 @@ function bkCreate() {
     return;
   }
   var target = parseInt(($('bk-nb-target').value || '').replace(/[^0-9]/g, ''), 10) || 0;
+  var tpl = $('bk-nb-tpl');
+  var template = tpl && tpl.value ? tpl.value : '';
   var go = $('bk-nb-go');
   go.disabled = true;
-  postJSON('/api/book/create', { confirm: true, slug: bkSlug(t), title: t, kind: $('bk-nb-kind').value, target_chars: target }).then(function (r) {
+  var body = { confirm: true, slug: bkSlug(t), title: t, kind: $('bk-nb-kind').value, target_chars: target };
+  if (template && template !== 'blank') body.template = template;
+  postJSON('/api/book/create', body).then(function (r) {
     bkCloseDlg();
     BK.list = null;
     toast('书稿已创建', OK);
@@ -291,8 +314,26 @@ async function bkDlgCompile() {
     + '<div class="bk-field"><label for="bk-cf-profile">输出格式</label><select class="input" id="bk-cf-profile" disabled></select>'
     + '<p class="hint">格式是一套编译配置档案：标题模板、段间距、要不要卷标。</p></div>'
     + '<div id="bk-cf-checks"><p class="hint" id="bk-cf-state">正在读预检…</p></div>'
-    + '<div class="bk-dlg-foot"><button class="btn" id="bk-cf-cancel" type="button">取消</button><button class="btn btn-primary" id="bk-cf-go" type="button" disabled>开始编译</button></div>');
+    + '<div id="bk-prov-host"></div>'
+    + '<div class="bk-dlg-foot"><button class="btn" id="bk-prov-btn" type="button">查血统</button><button class="btn" id="bk-cf-cancel" type="button">取消</button><button class="btn btn-primary" id="bk-cf-go" type="button" disabled>开始编译</button></div>');
   on2('bk-cf-cancel', bkCloseDlg);
+  on2('bk-prov-btn', function () {
+    var host = $('bk-prov-host');
+    if (!host || !BK.slug) return;
+    var v = window.__msDist && window.__msDist.views;
+    if (!v || !v.loadD1Panels) {
+      host.textContent = '血统面板尚未就绪';
+      return;
+    }
+    var ticket = (host._pt = (host._pt || 0) + 1);
+    v.loadD1Panels().then(function (p) { return p.loadProvenanceCard(); }).then(function (mod) {
+      if (ticket !== host._pt || !host.isConnected) return;
+      if (host._ph && host._ph.destroy) host._ph.destroy();
+      host._ph = mod.mountProvenanceCard(host, { targetType: 'book', target: BK.slug });
+    }).catch(function (err) {
+      host.textContent = '血统面板装载失败：' + ((err && err.message) || '未知错误');
+    });
+  });
   var profiles = null;
   var issues = null;
   try {

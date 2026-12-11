@@ -3,8 +3,8 @@
 5 个端点（GET +1 / POST +4；`TASKS` +0、job kind +1 `fiction_deconstruct`）：
 
   POST /api/deconstruct/plan            {confirm, source?, sourceUrl?, bookUrl?,
-                                         book_id?, max_chapters?} → 零费用计划（零 LLM）
-  POST /api/deconstruct/run             {confirm, run_id} → job fiction_deconstruct（计费）
+                                         book_id?, max_chapters?, mode?} → 零费用计划（零 LLM）
+  POST /api/deconstruct/run             {confirm, run_id, mode?} → job fiction_deconstruct（计费）
   POST /api/deconstruct/template/save   {confirm, run_id, name, chapters?, beats?, brief?}
                                         → `_deconstruct/templates/<name>.yaml`
   POST /api/deconstruct/discard         {confirm, run_id} → 标记 discarded（留档不删）
@@ -48,7 +48,11 @@ def _runner() -> Any:
 
 
 def deconstruct_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    """GET /api/deconstruct?run=&limit=：run 列表与模板列表（?run= 时回详情）。"""
+    """GET /api/deconstruct?run=&limit=&template=：run/模板列表（详情形态二选一）。
+
+    `?template=` 为纯读单模板（meta + sheet + tension_curve），与 `?run=` 互斥
+    ——同传 400（两种详情形态混传无从合并），非法模板名 400、不存在 404。
+    """
     limit_raw = _q(query, "limit")
     limit = 50
     if limit_raw is not None:
@@ -56,7 +60,12 @@ def deconstruct_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dic
             raise _HttpError(400, f"limit 必须是正整数: {limit_raw!r}")
         limit = int(limit_raw)
     run_id = _q(query, "run")
+    template = _q(query, "template")
+    if run_id is not None and template is not None:
+        raise _HttpError(400, "?run= 与 ?template= 互斥，不能同时传")
     try:
+        if template is not None:
+            return deconstruct_service.load_template(ctx.root, template)
         if run_id is not None:
             return deconstruct_service.run_detail(ctx.root, run_id)
         return deconstruct_service.overview(ctx.root, limit=limit)
@@ -84,8 +93,11 @@ def _action_deconstruct_run(ctx: _StudioContext, data: dict[str, Any]) -> dict[s
     run_id = data.get("run_id")
     if not isinstance(run_id, str) or not run_id.strip():
         raise _HttpError(400, "缺少必填字段 run_id（plan 返回的那个）")
+    run_payload: dict[str, Any] = {"run_id": run_id.strip()}
+    if data.get("mode") is not None:
+        run_payload["mode"] = data.get("mode")
     try:
-        out = deconstruct_service.submit_run(_runner(), ctx.root, {"run_id": run_id.strip()})
+        out = deconstruct_service.submit_run(_runner(), ctx.root, run_payload)
     except deconstruct_service.RunNotFoundError as exc:
         raise _HttpError(404, str(exc)) from None
     except deconstruct_service.DeconstructBusyError as exc:

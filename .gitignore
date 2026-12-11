@@ -29,6 +29,11 @@ htmlcov/
 *.pack/
 *.poster.html
 .cards/
+*.cards/
+*.mp3
+*.mp4
+*.m4b
+*.wav
 *.editorial.json
 *.xhs_deck/
 *.video/

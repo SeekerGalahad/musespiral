@@ -63,7 +63,10 @@ BUDGET_BOOK_HTML_JS_RAW = 8_192
 BUDGET_BOOK_CSS_RAW = 7_402       # F4 实测 6,168（含 §十⑦ --fs-micro→12px 覆盖）× 1.2
 BUDGET_CHUNK_JS_GZIP = 24_576
 BUDGET_CHUNK_CSS_GZIP = 6_144
-BASE_APP_JS_GZIP = 9_319      # F0 前实测（npm build 前基线）
+BASE_APP_JS_GZIP = 11_478     # 2026-12-07 重锚：Wave A 跨菜单底座（workflow_context/staging_tray/
+                              #   books_bridge 等）使 app.js gzip 由 9,319 增至 11,478（+2,159）。
+                              #   重锚理由=Wave B 三份设计均承诺增量 ≤150B，旧锚已无法度量其膨胀；
+                              #   Wave B 收口以本值为新基线（B-3 §2 明文）。
 APP_JS_INCREMENT = 400        # 00 §3.6 #8 / 04 §6.1：首屏增量门
 BASE_CORE_JS_RAW = 90_663     # F0 前实测
 CORE_JS_INCREMENT = 400       # 00 §3.6 #2：core.js 四处增量门
@@ -319,8 +322,18 @@ global.skelCards = n => { let h=''; for(let i=0;i<(n||4);i++) h+='<div class="sk
 global.skelRows = n => { let h=''; for(let i=0;i<(n||3);i++) h+='<div class="skel-line"></div>'; return h; };
 global.__fetches = [];
 global.__booksJson = '[]';
+global.__deconstructJson = '{"ok":true,"templates":[],"runs":[]}';
+global.__deconstructFails = false;
 global.__createResp = {ok:true, slug:'new-book'};
-global.getJSON = async p => { global.__fetches.push({path:p}); return JSON.parse(global.__booksJson); };
+// 路径感知：B1-S3 起新建书稿对话框会额外拉 GET /api/deconstruct（拆书配方下拉）
+global.getJSON = async p => {
+  global.__fetches.push({path:p});
+  if (String(p).indexOf('/api/deconstruct') === 0) {
+    if (global.__deconstructFails) throw new Error('deconstruct offline');
+    return JSON.parse(global.__deconstructJson);
+  }
+  return JSON.parse(global.__booksJson);
+};
 global.postJSON = async (p,b) => { global.__fetches.push({path:p, body:b}); return Object.assign({}, global.__createResp); };
 global.waitForJob = async () => ({status:'done', result:{}});
 global.__ROUTE = { name:'book', params:'' };
@@ -396,6 +409,85 @@ def test_new_book_dialog_blocks_empty_title() -> None:
     assert out["createTitle"] == "寒江记"
     assert out["hash"] == "#book?slug=new-book"
     assert out["dlgClosed"] is True
+
+
+def test_new_book_dialog_lists_deconstruct_templates() -> None:
+    """B1-S3：配方列表就绪时下拉可见并列出模板；选中后 POST 带 template。"""
+    out = _run(r"""
+(async () => {
+  __deconstructJson = JSON.stringify({ok:true, runs:[], templates:[
+    {name:'golden-3ch', brief:'三章救猫咪', beats:12, source:{kind:'local', label:'示例书'}},
+    {name:'blank-ish', brief:'', beats:5},
+  ]});
+  await api.VAPI.book.enter({name:'book', params:new URLSearchParams('')});
+  api.bkDlgNew();
+  await new Promise(r => setTimeout(r, 0));
+  await new Promise(r => setTimeout(r, 0));
+  const sel = $('bk-nb-tpl');
+  const wrap = $('bk-nb-tpl-f');
+  const opts = sel ? sel.querySelectorAll('option') : [];
+  const before = {
+    wrapHidden: wrap ? wrap.hidden : null,
+    options: opts.map(o => o.value),
+    labels: opts.map(o => o.textContent),
+    fetched: __fetches.filter(f => f.path === '/api/deconstruct').length,
+  };
+  sel.value = 'golden-3ch';
+  $('bk-nb-title').value = '模板书';
+  fire($('bk-nb-go'), 'click');
+  await new Promise(r => setTimeout(r, 0));
+  await new Promise(r => setTimeout(r, 0));
+  const create = __fetches.filter(f => f.path === '/api/book/create')[0] || null;
+  console.log(JSON.stringify({
+    before,
+    template: create && create.body ? create.body.template : null,
+    confirm: create && create.body ? create.body.confirm : null,
+    hash: location.hash,
+  }));
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+    assert out["before"]["wrapHidden"] is False, "有模板时下拉字段必须可见"
+    assert out["before"]["options"][0] == "blank", "占位项「不使用模板」必须在最前"
+    assert out["before"]["options"] == ["blank", "golden-3ch", "blank-ish"]
+    assert "12 拍" in out["before"]["labels"][1]
+    assert out["before"]["fetched"] == 1
+    assert out["template"] == "golden-3ch", "选中模板必须随 create 一起提交"
+    assert out["confirm"] is True
+    assert out["hash"] == "#book?slug=new-book"
+
+
+def test_new_book_dialog_hides_templates_when_empty_or_failing() -> None:
+    """B1-S3：无模板 / 配方读面失败都必须静默隐藏下拉，且不阻塞建书（零 template 键）。"""
+    detail = {}
+    for case in ("empty", "fails"):
+        out = _run(r"""
+(async () => {
+  __deconstructFails = %s;
+  __deconstructJson = JSON.stringify({ok:true, runs:[], templates:[]});
+  await api.VAPI.book.enter({name:'book', params:new URLSearchParams('')});
+  api.bkDlgNew();
+  await new Promise(r => setTimeout(r, 0));
+  await new Promise(r => setTimeout(r, 0));
+  const wrap = $('bk-nb-tpl-f');
+  const hidden = wrap ? wrap.hidden : null;
+  $('bk-nb-title').value = '空白书';
+  fire($('bk-nb-go'), 'click');
+  await new Promise(r => setTimeout(r, 0));
+  await new Promise(r => setTimeout(r, 0));
+  const create = __fetches.filter(f => f.path === '/api/book/create')[0] || null;
+  console.log(JSON.stringify({
+    hidden, created: !!create,
+    hasTemplateKey: create && create.body ? Object.prototype.hasOwnProperty.call(create.body, 'template') : null,
+    hash: location.hash,
+  }));
+})().catch(e => { console.error(e); process.exit(1); });
+""" % ("true" if case == "fails" else "false"))
+        detail[case] = out
+    for case, out in detail.items():
+        assert out["hidden"] is True, f"[{case}] 下拉必须保持隐藏"
+        assert out["created"] is True, f"[{case}] 配方不可用不得阻塞建书"
+        assert out["hasTemplateKey"] is False, f"[{case}] 无模板时不得给 create 带 template 键"
+        assert out["hash"] == "#book?slug=new-book"
 
 
 def test_shelf_sorts_by_updated_at_desc() -> None:

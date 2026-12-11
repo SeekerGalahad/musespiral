@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from .chapters import CHAP_RE, parse_chapters, parse_with_rule, split_fixed
 from .charset import detect_bytes
+from .export import build_export_filename, format_book_txt, sanitize_export_filename
 from .reader import slice_chapter
 from .rules import (
     BUILTIN_RULES,
@@ -40,13 +41,16 @@ __all__ = [
     "DEFAULT_RULE_ID",
     "RuleError",
     "all_rules",
+    "build_export_filename",
     "clean_toc",
     "detect_bytes",
+    "format_book_txt",
     "get_rule",
     "load_rules_from_texts",
     "parse_chapters",
     "parse_rule",
     "parse_with_rule",
+    "sanitize_export_filename",
     "slice_chapter",
     "split_fixed",
 ]

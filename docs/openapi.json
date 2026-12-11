@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "musespiral Studio local API",
-  "version": "0.5.4",
+  "version": "0.11.0",
   "description": "本地回环 API（127.0.0.1:8766）。全部 POST 动作需 confirm:true。本规格由 scripts/gen_openapi.py 从路由自省清单生成。"
  },
  "servers": [
@@ -292,6 +292,64 @@
     }
    }
   },
+  "/api/action/edit_image": {
+   "post": {
+    "summary": "POST /api/action/edit_image（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/editorial_review": {
+   "post": {
+    "summary": "POST /api/action/editorial_review（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/action/fetch": {
    "post": {
     "summary": "POST /api/action/fetch（动作接口，必须带 confirm:true）",
@@ -353,6 +411,64 @@
   "/api/action/ingest": {
    "post": {
     "summary": "POST /api/action/ingest（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/insert_media": {
+   "post": {
+    "summary": "POST /api/action/insert_media（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/media_cancel": {
+   "post": {
+    "summary": "POST /api/action/media_cancel（动作接口，必须带 confirm:true）",
     "requestBody": {
      "required": true,
      "content": {
@@ -452,6 +568,238 @@
   "/api/action/pipeline": {
    "post": {
     "summary": "POST /api/action/pipeline（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/prompt_copilot": {
+   "post": {
+    "summary": "POST /api/action/prompt_copilot（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/prompt_delete": {
+   "post": {
+    "summary": "POST /api/action/prompt_delete（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/prompt_from_preview": {
+   "post": {
+    "summary": "POST /api/action/prompt_from_preview（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/prompt_import": {
+   "post": {
+    "summary": "POST /api/action/prompt_import（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/prompt_restore": {
+   "post": {
+    "summary": "POST /api/action/prompt_restore（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/prompt_save": {
+   "post": {
+    "summary": "POST /api/action/prompt_save（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/prompt_seed": {
+   "post": {
+    "summary": "POST /api/action/prompt_seed（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/prompt_star": {
+   "post": {
+    "summary": "POST /api/action/prompt_star（动作接口，必须带 confirm:true）",
     "requestBody": {
      "required": true,
      "content": {
@@ -738,6 +1086,35 @@
     }
    }
   },
+  "/api/action/video_render": {
+   "post": {
+    "summary": "POST /api/action/video_render（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/agent/adopt": {
    "post": {
     "summary": "POST /api/agent/adopt（动作接口，必须带 confirm:true）",
@@ -924,6 +1301,68 @@
     ]
    }
   },
+  "/api/article/apply": {
+   "post": {
+    "summary": "POST /api/article/apply（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/article/bind-sources": {
+   "post": {
+    "summary": "POST /api/article/bind-sources（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm",
+         "article"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         },
+         "article": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/article/body": {
    "get": {
     "summary": "GET /api/article/body",
@@ -942,6 +1381,16 @@
       }
      }
     ]
+   }
+  },
+  "/api/article/citations": {
+   "get": {
+    "summary": "GET /api/article/citations",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
    }
   },
   "/api/article/diff": {
@@ -1090,12 +1539,635 @@
     }
    }
   },
+  "/api/article/slop-check": {
+   "post": {
+    "summary": "POST /api/article/slop-check（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm",
+         "content"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         },
+         "content": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/articles": {
    "get": {
     "summary": "GET /api/articles",
     "responses": {
      "200": {
       "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/backup/run": {
+   "post": {
+    "summary": "POST /api/backup/run（动作接口，必须带 confirm:true；冲突 409）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "job_id"
+     },
+     "409": {
+      "description": "已有灾备在运行"
+     }
+    }
+   }
+  },
+  "/api/backup/status": {
+   "get": {
+    "summary": "GET /api/backup/status",
+    "responses": {
+     "200": {
+      "description": "Git 灾备状态与最近 tar 备份"
+     }
+    }
+   }
+  },
+  "/api/book": {
+   "get": {
+    "summary": "GET /api/book",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/audiobook/cast": {
+   "post": {
+    "summary": "POST /api/book/audiobook/cast（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/audiobook/render": {
+   "post": {
+    "summary": "POST /api/book/audiobook/render（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/audiobook/script/save": {
+   "post": {
+    "summary": "POST /api/book/audiobook/script/save（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/audiobook/speakers": {
+   "post": {
+    "summary": "POST /api/book/audiobook/speakers（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/beats": {
+   "get": {
+    "summary": "GET /api/book/beats",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/beats/generate": {
+   "post": {
+    "summary": "POST /api/book/beats/generate（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/beats/save": {
+   "post": {
+    "summary": "POST /api/book/beats/save（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/chapter": {
+   "get": {
+    "summary": "GET /api/book/chapter",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/codex": {
+   "get": {
+    "summary": "GET /api/book/codex",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/codex/delete": {
+   "post": {
+    "summary": "POST /api/book/codex/delete（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/codex/save": {
+   "post": {
+    "summary": "POST /api/book/codex/save（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/compile": {
+   "post": {
+    "summary": "POST /api/book/compile（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/context": {
+   "get": {
+    "summary": "GET /api/book/context",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/create": {
+   "post": {
+    "summary": "POST /api/book/create（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/derive": {
+   "get": {
+    "summary": "GET /api/book/derive",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/derive/file": {
+   "get": {
+    "summary": "GET /api/book/derive/file",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/expand": {
+   "post": {
+    "summary": "POST /api/book/expand（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/expand/discard": {
+   "post": {
+    "summary": "POST /api/book/expand/discard（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/export/file": {
+   "get": {
+    "summary": "GET /api/book/export/file",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/export_txt": {
+   "post": {
+    "summary": "POST /api/book/export_txt（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/finalize": {
+   "post": {
+    "summary": "POST /api/book/finalize（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/hooks": {
+   "get": {
+    "summary": "GET /api/book/hooks",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/hooks/save": {
+   "post": {
+    "summary": "POST /api/book/hooks/save（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/import": {
+   "post": {
+    "summary": "POST /api/book/import（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
      }
     }
    }
@@ -1128,6 +2200,190 @@
     ]
    }
   },
+  "/api/book/node": {
+   "get": {
+    "summary": "GET /api/book/node",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/node/apply": {
+   "post": {
+    "summary": "POST /api/book/node/apply（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/node/create": {
+   "post": {
+    "summary": "POST /api/book/node/create（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/node/delete": {
+   "post": {
+    "summary": "POST /api/book/node/delete（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/node/move": {
+   "post": {
+    "summary": "POST /api/book/node/move（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/node/save": {
+   "post": {
+    "summary": "POST /api/book/node/save（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/node/update": {
+   "post": {
+    "summary": "POST /api/book/node/update（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/book/original": {
    "get": {
     "summary": "GET /api/book/original",
@@ -1146,6 +2402,152 @@
       }
      }
     ]
+   }
+  },
+  "/api/book/patch/adopt": {
+   "post": {
+    "summary": "POST /api/book/patch/adopt（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/patch/discard": {
+   "post": {
+    "summary": "POST /api/book/patch/discard（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/patches": {
+   "get": {
+    "summary": "GET /api/book/patches",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/pov/audit": {
+   "get": {
+    "summary": "GET /api/book/pov/audit",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/pov/audit_llm": {
+   "post": {
+    "summary": "POST /api/book/pov/audit_llm（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/reopen": {
+   "post": {
+    "summary": "POST /api/book/reopen（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/reopen/impact": {
+   "get": {
+    "summary": "GET /api/book/reopen/impact",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
    }
   },
   "/api/book/search": {
@@ -1168,6 +2570,219 @@
          },
          "key": {
           "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/snapshot/create": {
+   "post": {
+    "summary": "POST /api/book/snapshot/create（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/snapshot/restore": {
+   "post": {
+    "summary": "POST /api/book/snapshot/restore（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/snapshots": {
+   "get": {
+    "summary": "GET /api/book/snapshots",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/book/storyboard/animatic": {
+   "post": {
+    "summary": "POST /api/book/storyboard/animatic（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/storyboard/approve": {
+   "post": {
+    "summary": "POST /api/book/storyboard/approve（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/storyboard/build": {
+   "post": {
+    "summary": "POST /api/book/storyboard/build（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/storyboard/render": {
+   "post": {
+    "summary": "POST /api/book/storyboard/render（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/book/storyboard/save": {
+   "post": {
+    "summary": "POST /api/book/storyboard/save（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
          }
         }
        }
@@ -1207,6 +2822,45 @@
       }
      }
     ]
+   }
+  },
+  "/api/book/update": {
+   "post": {
+    "summary": "POST /api/book/update（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/books": {
+   "get": {
+    "summary": "GET /api/books",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
    }
   },
   "/api/booksource": {
@@ -1408,6 +3062,140 @@
     "responses": {
      "200": {
       "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/capture/config": {
+   "get": {
+    "summary": "GET /api/capture/config",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   },
+   "post": {
+    "summary": "POST /api/capture/config（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/capture/item": {
+   "post": {
+    "summary": "POST /api/capture/item（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/capture/media": {
+   "post": {
+    "summary": "POST /api/capture/media（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/capture/pair": {
+   "post": {
+    "summary": "POST /api/capture/pair（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/capture/ping": {
+   "get": {
+    "summary": "GET /api/capture/ping",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
      }
     }
    }
@@ -1796,6 +3584,132 @@
     }
    }
   },
+  "/api/deconstruct": {
+   "get": {
+    "summary": "GET /api/deconstruct",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/deconstruct/discard": {
+   "post": {
+    "summary": "POST /api/deconstruct/discard（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/deconstruct/plan": {
+   "post": {
+    "summary": "POST /api/deconstruct/plan（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/deconstruct/run": {
+   "post": {
+    "summary": "POST /api/deconstruct/run（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/deconstruct/template/save": {
+   "post": {
+    "summary": "POST /api/deconstruct/template/save（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/discover": {
    "get": {
     "summary": "GET /api/discover",
@@ -1875,6 +3789,84 @@
   "/api/editor/ghost-write": {
    "post": {
     "summary": "POST /api/editor/ghost-write（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/editorial/latest": {
+   "get": {
+    "summary": "GET /api/editorial/latest",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/editorial/resolve": {
+   "post": {
+    "summary": "POST /api/editorial/resolve（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/events": {
+   "get": {
+    "summary": "GET /api/events",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/feedback/import": {
+   "post": {
+    "summary": "POST /api/feedback/import（动作接口，必须带 confirm:true）",
     "requestBody": {
      "required": true,
      "content": {
@@ -2018,6 +4010,49 @@
     }
    }
   },
+  "/api/insight/attribution": {
+   "get": {
+    "summary": "GET /api/insight/attribution",
+    "responses": {
+     "200": {
+      "description": "发布归因矩阵；样本不足时 sufficient:false"
+     }
+    },
+    "parameters": [
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/insight/attribution_brief": {
+   "post": {
+    "summary": "POST /api/insight/attribution_brief（动作接口，必须带 confirm:true；样本不足不调用模型）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "建议列表，或 ok:false"
+     }
+    }
+   }
+  },
   "/api/jobs": {
    "get": {
     "summary": "GET /api/jobs",
@@ -2057,9 +4092,175 @@
     }
    }
   },
+  "/api/localbook/add": {
+   "post": {
+    "summary": "POST /api/localbook/add（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/localbook/chapter": {
+   "get": {
+    "summary": "GET /api/localbook/chapter",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/localbook/info": {
+   "get": {
+    "summary": "GET /api/localbook/info",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/localbook/list": {
+   "get": {
+    "summary": "GET /api/localbook/list",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/localbook/remove": {
+   "post": {
+    "summary": "POST /api/localbook/remove（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/localbook/reparse": {
+   "post": {
+    "summary": "POST /api/localbook/reparse（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/localbook/toc": {
+   "get": {
+    "summary": "GET /api/localbook/toc",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/localbook/upload": {
+   "post": {
+    "summary": "POST /api/localbook/upload（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/materials": {
    "get": {
     "summary": "GET /api/materials",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/materials/books": {
+   "get": {
+    "summary": "GET /api/materials/books",
     "responses": {
      "200": {
       "description": "OK（JSON 或字节流）"
@@ -2104,6 +4305,35 @@
     "responses": {
      "200": {
       "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/materials/compact": {
+   "post": {
+    "summary": "POST /api/materials/compact（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "压缩结果（compacted / reason / 行数 / 备份名）"
      }
     }
    }
@@ -2155,6 +4385,53 @@
       }
      }
     ]
+   }
+  },
+  "/api/materials/enrich": {
+   "get": {
+    "summary": "GET /api/materials/enrich",
+    "responses": {
+     "200": {
+      "description": "预加工候选 sidecar 批量读（{id: 候选}，纯读）"
+     }
+    },
+    "parameters": [
+     {
+      "name": "ids",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
+   "post": {
+    "summary": "POST /api/materials/enrich（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "job_id（预加工批次）"
+     }
+    }
    }
   },
   "/api/materials/file": {
@@ -2209,6 +4486,72 @@
   "/api/materials/from-chapters": {
    "post": {
     "summary": "POST /api/materials/from-chapters（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/materials/from-local-chapters": {
+   "post": {
+    "summary": "POST /api/materials/from-local-chapters（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/materials/highlights": {
+   "get": {
+    "summary": "GET /api/materials/highlights",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   },
+   "post": {
+    "summary": "POST /api/materials/highlights（动作接口，必须带 confirm:true）",
     "requestBody": {
      "required": true,
      "content": {
@@ -2304,6 +4647,35 @@
     }
    }
   },
+  "/api/materials/register-local": {
+   "post": {
+    "summary": "POST /api/materials/register-local（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/materials/reindex": {
    "post": {
     "summary": "POST /api/materials/reindex（动作接口，必须带 confirm:true）",
@@ -2329,6 +4701,16 @@
     "responses": {
      "200": {
       "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/materials/render": {
+   "get": {
+    "summary": "GET /api/materials/render",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
      }
     }
    }
@@ -2503,9 +4885,29 @@
     ]
    }
   },
+  "/api/media/preview/tree": {
+   "get": {
+    "summary": "GET /api/media/preview/tree",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
   "/api/meta": {
    "get": {
     "summary": "GET /api/meta",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/mobile/recent": {
+   "get": {
+    "summary": "GET /api/mobile/recent",
     "responses": {
      "200": {
       "description": "OK（JSON 或字节流）"
@@ -2554,9 +4956,68 @@
     }
    }
   },
+  "/api/pipelines/preflight": {
+   "get": {
+    "summary": "GET /api/pipelines/preflight",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/pipelines/recipes": {
+   "get": {
+    "summary": "GET /api/pipelines/recipes",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
   "/api/pipelines/run": {
    "post": {
     "summary": "POST /api/pipelines/run（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/pipelines/runs/save-material": {
+   "post": {
+    "summary": "POST /api/pipelines/runs/save-material（动作接口，必须带 confirm:true）",
     "requestBody": {
      "required": true,
      "content": {
@@ -2787,6 +5248,64 @@
     }
    }
   },
+  "/api/prompt": {
+   "get": {
+    "summary": "GET /api/prompt",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/prompts": {
+   "get": {
+    "summary": "GET /api/prompts",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/prompts/export": {
+   "get": {
+    "summary": "GET /api/prompts/export",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/provenance/report": {
+   "get": {
+    "summary": "GET /api/provenance/report",
+    "responses": {
+     "200": {
+      "description": "原创度与引文血统"
+     }
+    },
+    "parameters": [
+     {
+      "name": "target_type",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "target",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
   "/api/settings": {
    "get": {
     "summary": "GET /api/settings",
@@ -2958,6 +5477,35 @@
     }
    }
   },
+  "/api/sources/probe": {
+   "post": {
+    "summary": "POST /api/sources/probe（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/sources/verify": {
    "post": {
     "summary": "POST /api/sources/verify（动作接口，必须带 confirm:true）",
@@ -3029,6 +5577,65 @@
       }
      }
     ]
+   }
+  },
+  "/api/video/attach": {
+   "post": {
+    "summary": "POST /api/video/attach（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/video/export": {
+   "get": {
+    "summary": "GET /api/video/export",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    },
+    "parameters": [
+     {
+      "name": "article",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/video/status": {
+   "get": {
+    "summary": "GET /api/video/status",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
    }
   },
   "/api/visual/design": {
@@ -3187,12 +5794,175 @@
     }
    }
   },
+  "/api/voice": {
+   "get": {
+    "summary": "GET /api/voice",
+    "responses": {
+     "200": {
+      "description": "当前文风、提案摘要与样本预览"
+     }
+    },
+    "parameters": [
+     {
+      "name": "persona",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/voice/distill": {
+   "post": {
+    "summary": "POST /api/voice/distill（动作接口，必须带 confirm:true；样本不足不建任务）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "job_id，或 sufficient:false"
+     }
+    }
+   }
+  },
+  "/api/voice/save": {
+   "post": {
+    "summary": "POST /api/voice/save（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "已保存或 ok:false"
+     }
+    }
+   }
+  },
   "/api/writing_stats": {
    "get": {
     "summary": "GET /api/writing_stats",
     "responses": {
      "200": {
       "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/xhs_deck": {
+   "get": {
+    "summary": "GET /api/xhs_deck",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/xhs_deck/build": {
+   "post": {
+    "summary": "POST /api/xhs_deck/build（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/xhs_deck/render": {
+   "post": {
+    "summary": "POST /api/xhs_deck/render（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/xhs_deck/render_slide": {
+   "post": {
+    "summary": "POST /api/xhs_deck/render_slide（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
      }
     }
    }

@@ -575,8 +575,9 @@ if(found){sel.value=found.path;dvLoad();}
 async function dvEnter(){
 await dvFillArts();
 await dvLoadSlots();dvColorChips();dvBgParamsPaint();
-if(DV.loadedOnce)return;
-var path=new URLSearchParams((location.hash||'').split('?')[1]||'').get('article')||state.detailPath||($('dv-art').options[1]||{}).value;
+var hp=new URLSearchParams((location.hash||'').split('?')[1]||'').get('article');
+if(DV.loadedOnce&&(!hp||hp===DV.art))return;
+var path=hp||state.detailPath||($('dv-art').options[1]||{}).value;
 if(path){$('dv-art').value=path;dvLoad();}
 }
 VAPI.design={enter:dvEnter};

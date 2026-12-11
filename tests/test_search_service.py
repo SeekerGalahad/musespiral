@@ -289,10 +289,13 @@ def test_rebuild_counts_and_gc(_isolated_home: Path, embed_on) -> None:
     ms.add_material(_material("a.md", "向量检索"))
     ms.add_material(_material("b.md", "嵌入维度"))
     # 清空索引表模拟「从未建索引/换模型后旧行废弃」，另塞一条非活跃 id 的
-    # 残留行（钩子漏清场景的 rebuild 安全网）
+    # 残留行（钩子漏清场景的 rebuild 安全网）。P0-3a 起索引为双表（单向量 +
+    # 分块），「清空索引」须两表同清——只清旧表时分块行仍新鲜（text_hash
+    # 幂等判据在分块表），rebuild 会诚实跳过而非假重建。
     con = svc._connect()
     try:
         con.execute("DELETE FROM material_vectors")
+        con.execute("DELETE FROM material_vector_chunks")
         con.execute(
             "INSERT OR REPLACE INTO material_vectors"
             "(material_id, model, dim, text_hash, vec, indexed_at)"
@@ -416,10 +419,11 @@ def test_endpoint_reindex_confirm_and_run(server, _isolated_home, embed_on) -> N
     status, data = _request(server, "POST", "/api/materials/reindex", {"confirm": True})
     assert status == 200 and data["ok"] is True
     assert data["total"] == 2 and data["indexed"] == 0 and data["skipped_unchanged"] == 2
-    # 清空索引表（模拟换模型/首次启用）→ 第二趟真重建
+    # 清空索引表（模拟换模型/首次启用；P0-3a 双表同清）→ 第二趟真重建
     con = svc._connect()
     try:
         con.execute("DELETE FROM material_vectors")
+        con.execute("DELETE FROM material_vector_chunks")
         con.commit()
     finally:
         con.close()
@@ -491,3 +495,160 @@ def test_endpoint_detail_includes_related(_isolated_home: Path, embed_on, server
     assert status == 200 and data["ok"] is True
     assert "related" in data and isinstance(data["related"], list)
     assert len(data["related"]) >= 1
+
+
+# ── ⑥ P0-3a 分块多向量索引（B1：长素材分块 / max-pooling / 旧表回退 / exclude_ids）──
+
+
+NEEDLE = "独特语义锚点高光时刻的完整见证句"
+
+
+def test_chunked_vector_improves_long_material_recall(_isolated_home: Path, embed_on) -> None:
+    """5,000 字素材第 4,200 字处语义命中并返回 matched_snippet；重复索引 100% 跳过。
+
+    旧口径回归锚：INDEX_TEXT_MAX=4,000 硬截会把第 4,200 字拒之门外——
+    P0-3a 全文上限 24,000 + 分块索引后该句进入某分块，语义路经
+    max-pooling 召回（首块全是低相似填充文本，命中块号 > 0 证明
+    max-pooling 选中的是非首块）。
+    """
+    filler = "这是背景铺垫内容，不掺杂任何词表词。" * 300
+    text = filler[:4_200] + NEEDLE + filler[:800]  # 5,000+ 字，锚点恰在 4,200 字处
+    assert len(text) > 5_000
+    row = ms.add_material(_material("long.md", text))
+    # 全文已入待嵌平面：锚点越过旧 4,000 截断线（旧口径下进不了索引）
+    full = svc._material_text(row)
+    needle_pos = full.find(NEEDLE)
+    assert needle_pos > 4_000
+    hits = svc.semantic_search("语义")
+    assert [h["id"] for h in hits] == [row["id"]]
+    assert hits[0]["similarity"] > 0.9  # 命中块与查询同形（同义簇替身）
+    assert hits[0]["matched_chunk_index"] > 0  # max-pooling 选中非首块
+    # 分块行核验：块序连续；命中块覆盖锚点原文偏移；摘录=块文首 120 字
+    con = svc._connect()
+    try:
+        rows = con.execute(
+            "SELECT chunk_index, char_start, char_end, snippet FROM material_vector_chunks"
+            " WHERE material_id = ? ORDER BY chunk_index",
+            (row["id"],),
+        ).fetchall()
+    finally:
+        con.close()
+    assert len(rows) > 1 and [r[0] for r in rows] == list(range(len(rows)))
+    hit = rows[hits[0]["matched_chunk_index"]]
+    assert hit[1] <= needle_pos < hit[2]  # 锚点在命中块的原文偏移区间内
+    assert hits[0]["matched_snippet"] == hit[3]  # 返回摘录与库内块摘录一致
+    # 重复索引 100% 跳过（分块表 text_hash 幂等）——零重嵌
+    embed_on.clear()
+    assert svc.index_material(row["id"]) is True
+    assert embed_on == []
+
+
+def test_chunk_table_dual_write_and_old_table_compat(_isolated_home: Path, embed_on) -> None:
+    """双写：长素材分块入 material_vector_chunks（body/块序/偏移/摘录 ≤120），
+    旧单向量表同步第 0 块（related() 与旧读面 100% 兼容）。"""
+    row = ms.add_material(_material("long.md", "背景句子。" * 400))  # 2,000 字 → 多块
+    con = svc._connect()
+    try:
+        chunks = con.execute(
+            "SELECT chunk_index, source_kind, char_start, char_end, snippet"
+            " FROM material_vector_chunks WHERE material_id = ? ORDER BY chunk_index",
+            (row["id"],),
+        ).fetchall()
+        old_n = con.execute(
+            "SELECT COUNT(*) FROM material_vectors WHERE material_id = ?", (row["id"],)
+        ).fetchone()[0]
+    finally:
+        con.close()
+    assert len(chunks) > 1
+    assert [c[0] for c in chunks] == list(range(len(chunks)))  # 块序连续
+    assert all(c[1] == "body" for c in chunks)  # P2 预留列的默认源
+    assert all(c[3] > c[2] for c in chunks)  # char_end > char_start
+    assert all(chunks[i][2] < chunks[i + 1][2] for i in range(len(chunks) - 1))
+    assert all(len(c[4]) <= 120 for c in chunks)  # 摘录口径
+    assert old_n == 1  # 旧表单行（第 0 块同步）
+
+
+def test_empty_text_clears_both_tables(_isolated_home: Path, embed_on) -> None:
+    """空文本：两张表残留行同清（empty_text 计数），不抛错。"""
+    con = svc._connect()
+    try:
+        con.execute(
+            "INSERT OR REPLACE INTO material_vectors"
+            "(material_id, model, dim, text_hash, vec, indexed_at)"
+            " VALUES ('m-empty', 'bge-m3', 5, 'x', X'0000803F', '2026-01-01')"
+        )
+        con.execute(
+            "INSERT OR REPLACE INTO material_vector_chunks"
+            "(material_id, chunk_index, source_kind, model, dim, text_hash,"
+            " char_start, char_end, snippet, vec, indexed_at)"
+            " VALUES ('m-empty', 0, 'body', 'bge-m3', 5, 'x', 0, 0, '', X'0000803F', '2026-01-01')"
+        )
+        con.commit()
+    finally:
+        con.close()
+    result = svc._index_texts([("m-empty", "")])
+    assert result["empty_text"] == 1
+    assert "m-empty" not in svc.indexed_ids()
+    con = svc._connect()
+    try:
+        n = con.execute(
+            "SELECT COUNT(*) FROM material_vector_chunks WHERE material_id = 'm-empty'"
+        ).fetchone()[0]
+    finally:
+        con.close()
+    assert n == 0
+
+
+def test_semantic_falls_back_to_legacy_single_vector(
+    _isolated_home: Path, embed_on
+) -> None:
+    """旧表回退：仅有旧单向量行（分块行缺失）的存量素材仍被语义路召回，
+    无 matched_snippet 字段（回退项不带分块元数据——不破坏旧断言结构）。"""
+    row = ms.add_material(_material("legacy.md", "向量检索"))
+    con = svc._connect()
+    try:  # 抹掉分块行、留旧表行——模拟旧版索引未迁移
+        con.execute("DELETE FROM material_vector_chunks WHERE material_id = ?", (row["id"],))
+        con.commit()
+    finally:
+        con.close()
+    hits = svc.semantic_search("语义")
+    assert [h["id"] for h in hits] == [row["id"]]
+    assert "matched_snippet" not in hits[0]
+    assert "matched_chunk_index" not in hits[0]
+
+
+def test_search_exclude_ids_and_ollama_absent_degrade(
+    server, _isolated_home: Path, embed_on, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """exclude_ids 过滤（三 mode + 端点透传）+ Ollama 缺席 hybrid 仍 200。
+
+    设计 §7 必备用例：exclude_ids 语义 = 已绑定素材不再在候选面出现；
+    逗号分隔多 id、空段剔除；embedding 缺位时 hybrid 降级关键词路照常
+    出结果（200，不 5xx）且 exclude 照常生效。
+    """
+    a = ms.add_material(_material("a.md", "向量检索的工程实践", tags=["向量检索"]))
+    b = ms.add_material(_material("b.md", "向量检索的另一篇"))
+    # 三个搜索入口统一排除 a（keyword/semantic/hybrid）
+    for fn in (svc.keyword_search, svc.semantic_search, svc.hybrid_search):
+        hits = fn("向量", exclude_ids=[a["id"]])
+        assert [h["id"] for h in hits] == [b["id"]]
+    # None / 空列表 = 不排除
+    assert len(svc.keyword_search("向量", exclude_ids=None)) == 2
+    assert len(svc.keyword_search("向量", exclude_ids=[])) == 2
+    # 端点透传：exclude_ids 逗号分隔、空段剔除
+    status, data = _request(
+        server, "GET", f"/api/materials/search?q=向量&mode=keyword&exclude_ids={a['id']}"
+    )
+    assert status == 200 and [i["id"] for i in data["items"]] == [b["id"]]
+    status, data = _request(
+        server, "GET", f"/api/materials/search?q=向量&exclude_ids={a['id']},,{b['id']}"
+    )
+    assert status == 200 and data["items"] == []
+    # Ollama 缺席：hybrid 200 降级（关键词路），exclude 照常
+    monkeypatch.setattr(embedding, "embed_available", lambda timeout=5: False)
+    svc.reset_ready_cache()
+    status, data = _request(
+        server, "GET", f"/api/materials/search?q=向量&mode=hybrid&exclude_ids={a['id']}"
+    )
+    assert status == 200 and data["ok"] is True and data["semantic_ready"] is False
+    assert [i["id"] for i in data["items"]] == [b["id"]]

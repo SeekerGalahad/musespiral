@@ -33,7 +33,6 @@ book_fetch 全链（run_fetch，人工「入素材库」动作=决策点，设�
 from __future__ import annotations
 
 import hashlib
-import re
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -46,6 +45,11 @@ from ..core.agent.plans_builtin import (
     build_book_digest,
 )
 from ..core.booksource.clean import clean_chapter
+from ..core.localbook.export import (
+    build_export_filename,
+    format_book_txt,
+    sanitize_export_filename,
+)
 from ..core.materials import model
 from ..infra.ai import TASKS, ai_configured
 from ..infra.ai.gateway import chat_policed
@@ -59,6 +63,12 @@ from .agent_service import apply_prompt_overrides, finish_attached_run, open_att
 
 # 章节缓存根（config.home_dir() 下；随 MUSESPIRAL_HOME 漂移）
 BOOK_CACHE_DIR = "book_cache"
+# 整书聚合包模式章数上限（零 LLM，1 条主记录 + book_cache 缓存）
+BOOK_BUNDLE_MAX_CHAPTERS = 2000
+# 整书导出 TXT 章数上限
+BOOK_EXPORT_MAX_CHAPTERS = 3000
+# 整书聚合包主记录正文长度上限（便于 FTS 与向量索引）
+_BUNDLE_TEXT_CAP = 12_000
 # 搜索结果进 job result 的条数上限（result 持久化，防大结果刷爆 jobs.jsonl）
 # 2026-11-25 去重分页批：原 50 截断丢 96% 命中（实测引擎 1205 本只留 50），
 # 提到 2000（去重后通常 600-800 条，留余量）；配合 dedupe_search_items 归并。
@@ -94,18 +104,10 @@ def _book_hash(source_url: str, book_url: str) -> str:
     return hashlib.sha1(f"{source_url}|{book_url}".encode("utf-8")).hexdigest()[:16]
 
 
-_SAFE_TITLE_RE = re.compile(r"[^\w\u4e00-\u9fff]+", re.UNICODE)
-
-
-def _safe_title(title: str) -> str:
-    """标题文件名安全化：非法字符折叠为 _、截断 40、空兜底 untitled。"""
-    safe = _SAFE_TITLE_RE.sub("_", title.strip())[:_TITLE_MAX].strip("._") or "untitled"
-    return safe
-
-
 def chapter_cache_rel(book_hash: str, index: int, title: str) -> str:
     """章节缓存相对路径（original_ref.path 的存值；设计 §2.1 ⑤）。"""
-    return f"{book_hash}/{index}-{_safe_title(title)}.txt"
+    safe = sanitize_export_filename(title, max_len=_TITLE_MAX, fallback="untitled")
+    return f"{book_hash}/{index}-{safe}.txt"
 
 
 def cache_root() -> Path:
@@ -141,16 +143,37 @@ def resolve_original_ref(ref: str) -> Path:
 # ── 提交期形状校验（零 job 零落盘）─────────────────────────────────
 
 
-def _check_chapters_input(chapters: Sequence[dict[str, Any]], *, digest: bool) -> list[dict[str, Any]]:
+def _check_chapters_input(
+    chapters: Sequence[dict[str, Any]],
+    *,
+    digest: bool,
+    mode: str = "chapters",
+    max_override: int | None = None,
+) -> list[dict[str, Any]]:
     """入参章节形状校验：[{url:str, index:int, title:str}]，1..上限。"""
+    if mode not in ("chapters", "bundle"):
+        raise BookFetchError(f"mode 必须是 chapters 或 bundle，实际: {mode!r}")
     items = list(chapters)
     if not items:
         raise BookFetchError("chapters 不能为空（至少选择一章）")
-    cap = BOOK_DIGEST_MAX_CHAPTERS if digest else 2 * BOOK_DIGEST_MAX_CHAPTERS
+    if mode == "bundle":
+        if digest:
+            raise BookFetchError(
+                "整书聚合包模式不逐章 AI 提炼，请关闭 AI 提炼开关或切分章模式"
+            )
+        cap = BOOK_BUNDLE_MAX_CHAPTERS
+    else:
+        cap = BOOK_DIGEST_MAX_CHAPTERS if digest else 2 * BOOK_DIGEST_MAX_CHAPTERS
+    if max_override is not None:
+        cap = max_override
     if len(items) > cap:
+        if mode == "bundle":
+            raise BookFetchError(
+                f"章节数超上限：{len(items)} 章（整书聚合包模式 ≤{cap} 章）"
+            )
         raise BookFetchError(
             f"章节数超上限：{len(items)} 章（提炼模式 ≤{BOOK_DIGEST_MAX_CHAPTERS}、"
-            f"原文直入 ≤{cap}；更多章请分批取文）"
+            f"原文直入 ≤{cap}；更多章请分批取文或切换整书聚合包模式）"
         )
     seen: set[int] = set()
     for i, ch in enumerate(items):
@@ -279,6 +302,79 @@ def _make_synthesis_material(
                 "ai_generated": True,
             },
         },
+        provenance={"chain": [{"from_id": source_url, "op": "book_fetch"}], "derived_from": []},
+        triage={"read": False, "starred": False, "enabled": False, "tags": []},
+        fetched_at=fetched_at,
+    )
+
+
+def _make_book_bundle_material(
+    *,
+    source_url: str,
+    book_url: str,
+    book_hash: str,
+    book_meta: dict[str, str],
+    fetched: list[dict[str, Any]],
+    total_chapters: int,
+    fetched_at: str,
+) -> dict[str, Any]:
+    """整书聚合包主记录（1 条 text + sub_type=book_bundle，零 LLM）。"""
+    fetched_n = len(fetched)
+    total_chars = sum(len(ch["cleaned"]) for ch in fetched)
+    bundle_chapters = [
+        {
+            "index": ch["index"],
+            "title": ch["title"],
+            "ref": ch["cache_rel"],
+            "chars": len(ch["cleaned"]),
+        }
+        for ch in fetched
+    ]
+    lines = [
+        f"# 《{book_meta['name']}》整书聚合包",
+        f"- 作者：{book_meta['author'] or '未知'}",
+        f"- 来源：{book_meta['source_name'] or source_url}",
+        f"- 章节数：{fetched_n} / {total_chapters} 章",
+        f"- 总字数：{total_chars}",
+        "",
+        "## 目录索引",
+    ]
+    for ch in fetched[:200]:
+        lines.append(f"- 第 {ch['index']} 章 {ch['title']}（{len(ch['cleaned'])} 字）")
+    if fetched_n > 200:
+        lines.append(f"- ……其余 {fetched_n - 200} 章已缓存于 book_cache")
+    lines.append("")
+    lines.append("## 前三章摘录")
+    for ch in fetched[:3]:
+        excerpt = ch["cleaned"][:600].strip()
+        lines.append(f"### 第 {ch['index']} 章 {ch['title']}\n{excerpt}")
+    body = "\n".join(lines)[:_BUNDLE_TEXT_CAP]
+    meta: dict[str, Any] = {
+        "sub_type": "book_bundle",
+        "is_book_root": True,
+        "book": {
+            "name": book_meta["name"],
+            "author": book_meta["author"],
+            "source_name": book_meta["source_name"],
+            "chapter_index": 0,
+            "chapter_title": "整书聚合包",
+            "original_chars": total_chars,
+            "distilled": False,
+            "book_hash": book_hash,
+            "source_url": source_url,
+            "book_url": book_url,
+            "total_chapters": total_chapters,
+            "cached_chapters": fetched_n,
+        },
+        "bundle_chapters": bundle_chapters,
+    }
+    return model.make_material(
+        mtype="text",
+        source_id=BOOK_SOURCE_ID,
+        uri=f"{BOOK_URI_SCHEME}://{book_hash}/bundle/{fetched_n}ch",
+        title=f"《{book_meta['name']}》整书聚合包（{fetched_n} 章）",
+        license="UNKNOWN",
+        payload={"text": body, "meta": meta},
         provenance={"chain": [{"from_id": source_url, "op": "book_fetch"}], "derived_from": []},
         triage={"read": False, "starred": False, "enabled": False, "tags": []},
         fetched_at=fetched_at,
@@ -504,6 +600,7 @@ def run_fetch(
     chapters: Sequence[dict[str, Any]],
     *,
     digest: bool = True,
+    mode: str = "chapters",
     client: BookEngineClient | None = None,
     chat_fn: ChatFn | None = None,
     on_phase: Callable[[str], None] | None = None,
@@ -511,6 +608,10 @@ def run_fetch(
     should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """取文全链 → 计数 result（正文不进 job result——jobs result 只存计数纪律）。
+
+    `mode`: `"chapters"`（默认分章入库）或 `"bundle"`（整书聚合包，零 LLM，
+    上限 BOOK_BUNDLE_MAX_CHAPTERS，仅落 1 条 `sub_type="book_bundle"` 主记录 +
+    `book_cache` 章节文件，已缓存章直接复用跳过网络请求）。
 
     `should_stop`（2026-11-18 集成轮，R3.5 正典 §2.2 取消语义）：协作式取消
     检查点谓词（job 闭包传 `runner.is_cancelled`）——取文逐章、提炼逐 pass
@@ -525,7 +626,7 @@ def run_fetch(
     cancelled?}。
     status=failed 当且仅当「一章都没取到」（JobFailure 映射在 job_fn）。
     """
-    items = _check_chapters_input(chapters, digest=digest)
+    items = _check_chapters_input(chapters, digest=digest, mode=mode)
     book_meta = _check_book_meta(book)
     cli = client if client is not None else get_engine_client()
     book_hash = _book_hash(source_url, book_url)
@@ -534,7 +635,7 @@ def run_fetch(
     def _stopped() -> bool:
         return bool(should_stop is not None and should_stop())
 
-    # ① 取文 → 清洗 → 章节缓存（逐章检查点；缓存照写——内容不丢，入库与否由取消语义决定）
+    # ① 取文 → 清洗 → 章节缓存（逐章检查点；bundle 模式优先复用已有缓存）
     fetched: list[dict[str, Any]] = []
     fetch_failed: list[dict[str, Any]] = []
     for i, chapter in enumerate(items, 1):
@@ -543,21 +644,30 @@ def run_fetch(
         index, title, url = chapter["index"], chapter["title"].strip(), chapter["url"].strip()
         if on_phase is not None:
             on_phase(f"取文 {i}/{total} 第 {index} 章")
-        try:
-            payload = cli.content(source_url, book_url, url)
-            text = payload.get("content")
-            if not isinstance(text, str) or not text.strip():
-                raise BookEngineUnavailable("引擎返回空正文")
-            cleaned = clean_chapter(text)
-            if not cleaned:
-                raise BookEngineUnavailable("清洗后正文为空")
-        except BookEngineUnavailable as exc:
-            fetch_failed.append({"index": index, "title": title, "error": str(exc)})
-            continue
         rel = chapter_cache_rel(book_hash, index, title)
         path = cache_root() / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write(path, cleaned.encode("utf-8"))
+        cleaned = ""
+        if mode == "bundle" and path.is_file():
+            try:
+                cached = path.read_text(encoding="utf-8", errors="replace").strip()
+                if cached:
+                    cleaned = cached
+            except OSError:
+                cleaned = ""
+        if not cleaned:
+            try:
+                payload = cli.content(source_url, book_url, url)
+                text = payload.get("content")
+                if not isinstance(text, str) or not text.strip():
+                    raise BookEngineUnavailable("引擎返回空正文")
+                cleaned = clean_chapter(text)
+                if not cleaned:
+                    raise BookEngineUnavailable("清洗后正文为空")
+            except BookEngineUnavailable as exc:
+                fetch_failed.append({"index": index, "title": title, "error": str(exc)})
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write(path, cleaned.encode("utf-8"))
         fetched.append(
             {"index": index, "title": title, "url": url, "cleaned": cleaned, "cache_rel": rel}
         )
@@ -593,6 +703,42 @@ def run_fetch(
             "error": f"全部 {total} 章取文失败（{sample}…）",
         }
 
+    book_meta_full = {**book_meta, "source_name": _source_name(source_url)}
+
+    if mode == "bundle":
+        fetched_at = _now_iso()
+        row = _make_book_bundle_material(
+            source_url=source_url,
+            book_url=book_url,
+            book_hash=book_hash,
+            book_meta=book_meta_full,
+            fetched=fetched,
+            total_chapters=total,
+            fetched_at=fetched_at,
+        )
+        mid, outcome = _adopt(row)
+        material_ids = [mid] if outcome == "added" else []
+        skipped = [0] if outcome == "conflict" else []
+        bundle_result: dict[str, Any] = {
+            "ok": True,
+            "status": "done",
+            "mode": "bundle",
+            "book": book_meta_full,
+            "chapters_total": total,
+            "fetched_n": len(fetched),
+            "fetch_failed": fetch_failed,
+            "distilled_n": 0,
+            "degraded_n": 0,
+            "raw_n": len(fetched),
+            "materials": material_ids,
+            "bundle_id": mid,
+            "synthesis": None,
+            "skipped": skipped,
+        }
+        if cancelled:
+            bundle_result["cancelled"] = True
+            bundle_result["note"] = f"用户取消：整书聚合包已缓存 {len(fetched)}/{total} 章"
+        return bundle_result
     # ② 提炼（digest=true 且 chapter_digest 有档案；否则降级说明）。
     #    进度 run（agent_runs/<job_id>）随提炼开/关：开=running 立即可查（前端
     #    GET /api/agent/runs?id=<job_id> 步级双源），终局回填 done/failed；AI
@@ -602,7 +748,6 @@ def run_fetch(
     degraded: list[dict[str, Any]] = []
     synthesis_text: str | None = None
     note = ""
-    book_meta_full = {**book_meta, "source_name": _source_name(source_url)}
     if digest and not cancelled:
         if ai_configured("chapter_digest"):
             open_attached_run(
@@ -712,6 +857,7 @@ def job_fn(
     chapters: list[dict[str, Any]],
     *,
     digest: bool = True,
+    mode: str = "chapters",
     runner: Any = None,
     client: BookEngineClient | None = None,
     chat_fn: ChatFn | None = None,
@@ -735,6 +881,7 @@ def job_fn(
             book,
             chapters,
             digest=digest,
+            mode=mode,
             client=client,
             chat_fn=chat_fn,
             on_phase=_phase,
@@ -756,6 +903,7 @@ def submit_to_runner(
     chapters: Sequence[dict[str, Any]],
     *,
     digest: bool = True,
+    mode: str = "chapters",
     client: BookEngineClient | None = None,
 ) -> dict[str, Any]:
     """提交一次取文 job（kind=book_fetch）→ {job_id}。
@@ -767,7 +915,7 @@ def submit_to_runner(
         raise BookFetchError("缺少必填字段 sourceUrl（书源地址）")
     if not isinstance(book_url, str) or not book_url.strip():
         raise BookFetchError("缺少必填字段 bookUrl（书籍详情页地址）")
-    items = _check_chapters_input(chapters, digest=digest)
+    items = _check_chapters_input(chapters, digest=digest, mode=mode)
     _check_book_meta(book)
     cli = client if client is not None else get_engine_client()
     if not cli.available():
@@ -780,6 +928,7 @@ def submit_to_runner(
         book,
         items,
         digest=digest,
+        mode=mode,
         runner=runner,
         client=cli,
     )
@@ -789,10 +938,254 @@ def submit_to_runner(
             "sourceUrl": source_url.strip(),
             "bookUrl": book_url.strip(),
             "book": {"name": book["name"], "author": book.get("author") or ""},
-            "chapters": items,
+            "chapters": items if mode == "chapters" else len(items),
             "digest": bool(digest),
+            "mode": mode,
         },
         fn,
+    )
+    return {"job_id": job_id}
+
+
+# ── book_export_txt job（整书导出 UTF-8 TXT + 自动注册本地书架）──────
+
+
+def _normalize_toc_chapters(raw_chapters: Any) -> list[dict[str, Any]]:
+    """将引擎目录输出规整为 [{url, index, title}]（截断至 BOOK_EXPORT_MAX_CHAPTERS）。"""
+    if not isinstance(raw_chapters, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for pos, ch in enumerate(raw_chapters, 1):
+        if not isinstance(ch, dict):
+            continue
+        url = str(ch.get("url") or "").strip()
+        title = str(ch.get("title") or "").strip() or f"第{pos}章"
+        if not url:
+            continue
+        idx = ch.get("index")
+        if isinstance(idx, bool) or not isinstance(idx, int) or idx < 0:
+            idx = pos
+        while idx in seen:
+            idx += 1
+        seen.add(idx)
+        out.append({"url": url, "index": idx, "title": title})
+        if len(out) >= BOOK_EXPORT_MAX_CHAPTERS:
+            break
+    return out
+
+
+def export_book_txt(
+    source_url: str,
+    book_url: str,
+    book: dict[str, Any],
+    chapters: Sequence[dict[str, Any]] | None = None,
+    *,
+    register_local: bool = True,
+    client: BookEngineClient | None = None,
+    on_phase: Callable[[str], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """逐章取文（优先复用 book_cache）→ 合并标准 UTF-8 TXT → 可选注册本地书架。"""
+    from . import localbook_service
+
+    book_meta = _check_book_meta(book)
+    cli = client if client is not None else get_engine_client()
+    book_hash = _book_hash(source_url, book_url)
+
+    def _stopped() -> bool:
+        return bool(should_stop is not None and should_stop())
+
+    if chapters:
+        items = _check_chapters_input(
+            chapters, digest=False, mode="chapters", max_override=BOOK_EXPORT_MAX_CHAPTERS
+        )
+    else:
+        if on_phase is not None:
+            on_phase("获取全书目录")
+        toc_payload = cli.toc(source_url, book_url)
+        items = _normalize_toc_chapters(toc_payload.get("chapters"))
+        if not items:
+            return {
+                "ok": False,
+                "status": "failed",
+                "book_hash": book_hash,
+                "error": "目录为空，无可导出章节",
+            }
+
+    total = len(items)
+    fetched: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    for i, chapter in enumerate(items, 1):
+        if _stopped():
+            break
+        index, title, url = chapter["index"], chapter["title"].strip(), chapter["url"].strip()
+        if on_phase is not None:
+            on_phase(f"导出拉取 {i}/{total} 第 {index} 章")
+        rel = chapter_cache_rel(book_hash, index, title)
+        cpath = cache_root() / rel
+        cleaned = ""
+        if cpath.is_file():
+            try:
+                cached = cpath.read_text(encoding="utf-8", errors="replace").strip()
+                if cached:
+                    cleaned = cached
+            except OSError:
+                cleaned = ""
+        if not cleaned:
+            try:
+                payload = cli.content(source_url, book_url, url)
+                text = payload.get("content")
+                if not isinstance(text, str) or not text.strip():
+                    raise BookEngineUnavailable("引擎返回空正文")
+                cleaned = clean_chapter(text)
+                if not cleaned:
+                    raise BookEngineUnavailable("清洗后正文为空")
+            except BookEngineUnavailable as exc:
+                failed.append({"index": index, "title": title, "reason": str(exc)})
+                continue
+            cpath.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write(cpath, cleaned.encode("utf-8"))
+        fetched.append({"index": index, "title": title, "cleaned": cleaned})
+
+    cancelled = _stopped()
+    if not fetched:
+        if cancelled:
+            return {
+                "ok": True,
+                "status": "done",
+                "cancelled": True,
+                "book_hash": book_hash,
+                "filename": "",
+                "localbook_id": None,
+                "chapters_total": total,
+                "chapters_ok": 0,
+                "failed": failed,
+                "bytes": 0,
+                "download_url": "",
+            }
+        sample = "；".join(f"第 {r['index']} 章: {r['reason']}" for r in failed[:3])
+        return {
+            "ok": False,
+            "status": "failed",
+            "book_hash": book_hash,
+            "chapters_total": total,
+            "chapters_ok": 0,
+            "failed": failed,
+            "error": f"全部 {total} 章取文失败（{sample}…）",
+        }
+
+    if on_phase is not None:
+        on_phase("合并写出 UTF-8 TXT")
+    merged_text = format_book_txt(
+        book_meta["name"],
+        fetched,
+        author=book_meta["author"],
+    )
+    merged_bytes = merged_text.encode("utf-8")
+
+    out_dir = localbook_service.exported_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    filename = build_export_filename(book_hash, book_meta["name"])
+    out_path = out_dir / filename
+    _atomic_write(out_path, merged_bytes)
+
+    localbook_id: str | None = None
+    if register_local:
+        if on_phase is not None:
+            on_phase("注册至本地书架")
+        reg = localbook_service.add_book(
+            str(out_path),
+            title=book_meta["name"],
+            author=book_meta["author"],
+        )
+        localbook_id = str(reg.get("id") or "") or None
+
+    out: dict[str, Any] = {
+        "ok": True,
+        "status": "done",
+        "book_hash": book_hash,
+        "filename": filename,
+        "localbook_id": localbook_id,
+        "chapters_total": total,
+        "chapters_ok": len(fetched),
+        "failed": failed,
+        "bytes": len(merged_bytes),
+        "download_url": f"/api/book/export/file?id={localbook_id}" if localbook_id else "",
+    }
+    if cancelled:
+        out["cancelled"] = True
+    return out
+
+
+def submit_export_txt(
+    runner: Any,
+    source_url: str,
+    book_url: str,
+    book: dict[str, Any],
+    chapters: Sequence[dict[str, Any]] | None = None,
+    *,
+    register_local: bool = True,
+    client: BookEngineClient | None = None,
+) -> dict[str, Any]:
+    """提交一次整书导出 TXT job（kind=book_export_txt）→ {job_id}。
+
+    提交期零落盘、零 job：必填字段与 chapters 形状校验 + bookengine 探活先行。
+    """
+    if not isinstance(source_url, str) or not source_url.strip():
+        raise BookFetchError("缺少必填字段 sourceUrl（书源地址）")
+    if not isinstance(book_url, str) or not book_url.strip():
+        raise BookFetchError("缺少必填字段 bookUrl（书籍详情页地址）")
+    book_meta = _check_book_meta(book)
+    checked_chapters: list[dict[str, Any]] | None = None
+    if chapters is not None:
+        if not isinstance(chapters, (list, tuple)):
+            raise BookFetchError("chapters 必须是章节数组或省略")
+        if len(chapters) > 0:
+            checked_chapters = _check_chapters_input(
+                chapters,
+                digest=False,
+                mode="chapters",
+                max_override=BOOK_EXPORT_MAX_CHAPTERS,
+            )
+    cli = client if client is not None else get_engine_client()
+    if not cli.available():
+        raise BookEngineUnavailable(
+            "bookengine 未就绪——导出暂不可用（引擎服务未运行）"
+        )
+
+    def _run(job_id: str) -> dict[str, Any]:
+        def _phase(text: str) -> None:
+            if runner is not None:
+                runner.set_phase(job_id, text)
+
+        def _stop() -> bool:
+            return bool(runner is not None and runner.is_cancelled(job_id))
+
+        result = export_book_txt(
+            source_url.strip(),
+            book_url.strip(),
+            book_meta,
+            checked_chapters,
+            register_local=register_local,
+            client=cli,
+            on_phase=_phase,
+            should_stop=_stop,
+        )
+        if result.get("status") == "failed":
+            raise JobFailure(str(result.get("error") or "导出 TXT 失败"), result=result)
+        return result
+
+    job_id = runner.submit(
+        "book_export_txt",
+        {
+            "sourceUrl": source_url.strip(),
+            "bookUrl": book_url.strip(),
+            "book": book_meta,
+            "chapters_count": len(checked_chapters) if checked_chapters else 0,
+            "register_local": bool(register_local),
+        },
+        _run,
     )
     return {"job_id": job_id}
 
@@ -947,13 +1340,16 @@ def submit_search(
 
 
 __all__ = [
+    "BOOK_BUNDLE_MAX_CHAPTERS",
     "BOOK_CACHE_DIR",
+    "BOOK_EXPORT_MAX_CHAPTERS",
     "BOOK_SOURCE_ID",
     "BOOK_URI_SCHEME",
     "SEARCH_ITEMS_CAP",
     "BookFetchError",
     "cache_root",
     "chapter_cache_rel",
+    "export_book_txt",
     "job_fn",
     "resolve_original_ref",
     "run_fetch",
@@ -961,6 +1357,7 @@ __all__ = [
     "dedupe_search_items",
     "run_search",
     "run_search_stream",
+    "submit_export_txt",
     "submit_search",
     "submit_to_runner",
 ]

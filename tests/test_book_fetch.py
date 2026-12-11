@@ -672,7 +672,7 @@ def test_jobs_kinds_include_book_kinds() -> None:
     # tests/test_keyframe_service.py 与 tests/test_audiobook.py）
     # 34→35：Tier C F3（2026-12-05）新增 fiction_animatic（动态分镜预览，
     # 具名锚在 tests/test_animatic.py）
-    assert {"book_search", "book_fetch", "plugin_pipeline"} <= KINDS and len(KINDS) == 36  # Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic；拆书 +fiction_deconstruct
+    assert {"book_search", "book_fetch", "book_export_txt", "plugin_pipeline"} <= KINDS and len(KINDS) == 40  # Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic；拆书 +fiction_deconstruct；跨菜单 +book_export_txt；P1-2 +material_enrich
 
 
 def test_tasks_include_book_digest_keys() -> None:

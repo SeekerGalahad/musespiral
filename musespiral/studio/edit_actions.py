@@ -98,7 +98,16 @@ def _action_article_apply(ctx: _StudioContext, data: dict[str, Any]) -> dict[str
         backup = _save_body(article_path, new_body)
     except OSError as exc:
         return _error_payload(exc, ctx.root)
-    return {"ok": True, "backup": backup.name, "applied": applied}
+    # Wave B-2 BUG-B2-1②：回传落盘后的正文与乐观锁摘要（原字段全保留，纯追加）。
+    # 前端据此更新 CM6/CM5/textarea 正文并把 activeBaseSha 推到新值——否则一次
+    # 应用后前端仍持有旧正文与旧摘要，下一次「应用建议」必撞 409。
+    return {
+        "ok": True,
+        "backup": backup.name,
+        "applied": applied,
+        "body": new_body,
+        "body_sha256": article_apply.body_sha256(new_body),
+    }
 
 
 def _action_annotation_add(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
@@ -166,24 +175,45 @@ def _action_annotation_delete(ctx: _StudioContext, data: dict[str, Any]) -> dict
 
 
 def _action_annotate_rewrite(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/action/annotate_rewrite {article, confirm:true}：按批注 AI 改写。
+    """POST /api/action/annotate_rewrite {article, confirm:true, annotation_ids?, overwrite?}。
 
     提交期同步校验（快、本地）：路径解析/批注非空/AI 已配置——不满足即
     {ok:false} 可读错误，不建 job。AI 调用是长动作进 job（执行体
     annotate_service.annotate_rewrite）：批注列表+正文 → 逐条回应的修改稿，
     产出 <stem>.annotated.md 预览文件（frontmatter 沿袭原文，绝不在原文上
     落笔）；job result 记 {output, annotations_used}。
+
+    Wave B-2 B2-S1（§3.4.1）新增可选字段：`annotation_ids?: string[]` 只按
+    选中批注改写（「仅按此条改写」）；`overwrite?: boolean`（缺省 false）
+    允许覆盖既有预览件。类型错 400；ids 过滤后为空 200 {ok:false} 可读。
     """
     from .actions import _submit  # 延迟导入（actions 顶部导入本模块，避免成环）
 
     article_rel = _require_str(data, "article")
     article_path = _resolve_file(ctx.root, article_rel)
+    raw_ids = data.get("annotation_ids")
+    annotation_ids: list[str] | None = None
+    if raw_ids is not None:
+        if not isinstance(raw_ids, list) or not all(
+            isinstance(x, str) and x.strip() for x in raw_ids
+        ):
+            raise _HttpError(400, "annotation_ids 必须是非空字符串数组（选填）")
+        annotation_ids = [x.strip() for x in raw_ids]
+        if not annotation_ids:
+            raise _HttpError(400, "annotation_ids 不能为空数组（不给=按全部批注改写）")
+    overwrite = data.get("overwrite")
+    if overwrite is not None and not isinstance(overwrite, bool):
+        raise _HttpError(400, "overwrite 必须是布尔值（选填，缺省 false）")
     # 严格读：坏 sidecar 报「文件损坏」而非误导性的「没有批注」（同根缺陷）
     annotations, ann_err = _read_annotations(article_path)
     if ann_err is not None:
         return {"ok": False, "error": ann_err}
     if not annotations:
         return _error_payload(ValueError("没有批注可应用：先在编辑 tab 添加批注"), ctx.root)
+    if annotation_ids is not None:
+        wanted = set(annotation_ids)
+        if not any(str(item.get("id")) in wanted for item in annotations):
+            return _error_payload(ValueError("指定的批注不存在或已删除"), ctx.root)
     if not ai.ai_configured("annotate_rewrite"):  # 文案与 ai.rewrite 同款（引导 musespiral ai config）
         return _error_payload(
             ai.AIError(
@@ -193,7 +223,20 @@ def _action_annotate_rewrite(ctx: _StudioContext, data: dict[str, Any]) -> dict[
         )
 
     def _body(_job_id: str) -> dict[str, Any]:
-        out = annotate_service.annotate_rewrite(article_path, annotations)
-        return {"output": _rel(ctx.root, out), "annotations_used": len(annotations)}
+        out = annotate_service.annotate_rewrite(
+            article_path,
+            annotations,
+            annotation_ids=annotation_ids,
+            overwrite=bool(overwrite),
+        )
+        used = len(annotations)
+        if annotation_ids is not None:
+            used = len([a for a in annotations if str(a.get("id")) in set(annotation_ids)])
+        return {"output": _rel(ctx.root, out), "annotations_used": used}
 
-    return _submit(ctx, "annotate_rewrite", {"article": article_rel}, _body)
+    params: dict[str, Any] = {"article": article_rel}
+    if annotation_ids is not None:
+        params["annotation_ids"] = annotation_ids
+    if overwrite is not None:
+        params["overwrite"] = bool(overwrite)
+    return _submit(ctx, "annotate_rewrite", params, _body)

@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
+from ..core.visual.cards import deck as deck_core
 from ..core.visual.cards.deck import XHS_HARD_MAX_SLIDES
 from ..services import xhs_deck_service
 from .security import (
@@ -75,7 +76,11 @@ def _enrich_slides_for_ui(
 
 
 def _xhs_deck_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    """GET /api/xhs_deck?article=<rel>：读取 `<stem>.xhs_deck/deck.json` 与各卡图 URL/版本号。"""
+    """GET /api/xhs_deck?article=<rel>：读取 `<stem>.xhs_deck/deck.json` 与各卡图 URL/版本号。
+
+    B3-S1：返回体新增 ``style_lock``（dict|null）与 ``overflow_issues``
+    （``deck_core.check_deck_overflow`` 的确定性预检告警列表，零 I/O）。
+    """
     article_rel = (_first(query, "article") or _first(query, "path") or "").strip()
     if not article_rel:
         raise _HttpError(400, "缺少必填查询参数 article")
@@ -88,6 +93,8 @@ def _xhs_deck_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[
             "article": _rel(ctx.root, article_path),
             "deck": None,
             "slides": [],
+            "style_lock": None,
+            "overflow_issues": [],
             **_slide_shape_meta(None),
         }
     return {
@@ -96,12 +103,19 @@ def _xhs_deck_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[
         "article": _rel(ctx.root, article_path),
         "deck": deck_data,
         "slides": _enrich_slides_for_ui(ctx, article_path, deck_data),
+        # B3-S1：跨载体视觉锚点 + 溢出预检（纯计算，不改写 deck 本体）
+        "style_lock": deck_data.get("style_lock"),
+        "overflow_issues": deck_core.check_deck_overflow(deck_data),
         **_slide_shape_meta(deck_data),
     }
 
 
 def _action_xhs_deck_build(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/xhs_deck/build {article, mode?, theme?, ratio?, brand?, slides?}。"""
+    """POST /api/xhs_deck/build {article, mode?, theme?, ratio?, brand?, slides?, style_lock?}。
+
+    B3-S1：``style_lock`` 可选——校验并持久化（违例 400）；返回含
+    ``style_lock`` 与 ``overflow_issues``。``{}`` / ``{"clear": true}`` 清除锁定。
+    """
     article_rel = _require_str(data, "article")
     article_path = _resolve_file(ctx.root, article_rel)
     mode = str(data.get("mode") or "deterministic").strip().lower()
@@ -115,6 +129,9 @@ def _action_xhs_deck_build(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
     slides = data.get("slides")
     if slides is not None and not isinstance(slides, list):
         raise _HttpError(400, "slides 必须是数组")
+    style_lock = data.get("style_lock")
+    if style_lock is not None and not isinstance(style_lock, dict):
+        raise _HttpError(400, "style_lock 必须是 JSON 对象或 null")
 
     try:
         res = xhs_deck_service.build_deck(
@@ -125,6 +142,7 @@ def _action_xhs_deck_build(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
             brand=brand,
             slides=slides,
             article_rel=_rel(ctx.root, article_path),
+            style_lock=style_lock,
         )
     except ValueError as exc:
         raise _HttpError(400, str(exc)) from None
@@ -137,6 +155,9 @@ def _action_xhs_deck_build(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
         "mode": res["mode"],
         "deck": deck_data,
         "slides": _enrich_slides_for_ui(ctx, article_path, deck_data),
+        # B3-S1：风格锁回显 + 溢出预检
+        "style_lock": deck_data.get("style_lock"),
+        "overflow_issues": deck_core.check_deck_overflow(deck_data),
         **_slide_shape_meta(deck_data),
     }
     if res.get("fallback_reason"):

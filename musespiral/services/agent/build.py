@@ -17,8 +17,10 @@ from ...core.agent import budgets as agent_budgets
 from ...core.agent.plan import validate_plan
 from ...core.agent.plans_builtin import (
     BUILTIN_PLANS,
+    PLAN_EVIDENCE_MATRIX,
     PLAN_SYNTHESIS,
     PLAN_TAG_BATCH,
+    build_evidence_matrix,
     build_synthesis,
     build_tag_batch,
 )
@@ -36,7 +38,14 @@ MATERIAL_EXCERPT_MAX = agent_budgets.SLOT_BUDGET
 _LICENSE_SEVERITY: dict[str, int] = {"CC-BY": 0, "UNKNOWN": 1, "ALL-RIGHTS": 2}
 
 
-def _resolve_plan(plan_name: str, material_ids: Sequence[str]) -> dict[str, Any]:
+def _parse_include_summary(value: Any) -> bool:
+    """params.include_summary（"1"/"0"…）→ 布尔；缺省（None/空）视为开。"""
+    return str(value if value is not None else "1").strip().lower() not in ("0", "false", "no", "")
+
+
+def _resolve_plan(
+    plan_name: str, material_ids: Sequence[str], params: dict[str, str] | None = None
+) -> dict[str, Any]:
     """按 plan 名调内置构造器（枚举外/构造器边界 → AgentServiceError）。"""
     if plan_name == PLAN_SYNTHESIS:
         try:
@@ -46,6 +55,17 @@ def _resolve_plan(plan_name: str, material_ids: Sequence[str]) -> dict[str, Any]
     if plan_name == PLAN_TAG_BATCH:
         try:
             return build_tag_batch(material_ids)
+        except ValueError as exc:
+            raise AgentServiceError(str(exc)) from None
+    if plan_name == PLAN_EVIDENCE_MATRIX:
+        # 证据矩阵的列/主题从 params 来（columns/topic/include_summary）；列与主题
+        # 校验在构造器内复用 core 单一口径，越界 → 可读 AgentServiceError（零 job）。
+        p = params or {}
+        try:
+            return build_evidence_matrix(
+                material_ids, p.get("columns", ""), topic=p.get("topic", ""),
+                include_summary=_parse_include_summary(p.get("include_summary")),
+            )
         except ValueError as exc:
             raise AgentServiceError(str(exc)) from None
     raise AgentServiceError(
@@ -206,7 +226,8 @@ def build_run(
     `ai_cfg` = 源级 AI 覆盖（N-3）：同源批量才生效，多源混合 → {} 回落全局。
     """
     ids = [str(mid).strip() for mid in material_ids]
-    plan = _resolve_plan(plan_name, ids)
+    clean_params = {str(k): str(v) for k, v in (params or {}).items()}
+    plan = _resolve_plan(plan_name, ids, clean_params)
     # F47 覆盖级联（设计 §三-D3「agent 步免费继承」的落点）：interp 是 L2
     # 纯函数不能 import infra，级联解析必须在服务层组装期完成——
     # prompts.d/<task>.txt 存在即整体覆盖该步内置模板。
@@ -222,7 +243,6 @@ def build_run(
     if ai_cfg.get("prompt_override"):
         # 源级 prompt_override > 全局 prompts.d 覆盖（「这个源的内容特性」最具体）
         plan = _apply_source_template(plan, ai_cfg["prompt_override"])
-    clean_params = {str(k): str(v) for k, v in (params or {}).items()}
     return {
         "plan": plan,
         "ctx": {"materials": _excerpts(materials), "params": clean_params},

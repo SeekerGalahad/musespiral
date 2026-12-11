@@ -273,7 +273,7 @@ def test_novel_summary_task_key_is_chat_whitelisted() -> None:
     """TASKS 含 novel_summary（22→23）：routing/覆盖/ai check 自动继承。"""
     from musespiral.infra.ai.profiles import TASKS
 
-    assert "novel_summary" in TASKS and len(TASKS) == 40  # Wave4 B5 29→32（editorial_*）；Wave5 B6 32→34（xhs_deck_outline/feedback_cluster）；TierC C3 34→36（fiction_beats/fiction_expand）；C4 36→38（fiction_extract/fiction_pov_audit）
+    assert "novel_summary" in TASKS and len(TASKS) == 47  # 拆书后 43；D1-M0 43→45（voice_distill/attribution_brief）；P1-2 +material_enrich；P2 +evidence_extract
 
 
 def test_prompt_slots_include_novel_and_characters() -> None:
@@ -693,8 +693,8 @@ def test_contract_lock_membership() -> None:
     # 闭环收口 C3（2026-12-01，同上 §10.1）：POST 100→101（/api/article/apply 应用改写稿）
     # Wave 1（2026-12-03）：B2 GET 60→61（/api/events SSE）；A1.4 POST 101→102（/api/action/media_cancel）
     # TierC C0（2026-12-04，契约 §3.29）：POST 110→122（书稿树十一动作 + C1 compile）；GET 65→69（书稿树四读面）
-    assert len(CONTRACT_POST_EXACT) == 147  # Wave4 B5 +2（104）；Wave5 B6 +6（xhs_deck*3 / video*2 / feedback_import）；TierC C0 +11；C1 +1；C2 +2（codex/{save,delete}）；C3 +4（beats/{save,generate} + expand + expand/discard）；C4 +6（patch/{adopt,discard} + hooks/save + pov/audit_llm + finalize/reopen）；C5 +8（storyboard/* + audiobook/*）；F3 +1（storyboard/animatic）；拆书 +4（plan/run/template/save/discard）
-    assert len(CONTRACT_GET_EXACT) == 79  # Wave4 B5 +2（63）；Wave5 B6 +2（xhs_deck / video/status）；TierC C0 +4；C2 +2（codex / context）；C3 +1（beats）；C4 +4（hooks/patches/pov audit/reopen impact）；C5 +1（derive）；F3 +1（derive/file）；拆书 +1（/api/deconstruct）
+    assert len(CONTRACT_POST_EXACT) == 163  # 157；P2 +1（materials/highlights）；WaveE +5
+    assert len(CONTRACT_GET_EXACT) == 93  # 89；P2 +1（materials/highlights）；WaveE +3
 
 
 def test_kind_field_backward_compatible_with_legacy_session(root: Path) -> None:

@@ -1,0 +1,82 @@
+/* Studio 2.0 Phase 1 · 设置控制台 2.0（Lane 2 / S3，正典 §4.2-4）。
+   前缀 .ms-set2-*；色板全走经典外壳 token（暗色主题随 html[data-theme] 自动跟随）。
+   关键列 white-space: nowrap —— 宽幅画布内 base_url / KB 相对路径零断词折行。 */
+
+.ms-set2 { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: var(--space-lg); align-items: start; }
+.ms-set2-hidden { display: none !important; }
+
+/* 左栏：六分区导航（role=tablist 纵向） */
+.ms-set2-nav { position: sticky; top: var(--space-md); display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--line-1); padding-right: var(--space-sm); }
+.ms-set2-navbtn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 1px solid transparent; background: transparent; color: var(--ink-1); text-align: left; border-radius: var(--radius-btn); padding: 8px 10px; font-size: var(--fs-caption); font-weight: 500; line-height: 1.35; }
+.ms-set2-navbtn:hover { background: var(--wash); }
+.ms-set2-navbtn[aria-selected="true"] { color: var(--vermilion); font-weight: 600; background: color-mix(in srgb, var(--vermilion) 8%, transparent); border-color: color-mix(in srgb, var(--vermilion) 28%, var(--line-1)); }
+.ms-set2-navbtn:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 1px; }
+.ms-set2-nav-hint { font-size: var(--fs-micro); font-weight: 400; color: var(--ink-2); }
+.ms-set2-navbtn[aria-selected="true"] .ms-set2-nav-hint { color: color-mix(in srgb, var(--vermilion) 70%, var(--ink-2)); }
+
+/* 右栏：宽幅单栏画布（860px——比经典 .set-grid 双列更宽，长 URL 不折行） */
+.ms-set2-canvas { min-width: 0; }
+.ms-set2-panel { max-width: 860px; display: flex; flex-direction: column; gap: var(--space-md); }
+
+.ms-set2-h { margin: var(--space-md) 0 var(--space-xs); font-size: var(--fs-h3); font-weight: 600; color: var(--ink-1); }
+.ms-set2-h:first-child { margin-top: 0; }
+.ms-set2-h4 { margin: 0 0 var(--space-xs); font-size: var(--fs-caption); font-weight: 600; color: var(--ink-2); }
+.ms-set2-note { margin: 0; font-size: var(--fs-micro); color: var(--ink-2); line-height: 1.55; }
+.ms-set2-error { margin: var(--space-xs) 0; font-size: var(--fs-caption); color: var(--crimson); }
+.ms-set2-loading { margin: var(--space-md) 0; font-size: var(--fs-caption); color: var(--ink-2); }
+
+/* 表格：宽幅、零折行（nowrap 列 + 表格块级化后横滚，绝不把 URL 断成两行） */
+.ms-set2-table { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); margin: var(--space-xs) 0 var(--space-sm); display: block; overflow-x: auto; }
+.ms-set2-table th, .ms-set2-table td { text-align: left; padding: 6px 10px; border-bottom: 1px solid color-mix(in srgb, var(--line-1) 70%, transparent); vertical-align: top; white-space: nowrap; }
+.ms-set2-table th { color: var(--ink-2); font-weight: 600; border-bottom: 1px solid var(--line-1); }
+.ms-set2-table td.nowrap, .ms-set2-table th.nowrap { white-space: nowrap; }
+.ms-set2-url { font-family: var(--font-mono); font-size: var(--fs-micro); color: var(--ink-1); white-space: nowrap; }
+.ms-set2-desc { white-space: normal; min-width: 220px; color: var(--ink-2); }
+.ms-set2-to { color: var(--vermilion); font-weight: 600; }
+.ms-set2-kb td, .ms-set2-kb th { white-space: nowrap; }
+
+/* 行式控件组与输入 */
+.ms-set2-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); margin: var(--space-xs) 0 var(--space-sm); }
+.ms-set2-row .input { min-width: 140px; }
+.ms-set2-row select { max-width: 260px; }
+.ms-set2-area { width: 100%; min-height: 120px; font: 12px/1.6 var(--font-mono); color: var(--ink-1); background: var(--paper-1); border: 1px solid var(--line-1); border-radius: var(--radius-btn); padding: 8px 10px; resize: vertical; }
+.ms-set2-area:focus { outline: none; border-color: var(--vermilion); }
+
+/* 分区 1：四 Tab 条（4 类 AI 能力） */
+.ms-set2-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line-1); margin-bottom: var(--space-sm); }
+.ms-set2-tab { border: none; background: transparent; padding: 8px 14px; margin-bottom: -1px; color: var(--ink-2); font-size: var(--fs-caption); font-weight: 500; border-bottom: 2px solid transparent; }
+.ms-set2-tab:hover { color: var(--ink-1); }
+.ms-set2-tab[aria-selected="true"] { color: var(--vermilion); font-weight: 600; border-bottom-color: var(--vermilion); }
+.ms-set2-tab:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 1px; }
+
+/* 折叠「高级：全部单任务路由」 */
+.ms-set2-adv { margin-top: var(--space-sm); border-top: 1px solid var(--line-1); padding-top: var(--space-sm); }
+.ms-set2-adv > summary { cursor: pointer; font-size: var(--fs-caption); font-weight: 600; color: var(--ink-2); }
+
+/* 用量条（复用外壳 .pbar/.pbar-* 样式，仅补容器间距） */
+.ms-set2-usage { margin-top: var(--space-lg); border-top: 1px solid var(--line-1); padding-top: var(--space-sm); }
+.ms-set2-bars { display: flex; flex-direction: column; gap: 4px; margin: var(--space-xs) 0; }
+
+/* 分区 2：宽幅双栏 Prompt 覆盖对比 */
+.ms-set2-compare { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: var(--space-md); align-items: start; }
+.ms-set2-compare-col { min-width: 0; }
+@media (max-width: 960px) { .ms-set2-compare { grid-template-columns: minmax(0, 1fr); } }
+
+/* 分区 3：MCP 配置卡片 */
+.ms-set2-card { border: 1px solid var(--line-1); border-radius: var(--radius-card); background: var(--paper-1); padding: var(--space-sm) var(--space-md); }
+.ms-set2-code { display: block; font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--ink-1); background: color-mix(in srgb, var(--ink-1) 6%, transparent); border-radius: 4px; padding: 8px 10px; white-space: nowrap; overflow-x: auto; }
+
+/* Wave D-1 宿主：租约移入后保持原块宽，不撑破画布 */
+.ms-set2-host { min-width: 0; }
+.ms-set2-host:empty { display: none; }
+
+/* 主题三态 chip 组（复用外壳 .chips/.chip） */
+.ms-set2-themes { margin-bottom: var(--space-sm); }
+
+/* 弹窗：确认键是屏上唯一 `.btn-primary` 的执行点（底页主按钮被降级） */
+.ms-set2-mask { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.35); padding: var(--space-md); }
+.ms-set2-modal { width: min(640px, 100%); max-height: 80vh; overflow-y: auto; background: var(--paper-1); color: var(--ink-1); border: 1px solid var(--line-1); border-radius: var(--radius-modal); box-shadow: var(--shadow-lg); padding: var(--space-md) var(--space-lg); }
+.ms-set2-modal-title { margin: 0 0 var(--space-sm); font-size: var(--fs-h3); font-weight: 600; }
+.ms-set2-modal-body { display: flex; flex-direction: column; gap: var(--space-xs); }
+.ms-set2-modal-body .input { width: 100%; margin-bottom: 6px; }
+.ms-set2-modal-acts { display: flex; justify-content: flex-end; gap: var(--space-sm); margin-top: var(--space-md); }

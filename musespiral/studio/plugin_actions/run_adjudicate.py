@@ -29,7 +29,8 @@ from typing import Any, Callable
 from ...jobs.store import now_iso
 from ...services import pipeline_service_plugins as psp
 from ..security import _HttpError, _StudioContext
-from .list_detail import _load_pipeline
+from . import recipes_actions
+from .list_detail import load_pipeline_or_recipe
 from .pipeline_crud import _PIPE_ID_RE
 from .run_read import _REGEN_STEPS, _find_output_node, _run_dir_checked
 
@@ -262,17 +263,43 @@ def _action_pipeline_run(ctx: _StudioContext, data: dict[str, Any]) -> dict[str,
 
     校验先行（plan_pipeline，零 run 零 job 纪律）；run_id 预生成随响应返回
     （前端优先轮询 runs 读面，job 面兜底——psp.job_fn 语义不变）。
+    支持可选 ``config_overrides: {node_id: {k: v}}`` 运行期节点配置覆写；
+    Phase 1 C7：本地无同名定义时只读回退内置官方配方，首节点 override 携带
+    ``material_ids`` 时自动解析首条兼容素材路径绑定必填 ``file/path`` 端口。
     """
     from ..actions import _submit  # 惰性导入（tts_actions 同款，避开环导）
 
     pid = str(data.get("id") or "").strip()
     if not _PIPE_ID_RE.match(pid):
         raise _HttpError(400, f"id 非法: {pid!r}")
-    saved = _load_pipeline(pid)
-    engine_nodes = [
-        {"id": str(n.get("id") or ""), "plugin": str(n.get("plugin") or "")}
-        for n in saved["nodes"]
-    ]
+    saved = load_pipeline_or_recipe(pid)  # C7：已存定义优先 → 内置官方配方
+    raw_overrides = data.get("config_overrides")
+    overrides: dict[str, dict[str, Any]] = {}
+    if raw_overrides is not None:
+        if not isinstance(raw_overrides, dict):
+            raise _HttpError(400, "config_overrides 必须是 {node_id: {...}} 对象")
+        valid_node_ids = {str(n.get("id") or "") for n in saved["nodes"]}
+        for nid, cfg in raw_overrides.items():
+            if not isinstance(nid, str) or nid not in valid_node_ids:
+                raise _HttpError(
+                    400,
+                    f"config_overrides 含未知节点 id: {nid!r}（可选: {sorted(valid_node_ids)}）",
+                )
+            if not isinstance(cfg, dict):
+                raise _HttpError(400, f"config_overrides[{nid!r}] 必须是配置对象（dict）")
+            overrides[nid] = cfg
+    recipes_actions.apply_material_binding(saved, overrides)  # C7 素材→首节点绑定
+
+    engine_nodes: list[dict[str, Any]] = []
+    for n in saved["nodes"]:
+        nid = str(n.get("id") or "")
+        entry: dict[str, Any] = {"id": nid, "plugin": str(n.get("plugin") or "")}
+        base_cfg = n.get("config") if isinstance(n.get("config"), dict) else {}
+        if base_cfg or nid in overrides:
+            entry["config"] = {**base_cfg, **overrides.get(nid, {})}
+        if isinstance(n.get("inputs"), dict) and n["inputs"]:  # wiring 字面值直供
+            entry["inputs"] = dict(n["inputs"])
+        engine_nodes.append(entry)
     try:
         psp.plan_pipeline(engine_nodes)  # 阶段一：manifest 可读+契约+权限并集
     except psp.PipelinePlanError as err:
@@ -282,10 +309,44 @@ def _action_pipeline_run(ctx: _StudioContext, data: dict[str, Any]) -> dict[str,
     def _body(_job_id: str) -> dict[str, Any]:
         return psp.run_pipeline(engine_nodes, run_id=run_id)
 
-    out = _submit(ctx, "plugin_pipeline", {"pipeline": pid, "run_id": run_id}, _body)
+    job_params: dict[str, Any] = {"pipeline": pid, "run_id": run_id}
+    if overrides:
+        job_params["overrides"] = sorted(overrides.keys())
+    out = _submit(ctx, "plugin_pipeline", job_params, _body)
     return {**out, "run_id": run_id}
+
+
+def _action_pipeline_run_save_material(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/pipelines/runs/save-material：流水线运行产物一键存入素材库。"""
+    from ...services.pipeline import save_material as pipe_save_material
+
+    run_id = data.get("run_id")
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise _HttpError(400, "缺少必填字段 run_id")
+    for key in ("artifact", "node_id", "port", "title", "collection_id"):
+        if key in data and data[key] is not None and not isinstance(data[key], str):
+            raise _HttpError(400, f"{key} 必须是字符串")
+    tags = data.get("tags")
+    if tags is not None:
+        if not isinstance(tags, list) or any(not isinstance(t, str) for t in tags):
+            raise _HttpError(400, "tags 必须是字符串数组")
+    try:
+        return pipe_save_material.save_run_output_to_material(
+            run_id.strip(),
+            artifact=str(data.get("artifact") or ""),
+            node_id=str(data.get("node_id") or ""),
+            port=str(data.get("port") or ""),
+            title=str(data.get("title") or ""),
+            tags=tags,
+            collection_id=str(data.get("collection_id") or ""),
+        )
+    except pipe_save_material.RunNotFoundError as exc:
+        raise _HttpError(404, str(exc)) from None
+    except pipe_save_material.SaveMaterialError as exc:
+        raise _HttpError(400, str(exc)) from None
 
 
 ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = {
     "/api/pipelines/run": _action_pipeline_run,  # §十二 运行（body id 形）
+    "/api/pipelines/runs/save-material": _action_pipeline_run_save_material,
 }

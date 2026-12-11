@@ -1,4 +1,4 @@
-"""MCP 16 个 Tool 的 JSON Schema 定义与薄分发器（Tier B-1 B3 + Tier C C4 + D3）。
+"""MCP 18 个 Tool 的 JSON Schema 定义与薄分发器（Tier B-1 B3 + Tier C C4 + D3 + P1-3）。
 
 严格遵守设计正典 `musespiral-AB演进-02-TierB1前端现代化与MCP枢纽设计-2026-12-03.md` §3.3：
   1. `search_materials`     (L0 只读)
@@ -23,6 +23,10 @@ D3 MCP 写入面 A/B 档 2 个候选工具（裁决=`musespiral-MCP写入面裁�
 `origin:"mcp:<client>"` 审计标记）：
   15. `propose_state` (A 档：写一条候选提案；默认 confirm=false 仅校验预览)
   16. `stage_draft`   (B 档：结构化批量候选，单次上限 20 条；同上候选区)
+拆书只读 MCP 树 2 工具（P1-3，2026-12-11，定义/执行体在 ``tools_deconstruct``
+独立模块，本文件只做薄壳合并；均 L0 纯只读，``--read-only`` 下完全可用）：
+  17. `deconstruct_list`        (L0 只读：run/模板/缓存书一览，零 LLM)
+  18. `deconstruct_tree_query`  (L0 只读：arcs/chapters/template 三层下钻，≤30 章，绝不返回原文)
 C 档（真值写入 `save_node` / `adopt_patch`）**本次不做**，故清单里没有它们。
 """
 from __future__ import annotations
@@ -48,6 +52,7 @@ from ...services import (
     search_service,
 )
 from .protocol import INVALID_PARAMS, JsonRpcError
+from .tools_deconstruct import DECONSTRUCT_HANDLERS, DECONSTRUCT_TOOL_DEFINITIONS
 
 # MCP 平台名 → pack_service 内部平台码映射
 _MCP_TO_PACK_PLATFORM: dict[str, str] = {
@@ -449,7 +454,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
-]
+] + DECONSTRUCT_TOOL_DEFINITIONS  # P1-3 薄壳合并（执行体在 tools_deconstruct.py）
 
 _TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     t["name"]: t["inputSchema"] for t in TOOL_DEFINITIONS
@@ -1217,6 +1222,7 @@ _HANDLERS = {
     "hooks_list": _handle_hooks_list,
     "propose_state": _handle_propose_state,
     "stage_draft": _handle_stage_draft,
+    **DECONSTRUCT_HANDLERS,  # P1-3：deconstruct_list / deconstruct_tree_query（L0 只读）
 }
 
 

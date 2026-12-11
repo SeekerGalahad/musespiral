@@ -145,6 +145,27 @@ def _parse_ai_slides(text: str) -> list[dict[str, Any]] | None:
     return None
 
 
+def _resolve_style_lock(
+    article_path: Path,
+    *,
+    theme: str,
+    style_lock: dict[str, Any] | None,
+) -> tuple[str, dict[str, Any] | None]:
+    """B3-S1 风格锁合并：读旧 deck.json → 交纯函数三态判定 → 补 locked_at。
+
+    三态语义见 ``deck_core.resolve_style_lock_merge``（§3.3-2 单一事实源）：
+    未传（None）=保留旧锁；``{}`` / ``{"clear": True}`` =清除；其余 dict =覆盖。
+    """
+    from ..jobs.store import now_iso as _now_iso
+
+    previous = load_deck(article_path)
+    prev_lock = (previous or {}).get("style_lock") if previous else None
+    effective_theme, lock = deck_core.resolve_style_lock_merge(prev_lock, style_lock, theme)
+    if lock is not None and not lock.get("locked_at"):
+        lock["locked_at"] = _now_iso()
+    return effective_theme, lock
+
+
 def build_deck(
     article_path: str | Path,
     *,
@@ -155,21 +176,32 @@ def build_deck(
     slides: list[dict[str, Any]] | None = None,
     article_rel: str = "",
     chat_fn: ChatFn | None = None,
+    style_lock: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """生成或保存可编辑 Deck 大纲至 `<stem>.xhs_deck/deck.json`。"""
+    """生成或保存可编辑 Deck 大纲至 `<stem>.xhs_deck/deck.json`。
+
+    B3-S1 风格锁语义（§3.3-2）：
+      - ``style_lock=None``（调用方未传）且旧 deck.json 已有锁 → **默认保留旧锁**
+        （避免重建大纲意外丢失系列视觉锚点）；
+      - ``style_lock={}`` 或 ``{"clear": True}`` → 显式清除；
+      - 其他 dict → 归一后落盘；若其 ``theme`` 有值且调用方未显式覆盖 ``theme``
+        （仍是缺省 ``"lapis"``），以 ``style_lock["theme"]`` 为准。
+    """
     art = Path(article_path)
     if not art.is_file():
         raise FileNotFoundError(f"文章不存在: {art}")
     rel = article_rel or art.name
 
     with _article_lock(art):
+        effective_theme, lock_norm = _resolve_style_lock(art, theme=theme, style_lock=style_lock)
         if slides is not None:
             deck_data = deck_core.validate_and_normalize_deck({
                 "schema_version": deck_core.SCHEMA_VERSION,
                 "article": rel,
                 "ratio": ratio,
-                "theme": theme,
+                "theme": effective_theme,
                 "brand": brand or {},
+                "style_lock": lock_norm,
                 "slides": slides,
             })
             _write_json_atomic(deck_json_path(art), deck_data)
@@ -198,9 +230,10 @@ def build_deck(
                         deck_data = deck_core.merge_ai_outline(
                             ai_slides,
                             article_rel=rel,
-                            theme=theme,
+                            theme=effective_theme,
                             ratio=ratio,
                             brand=brand,
+                            style_lock=lock_norm,
                         )
                         used_mode = "ai"
                     else:
@@ -214,9 +247,10 @@ def build_deck(
             deck_data = deck_core.build_deck_outline(
                 art,
                 article_rel=rel,
-                theme=theme,
+                theme=effective_theme,
                 ratio=ratio,
                 brand=brand,
+                style_lock=lock_norm,
             )
 
         _write_json_atomic(deck_json_path(art), deck_data)

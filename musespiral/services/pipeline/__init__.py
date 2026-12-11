@@ -138,6 +138,12 @@ from .regenerate import (  # noqa: F401
 )
 from .prune import PRUNE_KEEP, prune_runs  # noqa: F401
 from .jobs import job_fn, submit_to_runner  # noqa: F401
+from . import save_material  # noqa: F401
+from .save_material import (  # noqa: F401
+    RunNotFoundError,
+    SaveMaterialError,
+    save_run_output_to_material,
+)
 
 __all__ = [
     "Any",

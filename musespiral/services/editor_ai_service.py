@@ -72,6 +72,31 @@ ACTION_TEMPERATURE: dict[str, float] = {
 # 输入预算（字符）：单次选区/上下文上限（防整篇塞入；超限由 studio 层 400）
 TEXT_MAX_CHARS = 20_000
 CONTEXT_MAX_CHARS = 8_000
+# Wave B-2 B2-S1（§3.3.3）：ghost 的绑定素材参考线索短帽（ghost 只续一小段，
+# 参考块整篇灌入会压过上下文本身）
+GHOST_BUNDLE_MAX_CHARS = 600
+
+
+def _merge_bundle_context(
+    context: str | None, bundle_context: str | None, *, max_chars: int = CONTEXT_MAX_CHARS
+) -> str | None:
+    """把绑定素材参考块前置拼到上下文（总长受 max_chars，优先保住紧邻选区上下文）。
+
+    顺序：参考块在前、上下文在后——模型先读到「可引用什么」，再读「写到了哪」；
+    超预算时先裁参考块，选区上下文只在自身超帽时才按原纪律截断。
+    """
+    bundle = (bundle_context or "").strip()
+    near = context or ""
+    if not bundle:
+        return near or None
+    if len(near) > max_chars:
+        near = near[:max_chars]
+    room = max_chars - len(near) - 2  # 两个换行分隔
+    if room <= 0:
+        return near or None
+    head = bundle[:room]
+    return f"{head}\n\n{near}" if near else head
+
 
 # ── G-T1 Ghost Text（§二）────────────────────────────────────────────
 # 温度 0.8（§2.4：ghost 属创意预判，比 editor_continue 的 0.7 更放得开）；
@@ -202,6 +227,7 @@ def run_action(
     context: str | None = None,
     *,
     persona: str | None = None,
+    bundle_context: str | None = None,
     chat_fn: ChatFn | None = None,
 ) -> dict[str, Any]:
     """执行一次 AI 微操作 → `{action, task, gen}`（gen 已剥围栏、去首尾空白）。
@@ -209,6 +235,10 @@ def run_action(
     参数校验（动作枚举/选中文字非空/长度）→ EditorAIError 可读拒绝；AI 未配置
     或调用失败 → AIError（studio 转 200 {ok:false} 降级面，同 annotate_rewrite）。
     空响应视作 AI 失败（AIError），不把空串交给前端去替换掉用户文字。
+
+    Wave B-2 B2-S1（§3.3.3）：`bundle_context` 非空时前置拼接到 context（总长
+    仍受 CONTEXT_MAX_CHARS，优先保留紧邻选区上下文）；`persona` 透传
+    load_voice_directives（无匹配人设时回 active_persona，与 voice 模块同口径）。
     """
     task = EDITOR_ACTIONS.get(action)
     if task is None:
@@ -221,6 +251,9 @@ def run_action(
         raise EditorAIError(f"选中文字过长（{len(text)} 字符，上限 {TEXT_MAX_CHARS}）")
     if context is not None and not isinstance(context, str):
         raise EditorAIError("context 必须是字符串")
+    if bundle_context is not None and not isinstance(bundle_context, str):
+        raise EditorAIError("bundle_context 必须是字符串")
+    context = _merge_bundle_context(context, bundle_context)
     if context and len(context) > CONTEXT_MAX_CHARS:
         context = context[:CONTEXT_MAX_CHARS]
     if not ai_configured(task):
@@ -296,6 +329,7 @@ def run_ghost(
     tags: list[str] | str | None = None,
     *,
     persona: str | None = None,
+    bundle_context: str | None = None,
     chat_fn: ChatFn | None = None,
 ) -> dict[str, Any]:
     """执行一次 ghost 续写 → `{task, ghost}`（ghost 已剥围栏、去首尾、帽 200 字）。
@@ -304,13 +338,22 @@ def run_ghost(
     调用失败 → AIError（studio 转 200 {ok:false} 降级面）；空响应视作失败。
     `cache=False`（生成类恒不缓存）；usage 由 chat_policed 记账（task=
     ghost_write 行，F79 台账与 CLI ai usage 同数）。
+
+    Wave B-2 B2-S1（§3.3.3）：`bundle_context` 非空时作为简短参考线索前缀
+    拼进上下文（≤ GHOST_BUNDLE_MAX_CHARS 帽，ghost 只续一小段）；`persona`
+    透传 load_voice_directives。
     """
     if not isinstance(context, str) or not context.strip():
         raise EditorAIError("context 不能为空（ghost 需要可承接的上下文）")
     if title is not None and not isinstance(title, str):
         raise EditorAIError("title 必须是字符串")
+    if bundle_context is not None and not isinstance(bundle_context, str):
+        raise EditorAIError("bundle_context 必须是字符串")
     if context and len(context) > CONTEXT_MAX_CHARS:
         context = context[:CONTEXT_MAX_CHARS]
+    head = (bundle_context or "").strip()[:GHOST_BUNDLE_MAX_CHARS]
+    if head:
+        context = f"{head}\n\n{context}"[: CONTEXT_MAX_CHARS + GHOST_BUNDLE_MAX_CHARS]
     if not ai_configured(GHOST_TASK):
         raise AIError(
             "AI 未配置。请先运行: musespiral ai config --profile <名> --base-url <URL> --api-key <KEY> --model <MODEL>"

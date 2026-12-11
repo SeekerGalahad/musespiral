@@ -2,10 +2,12 @@
 
 计划是**代码构造器**产出的声明式数据，不是用户可编辑的文件格式——设计
 §八-6：格式不作稳定承诺，未裁决前不引导用户依赖 JSON/YAML 计划文件。
-因此本模块只提供两个具名构造器，签名即契约：
+因此本模块只提供具名构造器，签名即契约：
 
 - `build_synthesis(material_ids)` → `synthesis_v1`（F76 跨素材综合）
 - `build_tag_batch(material_ids)` → `tag_batch`（F77 批量标签建议）
+- `build_evidence_matrix(material_ids, columns, topic=…)` → `evidence_matrix_v1`
+  （P2-2 多源证据对比矩阵）
 
 **为什么构造器自己算 run 预算**：run 级预算的目的是「防单 run 失控烧钱」
 （§三-D2 ③），而计划是唯一知道自己各步上界的东西。因此构造器按
@@ -23,17 +25,20 @@
 扫描域（`tests/test_architecture.py` DIALECT_SCAN_DIRS 含 `core/agent`）——
 零模型/供应商字样。
 """
+
 from __future__ import annotations
 
 from typing import Any, Sequence
 
+from ..materials import evidence_matrix as matrix_core
 from . import budgets
 from .plan import MAX_STEPS
 
 # 计划名（run.json 的 plan 字段 / CLI 的 plan 参数取值集）
 PLAN_SYNTHESIS = "synthesis_v1"
 PLAN_TAG_BATCH = "tag_batch"
-BUILTIN_PLANS: tuple[str, ...] = (PLAN_SYNTHESIS, PLAN_TAG_BATCH)
+PLAN_EVIDENCE_MATRIX = "evidence_matrix_v1"
+BUILTIN_PLANS: tuple[str, ...] = (PLAN_SYNTHESIS, PLAN_TAG_BATCH, PLAN_EVIDENCE_MATRIX)
 
 # 综合计划的素材数量区间（§二 F76.1：勾选 N（2-8）篇有正文面素材）
 SYNTHESIS_MIN_MATERIALS = 2
@@ -159,9 +164,7 @@ def _check_material_ids(material_ids: Sequence[str], *, name: str) -> list[str]:
             raise ValueError(f"{name}: material_ids[{i}] 必须是非空字符串，实际: {mid!r}")
     if len(set(ids)) != len(ids):
         dupes = sorted({m for m in ids if ids.count(m) > 1})
-        raise ValueError(
-            f"{name}: material_ids 含重复 id: " + "、".join(repr(i) for i in dupes)
-        )
+        raise ValueError(f"{name}: material_ids 含重复 id: " + "、".join(repr(i) for i in dupes))
     return [mid.strip() for mid in ids]
 
 
@@ -302,7 +305,9 @@ def _check_chapters(chapters: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def build_book_digest(chapters: Sequence[dict[str, Any]], *, synthesis: bool | None = None) -> dict[str, Any]:
+def build_book_digest(
+    chapters: Sequence[dict[str, Any]], *, synthesis: bool | None = None
+) -> dict[str, Any]:
     """构造 `book_digest`：N 个逐章 digest 步 + （≥5 章）1 个全书综述步。
 
     设计 §2.3「编排形态选 plan 复用」——与 synthesis_v1 同构（N 独立单元
@@ -384,6 +389,115 @@ def build_book_digest(chapters: Sequence[dict[str, Any]], *, synthesis: bool | N
     }
 
 
+# ── 多源证据对比矩阵（P2-2，正典=《musespiral-素材架构P2-Highlight与证据矩阵-
+# 详细设计-2026-12-10》§2）──
+#
+# 计划进 BUILTIN_PLANS（agent run 可选清单，入参=素材 id）；模板落本模块——
+# core/agent 已在 DIALECT_SCAN_DIRS，F45 方言守门自动纳管新模板。
+# 篇数上界：含综述步 ≤7 篇（7+1=8 步）；include_summary=False 放宽至 8（8 步）。
+MATRIX_MIN_MATERIALS = 2
+MATRIX_MAX_MATERIALS = 7
+MATRIX_MAX_MATERIALS_NO_SUMMARY = 8
+# 单素材步（evidence_extract）：指令 + 高亮块（≤1200）+ 正文节选（≤4000）+ 余量
+MATRIX_EXTRACT_BUDGET_IN = 6000
+MATRIX_EXTRACT_MAX_OUT = 2000
+# 综述步（agent_synthesize）输出上界
+MATRIX_SUMMARY_MAX_OUT = 2000
+
+EVIDENCE_EXTRACT_INSTRUCTION = """请围绕主题「{topic}」阅读下面这一篇素材，对下列 {n} 个提问各抽取一条证据。
+
+提问列（依次对应输出键 c1..c{n}）：
+{columns_block}
+
+输出协议（严格扁平 YAML，不加代码围栏、不加解释、不加总结句）：
+每列输出三行，键名固定：
+c<序号>_status: found 或 not_mentioned
+c<序号>_claim: 一句话结论（not_mentioned 时留空）
+c<序号>_quote: 支撑结论的原文逐字摘录（not_mentioned 时留空）
+
+只写原文有依据的内容；找不到依据的列一律标 not_mentioned，不得编造或改写原文。"""
+
+EVIDENCE_SUMMARY_INSTRUCTION = """下面是同一主题的多源证据对照矩阵（Markdown 表，单元格已按原文核验）。请产出一份跨源分歧综述。
+
+固定三节（节标题逐字一致，顺序不变）：
+## 核心共识
+## 关键分歧
+## 信息空白
+
+要求：
+- 只使用矩阵中出现的内容，不引入外部信息
+- 每节 1-3 条，每条一句话
+- 分歧要指明哪些素材之间不一致"""
+
+
+def build_evidence_matrix(
+    material_ids: Sequence[str], columns: Any, *, topic: str, include_summary: bool = True
+) -> dict[str, Any]:
+    """构造 `evidence_matrix_v1`：N 个 evidence_extract 步 +（可选）1 个综述步。
+
+    输入边界：篇数 2-7（include_summary=False 放宽至 8；≤ RUN_STEPS-1）；列 2-4；
+    topic 非空 ≤120 字——列/主题校验复用 `core.materials.evidence_matrix` 单一口径。
+    每步 `inputs.instruction` = 已内联主题与列清单的抽取指令（携 c1..cK 输出协议）；
+    **本计划不携 material 槽**——执行期由 `matrix_plan` 装配指令 + 高亮 + 正文。
+
+      extract_i  task=evidence_extract  cache=True  budget_in=6000  max_out=2000
+                 out=row_i  retries=0
+      summary    task=agent_synthesize  cache=False（生成类恒不缓存 §八-3）
+                 carry={row_i: tail:2000}  out=summary  max_out=2000
+    """
+    ids = _check_material_ids(material_ids, name="build_evidence_matrix")
+    n = len(ids)
+    max_n = MATRIX_MAX_MATERIALS if include_summary else MATRIX_MAX_MATERIALS_NO_SUMMARY
+    if not (MATRIX_MIN_MATERIALS <= n <= max_n):
+        raise ValueError(f"证据矩阵需要 {MATRIX_MIN_MATERIALS}-{max_n} 篇素材，实际 {n} 篇")
+    cols = matrix_core.parse_columns(columns)
+    block = "\n".join(f"c{i + 1}：{col['label']}" for i, col in enumerate(cols))
+    instruction = EVIDENCE_EXTRACT_INSTRUCTION.format(
+        topic=matrix_core.validate_topic(topic), n=len(cols), columns_block=block
+    )
+    steps: list[dict[str, Any]] = [
+        {
+            "id": f"extract_{i}",
+            "task": "evidence_extract",
+            "inputs": {"instruction": instruction},
+            "out": f"row_{i}",
+            "budget_in": MATRIX_EXTRACT_BUDGET_IN,
+            "max_out": MATRIX_EXTRACT_MAX_OUT,
+            "cache": True,
+            "retries": 0,
+        }
+        for i in range(1, n + 1)
+    ]
+    in_chars = n * MATRIX_EXTRACT_BUDGET_IN
+    out_chars = n * MATRIX_EXTRACT_MAX_OUT
+    if include_summary:
+        synth_in = (
+            len(EVIDENCE_SUMMARY_INSTRUCTION)
+            + n * (1 + len(budgets.TRUNCATED_MARK) + MATRIX_EXTRACT_MAX_OUT)
+            + 200
+        )
+        steps.append(
+            {
+                "id": "summary",
+                "task": "agent_synthesize",
+                "inputs": {"instruction": EVIDENCE_SUMMARY_INSTRUCTION},
+                "carry": {f"row_{i}": f"tail:{MATRIX_EXTRACT_MAX_OUT}" for i in range(1, n + 1)},
+                "out": "summary",
+                "budget_in": synth_in,
+                "max_out": MATRIX_SUMMARY_MAX_OUT,
+                "cache": False,
+                "retries": 0,
+            }
+        )
+        in_chars += synth_in
+        out_chars += MATRIX_SUMMARY_MAX_OUT
+    return {
+        "plan": PLAN_EVIDENCE_MATRIX,
+        "steps": steps,
+        "budget": budgets.run_budget(steps=len(steps), in_chars=in_chars, out_chars=out_chars),
+    }
+
+
 def list_builtin_plans() -> list[dict[str, Any]]:
     """内置计划清单（`musespiral agent plans` 的数据面：名/步数/预算/一句话用途）。
 
@@ -403,5 +517,12 @@ def list_builtin_plans() -> list[dict[str, Any]]:
             "purpose": "批量标签建议：每素材一步产 TAG: 行，采纳后写 triage.tags",
             "steps": f"1-{MAX_STEPS}",
             "budget": f"in ≤{MAX_STEPS * TAG_BUDGET_IN} 字 / out ≤{MAX_STEPS * TAG_MAX_OUT} 字",
+        },
+        {
+            "plan": PLAN_EVIDENCE_MATRIX,
+            "purpose": "多源证据对比矩阵：每素材一步抽列证据 + 确定性核验，可追加跨源分歧综述",
+            "steps": f"{MATRIX_MIN_MATERIALS + 1}-{MATRIX_MAX_MATERIALS + 1}",
+            "budget": f"in ≤{MATRIX_MAX_MATERIALS * MATRIX_EXTRACT_BUDGET_IN} 字"
+            f" / out ≤{MATRIX_MAX_MATERIALS * MATRIX_EXTRACT_MAX_OUT + MATRIX_SUMMARY_MAX_OUT} 字",
         },
     ]

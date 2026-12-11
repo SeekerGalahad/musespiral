@@ -10,7 +10,10 @@
   ——配置动作本身即放宽扫描边界，校验先于写，违规一律 400 可读错误。
 - POST /api/settings/ai：action 判别——save_profile（api_key write-only：
   空串/缺省=保留旧值，永不回显）/set_default/set_route/save_style/
-  save_prompt（方言守门保存时校验，违规 400 且不落盘）。
+  save_prompt（方言守门保存时校验，违规 400 且不落盘）；Studio 2.0 Phase 1
+  的增量动作（set_routes_batch / save_media_profile / set_media_default）与
+  读面增量（ai.routing_groups / tts / embedding / mcp_snippet）在
+  settings_ext.py，本文件只做接入（单文件行数门，正典 §4.1 L4）。
 """
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ from .. import config
 from ..infra.ai import profiles as ai_profiles
 from ..infra.ai import prompts as ai_prompts
 from ..infra.ai.habits_inject import STYLE_SAMPLES_FILE, load_style_samples
+from . import settings_ext
 from .security import _HttpError, _StudioContext, _http_400_on
 
 # 档案名上限（JSON 键，防误贴长串）
@@ -91,9 +95,16 @@ def _settings_payload(ctx: _StudioContext) -> dict[str, Any]:
                 "model": p.get("model", ""),
                 "has_key": bool(p.get("has_key")),
                 "configured": bool(p.get("configured")),
+                # Studio 2.0（§2.3）：本机回环判定（infra 单点 is_local_endpoint），
+                # 前端据此画「本机免费 / 云端」徽章——纯字符串判定，零探测
+                "is_local": ai_profiles.is_local_endpoint(
+                    {"base_url": p.get("base_url", "")}
+                ),
             }
             for name, p in (st.get("profiles") or {}).items()
         },
+        # Studio 2.0（§2.3）：四场景分组（并集恒等于 tasks，core/ai 单测锁死）
+        "routing_groups": settings_ext.routing_groups_payload(st),
     }
     # media 子域（D3）：与 chat 档案同款掩码口径，media 域独立命名空间
     # （media_profiles/media_default——chat 档案不可当生成档案，D6 评审修正同纪律）
@@ -126,6 +137,9 @@ def _settings_payload(ctx: _StudioContext) -> dict[str, Any]:
                 "slots": list(ai_prompts.PROMPT_SLOTS),
             },
         },
+        # Studio 2.0（§2.3）：tts / embedding / mcp_snippet 三段纯静态配置读，
+        # 零网络探测（embedding 只读常量与环境覆写，不探本机端口）
+        **settings_ext.settings_extra_payload(),
     }
 
 
@@ -196,8 +210,16 @@ def _action_settings_ai(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, 
         return _save_style(data)
     if action == "save_prompt":
         return _save_prompt(data)
+    # Studio 2.0（§2.4）：三个增量原子动作（set_routes_batch /
+    # save_media_profile / set_media_default）在 settings_ext——非本模块
+    # 动作时返回 None，落到下方统一 400
+    extra = settings_ext.handle_ai_ext_action(data, action if isinstance(action, str) else None)
+    if extra is not None:
+        return extra
     raise _HttpError(
-        400, "action 必须是 save_profile/set_default/set_route/save_style/save_prompt 之一"
+        400,
+        "action 必须是 save_profile/set_default/set_route/save_style/save_prompt/"
+        "set_routes_batch/save_media_profile/set_media_default 之一",
     )
 
 

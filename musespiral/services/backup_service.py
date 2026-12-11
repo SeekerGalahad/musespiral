@@ -22,7 +22,7 @@ _PREFIX = "musespiral-backup-"
 _ARTICLES_ARC = "articles"
 _HOME_ARC = "musespiral-home"
 # ~/.musespiral 排除项（顶层名）：README 纪律——登录态不随备份走
-_HOME_EXCLUDE = {"cookies"}
+_HOME_EXCLUDE = {"cookies", "backup_repo"}
 
 
 def _home_filter(member: tarfile.TarInfo) -> tarfile.TarInfo | None:

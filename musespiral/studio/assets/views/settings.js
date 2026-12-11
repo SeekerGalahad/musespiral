@@ -66,10 +66,19 @@ $('prompt-task-select').innerHTML=(pr.tasks||[]).map(function(t){return '<option
 pickPrompt();
 }
 function setFailRetry(){return loadSettings().then(renderSettings);}
+function mountBackup(){
+var host=$('backup-host');if(!host)return;
+if(host._bh&&host._bh.destroy){host._bh.destroy();host._bh=null;}
+var v=window.__msDist&&window.__msDist.views;
+if(!v||!v.loadD1Panels){window.addEventListener('ms:dist-ready',mountBackup,{once:true});return;}
+var ticket=(host._bt=(host._bt||0)+1);
+v.loadD1Panels().then(function(p){return p.loadBackupBadge();}).then(function(mod){if(ticket!==host._bt||!host.isConnected)return;host._bh=mod.mountBackupBadge(host);}).catch(function(err){toast('灾备面板装载失败：'+(err&&err.message||'未知错误'),ER);});
+}
 VAPI.settings={enter:async function(){
 await loadSettings();
 renderSettings();
 loadAiMeter();
+mountBackup();
 }};
 function bindSettings(){
 $('cred-verify-btn').addEventListener('click',async function(){
@@ -110,6 +119,14 @@ aiPost(b,'档案已保存：'+n);
 $('ai-default-save').addEventListener('click',function(){aiPost({action:'set_default',name:$('ai-default-select').value},'默认档案已设置');});
 $('ai-route-save').addEventListener('click',function(){aiPost({action:'set_route',task:$('ai-route-task').value,profile:$('ai-route-profile').value},'路由已设置');});
 $('style-save').addEventListener('click',function(){aiPost({action:'save_style',content:$('style-area').value},'风格资产已保存');});
+var voiceOpen=$('voice-distill-open');
+if(voiceOpen)voiceOpen.addEventListener('click',function(){
+var host=$('voice-distill-host');if(!host)return;
+var v=window.__msDist&&window.__msDist.views;
+if(!v||!v.loadD1Panels){toast('文风蒸馏面板尚未就绪',ER);return;}
+var ticket=(host._vt=(host._vt||0)+1);
+v.loadD1Panels().then(function(p){return p.loadVoiceDistillPanel();}).then(function(mod){if(ticket!==host._vt||!host.isConnected)return;if(host._vh&&host._vh.destroy)host._vh.destroy();host._vh=mod.mountVoiceDistill(host);}).catch(function(err){toast('文风蒸馏面板装载失败：'+(err&&err.message||'未知错误'),ER);});
+});
 $('prompt-task-select').addEventListener('change',pickPrompt);
 $('prompt-save').addEventListener('click',function(){aiPost({action:'save_prompt',task:$('prompt-task-select').value,content:$('prompt-area').value},'覆盖已保存');});
 }

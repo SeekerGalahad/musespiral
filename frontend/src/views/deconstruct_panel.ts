@@ -22,6 +22,7 @@
 import { getJSON, isAbortError, postJSON, waitForJob, type RequestOptions } from '../core/api';
 import { escHtml, showToast } from '../core/dom';
 import { on as sseOn } from '../core/sse';
+import { buildWorkflowHash, parseWorkflowHash } from '../core/workflow_context';
 // 样式随块走（Vite cssCodeSplit → chunks/deconstruct_panel-<hash>.css，随面板懒加载）
 import './deconstruct_panel.css';
 
@@ -316,9 +317,46 @@ const SOURCE_KINDS: Array<{ id: 'bookengine' | 'local'; label: string }> = [
   { id: 'local', label: '本地书架' },
 ];
 
+/** 拆书面板预填参数（从 #books 详情或 #material 整书卡带入）。 */
+export interface DeconstructPrefill {
+  sourceKind?: 'bookengine' | 'local';
+  sourceUrl?: string;
+  bookUrl?: string;
+  localBookId?: string;
+  label?: string;
+  autoPlan?: boolean;
+}
+
+export interface DeconstructMountOptions {
+  prefill?: DeconstructPrefill;
+}
+
+export function extractDeconstructPrefillFromHash(hash?: string): DeconstructPrefill | undefined {
+  const ctx = parseWorkflowHash(hash);
+  if (ctx.localBookId) {
+    return { sourceKind: 'local', localBookId: ctx.localBookId, label: ctx.name || ctx.title };
+  }
+  if (ctx.sourceUrl || ctx.bookUrl) {
+    return {
+      sourceKind: 'bookengine',
+      sourceUrl: ctx.sourceUrl || '',
+      bookUrl: ctx.bookUrl || '',
+      label: ctx.name || ctx.title,
+    };
+  }
+  return undefined;
+}
+
 /** 挂载五段面板到 `#books` 内的 `#bk-deconstruct`。宿主非空且为空容器时自绘。 */
-export function mountDeconstructPanel(host: HTMLElement | null): DeconstructPanelHandle {
+export function mountDeconstructPanel(
+  host: HTMLElement | null,
+  opts?: DeconstructMountOptions,
+): DeconstructPanelHandle {
   if (!host) return { refresh: () => {}, destroy: () => {} };
+
+  const prefill = opts?.prefill ?? extractDeconstructPrefillFromHash();
+  const initialKind: 'bookengine' | 'local' =
+    prefill?.sourceKind ?? (prefill?.localBookId ? 'local' : 'bookengine');
 
   const state: {
     sourceKind: 'bookengine' | 'local';
@@ -330,15 +368,21 @@ export function mountDeconstructPanel(host: HTMLElement | null): DeconstructPane
     detail: RunDetail | null;
     dropped: Set<string>;
   } = {
-    sourceKind: 'bookengine',
-    sourceUrl: '',
-    bookUrl: '',
-    bookId: '',
+    sourceKind: initialKind,
+    sourceUrl: prefill?.sourceUrl ?? '',
+    bookUrl: prefill?.bookUrl ?? '',
+    bookId: prefill?.localBookId ?? '',
     plan: null,
     runId: '',
     detail: null,
     dropped: new Set<string>(),
   };
+  let pendingAutoPlan = Boolean(
+    prefill &&
+      prefill.autoPlan !== false &&
+      ((initialKind === 'bookengine' && state.sourceUrl && state.bookUrl) ||
+        (initialKind === 'local' && state.bookId)),
+  );
 
   let phaseUnsub: (() => void) | null = null;
   let disposed = false;
@@ -439,8 +483,17 @@ export function mountDeconstructPanel(host: HTMLElement | null): DeconstructPane
             '<div class="action-row"><button class="btn btn-primary" id="dc-plan-btn" type="button">生成零费用计划</button></div>';
           const sel = q<HTMLSelectElement>('#dc-book-sel');
           if (sel) {
-            state.bookId = sel.value;
+            if (state.bookId && books.some((b) => b.id === state.bookId)) {
+              sel.value = state.bookId;
+            } else {
+              state.bookId = sel.value;
+            }
             sel.addEventListener('change', () => (state.bookId = sel.value));
+          }
+          q('#dc-plan-btn')?.addEventListener('click', makePlan);
+          if (pendingAutoPlan && state.bookId) {
+            pendingAutoPlan = false;
+            makePlan();
           }
         })
         .catch((err) => {
@@ -451,6 +504,10 @@ export function mountDeconstructPanel(host: HTMLElement | null): DeconstructPane
       return;
     }
     q('#dc-plan-btn')?.addEventListener('click', makePlan);
+    if (pendingAutoPlan && state.sourceUrl && state.bookUrl) {
+      pendingAutoPlan = false;
+      makePlan();
+    }
   }
 
   function showPlan(plan: PlanResult): void {
@@ -637,6 +694,14 @@ export function mountDeconstructPanel(host: HTMLElement | null): DeconstructPane
       showToast(`模板已保存：${name}`, 'ok');
       state.dropped = new Set<string>();
       await refreshTemplates();
+      if (saveBody) {
+        const nextHash = buildWorkflowHash('book', { from: 'deconstruct', template: name });
+        const cta = document.createElement('div');
+        cta.className = 'action-row';
+        cta.style.marginTop = '8px';
+        cta.innerHTML = `<a class="btn btn-primary" href="${escHtml(nextHash)}">📖 用模板「${escHtml(name)}」写书稿 →</a>`;
+        saveBody.appendChild(cta);
+      }
     } catch (err) {
       if (!isAbortError(err)) showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {

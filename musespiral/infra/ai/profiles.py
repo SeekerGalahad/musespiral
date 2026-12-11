@@ -23,10 +23,13 @@ set_route 抛出它，client 又须从本模块 import load_ai_config，放在 c
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from ... import config
+from ..storage.filesystem import atomic_write_bytes
 
 _AI_FILE = "ai.json"
 
@@ -207,6 +210,35 @@ TASKS: tuple[str, ...] = (
     # 方言守门——两个服务文件本批登记 DIALECT_SCAN_FILES / F79 per_task 预算）。
     "fiction_storyboard",
     "fiction_speaker",
+    # ── 百万级长篇拆书实验室（混合算力四级漏斗，2026-12-07）：40 键 → 43 键 ──
+    # 三键均为 chat 键（走 gateway.chat_policed），自动继承 ai.json 按任务路由、
+    # prompts.d/<task>.txt 覆盖级联、ai check 逐任务探测、F45 方言守门与 F79 预算治理：
+    #   fiction_deconstruct_map    Stage 1 单章客观事实卡抽取（建议路由至本地小模型档案）
+    #   fiction_deconstruct_arc    Stage 2 RAPTOR 单元聚合（建议路由至本地小模型档案）
+    #   fiction_deconstruct_reduce Stage 3 跨章结构逆向与节拍合成（建议路由至云端主模型档案）
+    "fiction_deconstruct_map",
+    "fiction_deconstruct_arc",
+    "fiction_deconstruct_reduce",
+    # ── Wave D-1 M0（2026-12-10）：43 键 → 45 键 ──
+    # voice_distill 补齐 services/voice_service.py 已引用但从未入表的键；
+    # attribution_brief 供后续归因简报。两键都是 chat 键，本刀只注册，不建路由。
+    "voice_distill",
+    "attribution_brief",
+    # ── 拆书与素材架构补强 P1-2（2026-12-11）：45 键 → 46 键 ──
+    # material_enrich=素材本地空闲预加工（服务面=services/materials/
+    # enrich_service.py，走 chat_policed(cache=True)；产物只落候选 sidecar，
+    # 绝不写 materials.jsonl）。chat 键，扩键即自动继承任务面全套机制
+    # （routing / prompts.d 覆盖 / ai check / F45 方言守门——服务文件已在
+    # DIALECT_SCAN_FILES / F79 per_task 预算）。
+    "material_enrich",
+    # ── 素材架构 P2-2（2026-12-11）：46 键 → 47 键 ──
+    # evidence_extract=多源证据对比矩阵的单素材抽取步（提示词模板=
+    # core/agent/plans_builtin.EVIDENCE_EXTRACT_INSTRUCTION，走
+    # gateway.chat_policed(cache=True)；执行体=services/materials/matrix_plan.py
+    # 只组装上下文、不携带任何提示词文本）。chat 键，扩键即自动继承任务面全套
+    # 机制（routing / prompts.d 覆盖 / ai check / F45 方言守门——模板落
+    # core/agent 扫描域 / F79 per_task 预算）。
+    "evidence_extract",
     # G1 评审修正（2026-11-17，组合批评审点 1）：media 生成（image_generate）
     # **不进 TASKS**——media 走 /images/generations 不经 chat()，进 TASKS 会导致
     # ai check 用 chat 端点探测图像任务（check.run_check 逐 TASKS 键发 chat 请求）
@@ -260,8 +292,14 @@ def _read_document() -> dict[str, Any]:
 
 
 def _write_document(doc: dict[str, Any]) -> None:
+    """整文档落盘（§2.3 Q4：tmp + os.replace 原子替换，无半写损坏）。
+
+    复用同层 infra/storage/filesystem.atomic_write_bytes——此前直调
+    ``write_text`` 在进程被杀时会留下半截 ai.json（档案与路由同时失效）。
+    """
     config.home_dir().mkdir(parents=True, exist_ok=True)
-    _ai_path().write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    payload = json.dumps(doc, ensure_ascii=False, indent=2)
+    atomic_write_bytes(_ai_path(), payload.encode("utf-8"))
 
 
 # ---- 档案状态（v2 + v1 兼容） ------------------------------------------
@@ -338,6 +376,34 @@ def ai_configured(task: str | None = None, *, profile: str | None = None) -> boo
     return bool(cfg.get("base_url") and cfg.get("model"))
 
 
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "0.0.0.0"})
+_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+
+
+def is_local_endpoint(cfg: Mapping[str, Any] | None) -> bool:
+    """判断档案 base_url 是否指向本机回环端点（本地免费算力口径，零 urllib 依赖）。"""
+    if not isinstance(cfg, Mapping):
+        return False
+    raw = cfg.get("base_url")
+    if not isinstance(raw, str):
+        return False
+    url = raw.strip()
+    if not url:
+        return False
+    rest = _SCHEME_RE.sub("", url, count=1)
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    if "@" in authority:
+        authority = authority.rsplit("@", 1)[-1]
+    if authority.startswith("["):
+        end = authority.find("]")
+        if end == -1:
+            return False
+        host = authority[1:end]
+    else:
+        host = authority.split(":", 1)[0]
+    return bool(host and host.lower() in _LOCAL_HOSTS)
+
+
 def save_ai_profile(
     name: str, base_url: str, api_key: str, model: str, *, set_default: bool = True
 ) -> None:
@@ -376,6 +442,36 @@ def set_route(task: str, profile: str) -> None:
         if t in TASKS and n in doc["profiles"]
     } | {task: profile}
     _write_document(doc)
+
+
+# 批量路由上限（§2.4 set_routes_batch 请求校验：≤ 100 项）
+ROUTES_BATCH_MAX = 100
+
+
+def set_routes_batch(routes: Mapping[str, str]) -> dict[str, str]:
+    """批量改任务路由（§2.4）：全量校验通过才单次落盘，任一非法整批不动（Q3）；
+    空串 "" 清除该任务覆盖（回退 default）。返回写盘后的完整 routing。
+    """
+    if not isinstance(routes, Mapping) or not routes:
+        raise AIError("routes 必须为非空对象 {task: profile}")
+    if len(routes) > ROUTES_BATCH_MAX:
+        raise AIError(f"routes 超过上限 {ROUTES_BATCH_MAX} 项（实为 {len(routes)}）")
+    doc = _read_document()
+    profiles = doc["profiles"]
+    known = "/".join(sorted(profiles)) or "（空）"
+    for task, name in routes.items():  # 全部校验先做完：任一非法即整批放弃
+        if task not in TASKS:
+            raise AIError(f"未知任务: {task}")
+        if not isinstance(name, str):
+            raise AIError(f"路由目标必须是字符串: {task}")
+        if name and name not in profiles:
+            raise AIError(f"档案不存在: {name}（可用: {known}）")
+    # 与 set_route 同款写侧净化，再叠本次批改（空串项=移除覆盖）
+    base = {t: n for t, n in doc["routing"].items() if t in TASKS and n in profiles}
+    base.update({t: n for t, n in routes.items() if n})
+    doc["routing"] = {t: n for t, n in base.items() if t not in routes or routes[t]}
+    _write_document(doc)
+    return dict(doc["routing"])
 
 
 def _mask_profile(profile: dict[str, Any]) -> dict[str, Any]:

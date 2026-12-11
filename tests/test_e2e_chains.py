@@ -55,6 +55,11 @@ PNG_BYTES = bytes.fromhex(
     "57bfabd40000000049454e44ae426082"
 )
 
+# 最小 MPEG-1 Layer III 帧序列：仅供 TTS 桩写入（不参与真实解码——测试只断「文件已写、
+# 行级合成被调用、缓存命中」，不做音频取证）。**不得**改用 generate_silence_mp3：
+# 那会 require_binary("ffmpeg")，在无 ffmpeg 的 CI 上让桩自身先崩（2026-12-07 判例）。
+_MIN_MP3_FRAMES = (b"\xff\xfb\x10\xc4" + b"\x00" * 100) * 8
+
 # A 角色秘密（账本私有认知：只有持有者本人可知）与 ai:never 字段秘密
 SECRET_FACT = "半块玉佩其实是玄铁令的信物"
 SECRET_FIELD = "林晚在烛下藏了一张旧部名单"
@@ -588,6 +593,170 @@ def _chain1_artifacts(lab: dict[str, Any], base: Path) -> dict[str, Any]:
     }
 
 
+_FUNNEL_MAP_YAML = """```yaml
+summary: 主角在宗门试炼中顶住压迫，借底牌完成反击。
+characters:
+  - 林默
+  - 苏婉
+conflict_type: 压迫挑衅-隐忍反击
+end_hook: 试炼碑浮现异象，引出下一轮危机。
+```"""
+
+_FUNNEL_ARC_YAML = """```yaml
+arc_title: 宗门试炼与阶梯逆袭
+core_conflict: 主角在资源劣势下突破封锁并逆转评价。
+payoff_type: 打脸逆袭
+progression_summary: 从受压起步经多轮试探与升级，在单元顶点反杀强敌。
+key_characters:
+  - 林默
+  - 苏婉
+```"""
+
+_FUNNEL_REDUCE_OUTPUT = """# 百万级长篇结构拆解报告
+
+## 核心套路与节拍配方
+黄金五章立强钩子与赌约，每 15–25 章构成一次完整爽点闭环。
+
+```yaml
+beats:
+  - purpose: hook
+    summary: 开局当众受挫立下强情绪锚点。
+    target_chars: 600
+    goal: 守住底线
+    conflict: 强敌施压
+    outcome: 约定限期对决
+  - purpose: setup
+    summary: 盘点隐藏底牌并进入修炼准备。
+    target_chars: 500
+    goal: 突破当前瓶颈
+    conflict: 时间紧迫
+    outcome: 完成关键铺垫
+  - purpose: escalate
+    summary: 试炼途中连环受阻，风险持续攀升。
+    target_chars: 700
+    goal: 夺取晋级资格
+    conflict: 多方围堵
+    outcome: 险胜晋级
+  - purpose: payoff
+    summary: 决战逆转兑现爽点并抛出新悬念。
+    target_chars: 800
+    goal: 彻底扭转局势
+    conflict: 对手底牌尽出
+    outcome: 完胜收官并开启新卷
+```
+"""
+
+
+def test_chain1_funnel_100_chapters_e2e(studio_session: _Studio, lab: dict[str, Any]) -> None:
+    """链 1 扩展（D-M2）：100 章长篇四级漏斗 E2E——云端 <=2 次、二跑 0 LLM、模板灌新书、零污染。"""
+    import yaml as _yaml
+    from musespiral.core.fiction.beats import sheet_from_yaml
+    from musespiral.services import localbook_service
+
+    llm = lab["llm"]
+    root = lab["root"]
+    llm.output_fns["fiction_deconstruct_map"] = lambda _p: _FUNNEL_MAP_YAML
+    llm.output_fns["fiction_deconstruct_arc"] = lambda _p: _FUNNEL_ARC_YAML
+    llm.output_fns["fiction_deconstruct_reduce"] = lambda _p: _FUNNEL_REDUCE_OUTPUT
+
+    # 旁观书：全程不得触碰
+    _make_book(
+        studio_session, slug="bystander-funnel", title="旁观者",
+        body="旁观书正文一行。\n",
+        cards=[_card("byst_f", "旁观")],
+    )
+    bystander_sha = _dir_sha(root / "bystander-funnel.book")
+
+    # 合成 100 章中文长篇并导入本地书架
+    chapters_text: list[str] = []
+    for i in range(1, 101):
+        spike = "“住手！竟敢伤我同门？！”长剑出鞘，雷鸣炸响！" if i % 7 == 0 else "山间雾气弥漫，众人稳步推进。"
+        chapters_text.append(
+            f"第{i}章 风云第{i}回\n\n"
+            f"第{i}章伊始，林默立于青石台前，目光沉静。{spike}\n\n"
+            f"苏婉轻声道：“此番试炼暗流涌动，须提防暗处之人。”\n\n"
+            f"远方钟声再起，第{i}章末尾的变故究竟指向何方？\n\n"
+        )
+    novel_path = lab["tmp_path"] / "hundred-chapters.txt"
+    novel_path.write_text("\n".join(chapters_text), encoding="utf-8")
+    book = localbook_service.add_book(str(novel_path), rule="cn-chapter")
+
+    # ① plan（mode="funnel", max_chapters=0）：零 LLM
+    before_plan = len(llm.calls)
+    code, planned = studio_session.post(
+        "/api/deconstruct/plan",
+        {"confirm": True, "source": "local", "book_id": book["id"], "mode": "funnel", "max_chapters": 0},
+    )
+    assert code == 200 and planned["ok"] is True, planned
+    assert planned["mode"] == "funnel" and planned["chapters"] == 100
+    assert planned["sampling"]["gold_chapters"] == 5
+    assert planned["sampling"]["raptor_arcs"] >= 4
+    assert len(llm.calls) - before_plan == 0
+
+    # ② run #1：100 章四级漏斗，云端调用 <= 2 次
+    code, sub1 = studio_session.post(
+        "/api/deconstruct/run", {"confirm": True, "run_id": planned["run_id"]}
+    )
+    assert code == 200 and sub1["ok"] is True, sub1
+    job1 = studio_session.wait(sub1["job_id"])
+    assert job1["status"] == "done", job1.get("error")
+    assert llm.count("fiction_deconstruct_reduce") <= 2
+    assert llm.count("fiction_deconstruct_reduce") == 1
+
+    cand_path = root / "_deconstruct" / planned["run_id"] / "beats_candidate.yaml"
+    report_path = root / "_deconstruct" / planned["run_id"] / "report.md"
+    assert cand_path.is_file() and report_path.is_file()
+    cand_sheet = sheet_from_yaml(cand_path.read_text(encoding="utf-8"))
+    assert [i for i in validate_beats(cand_sheet) if i.severity == "error"] == []
+
+    # ③ run #2（同书重跑）：100% 缓存命中，零 LLM 调用
+    before_second = len(llm.calls)
+    code, planned2 = studio_session.post(
+        "/api/deconstruct/plan",
+        {"confirm": True, "source": "local", "book_id": book["id"], "mode": "funnel", "max_chapters": 0},
+    )
+    assert code == 200 and planned2["ok"] is True
+    code, sub2 = studio_session.post(
+        "/api/deconstruct/run", {"confirm": True, "run_id": planned2["run_id"]}
+    )
+    assert code == 200 and sub2["ok"] is True
+    job2 = studio_session.wait(sub2["job_id"])
+    assert job2["status"] == "done", job2.get("error")
+    assert len(llm.calls) == before_second, "第二次运行应 100% 命中缓存（0 LLM 调用）"
+    assert job2["result"]["calls"] == 0
+
+    # ④ template/save 消费 beats_candidate.yaml → 灌入新书
+    code, saved = studio_session.post(
+        "/api/deconstruct/template/save",
+        {"confirm": True, "run_id": planned["run_id"], "name": "funnel-100-tpl"},
+    )
+    assert code == 200 and saved["ok"] is True, saved
+    tpl_path = root / "_deconstruct" / "templates" / "funnel-100-tpl.yaml"
+    assert tpl_path.is_file()
+
+    code, out = studio_session.post("/api/book/create", {"confirm": True, "slug": "funnelbook", "title": "漏斗新书"})
+    assert code == 200 and out["ok"] is True, out
+    code, out = studio_session.post(
+        "/api/book/node/create",
+        {"confirm": True, "slug": "funnelbook", "kind": "chapter", "title": "第一章", "status": "drafting"},
+    )
+    new_node = out["node_id"]
+    sheet_dict = _yaml.safe_load(tpl_path.read_text(encoding="utf-8"))
+    sheet_dict["chapter"] = new_node
+    code, out = studio_session.post(
+        "/api/book/beats/save", {"confirm": True, "slug": "funnelbook", "node_id": new_node, "sheet": sheet_dict}
+    )
+    assert code == 200 and out["ok"] is True, out
+    code, beats = studio_session.get(f"/api/book/beats?slug=funnelbook&node={new_node}")
+    assert code == 200 and beats["sheet"] is not None
+    assert [i for i in beats["issues"] if i["severity"] == "error"] == []
+
+    # ⑤ 零污染：旁观书目录 sha 全程不变，拆书产物不在任何书目录内
+    assert _dir_sha(root / "bystander-funnel.book") == bystander_sha
+    assert (root / "_deconstruct" / "books" / planned["book_hash"]).is_dir()
+    assert not (root / "bystander-funnel.book" / "_deconstruct").exists()
+
+
 # ── 链 2：POV 防火墙（核心断言） ─────────────────────────────────────────
 
 
@@ -719,8 +888,13 @@ def test_chain2_writing_loop_to_derivatives(studio_session: _Studio, lab: dict[s
     tts_calls: list[str] = []
 
     def _tts_stub(text: str, *, voice: str, rate: str, pitch: str, volume: str, out_path: Path):
+        # 零外部工具：直接写一段 MPEG-1 Layer III 帧同步字节（0.2s @32kbps 的最小合法帧序列）。
+        # **不得**调 video_encode.generate_silence_mp3——那会 require_binary("ffmpeg")，
+        # 在 CI（ubuntu，无 ffmpeg）上让桩自身先崩，异常溢出成 job failed 且无 result
+        # （2026-12-07 CI 判例：本地 mac 有 ffmpeg 永远发现不了）。
         tts_calls.append(text)
-        video_encode.generate_silence_mp3(0.2, out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(_MIN_MP3_FRAMES)
         return {"duration_s": 0.2}
 
     monkeypatch.setattr(audiobook_service, "_default_synth", _tts_stub)

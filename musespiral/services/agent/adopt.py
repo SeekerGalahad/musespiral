@@ -25,8 +25,9 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from ...core.agent.interp import STATUS_DONE
-from ...core.agent.plans_builtin import PLAN_SYNTHESIS
+from ...core.agent.plans_builtin import PLAN_EVIDENCE_MATRIX, PLAN_SYNTHESIS
 from ...core.composition import blocks_from_markdown
+from ...core.materials import evidence_matrix as matrix_core
 from ...core.materials import model
 from ...core.materials.confidence import parse_ai_confidence  # N-4 综合稿末行自评
 from .. import materials_service
@@ -39,6 +40,9 @@ SYNTHESIS_OP = "synthesize"
 SYNTHESIS_URI_SCHEME = "synthesis"
 # adopt material 时的 origin.source_id（综合稿的信息源标记）
 SYNTHESIS_SOURCE_ID = "synthesis"
+# 证据矩阵采纳的 origin.source_id / uri 前缀（P2-2 §2.4）
+EVIDENCE_MATRIX_SOURCE_ID = "evidence_matrix"
+EVIDENCE_MATRIX_URI_SCHEME = "evidence_matrix"
 
 
 def _require_done_synthesis(run_id: str) -> dict[str, Any]:
@@ -55,12 +59,29 @@ def _require_done_synthesis(run_id: str) -> dict[str, Any]:
             f"run 状态为 {meta.get('status')!r}，不可采纳（仅 done 可采纳；"
             f"running/failed/budget_stopped 的部分产物不落库）"
         )
-    if meta.get("plan") != PLAN_SYNTHESIS:
+    if meta.get("plan") not in (PLAN_SYNTHESIS, PLAN_EVIDENCE_MATRIX):
         raise AgentServiceError(
-            f"计划 {meta.get('plan')!r} 无采纳面（仅 {PLAN_SYNTHESIS} 可采纳；"
-            f"tag_batch 的标签走 triage 窄门）"
+            f"计划 {meta.get('plan')!r} 无采纳面（仅 {PLAN_SYNTHESIS}/{PLAN_EVIDENCE_MATRIX} "
+            f"可采纳；tag_batch 的标签走 triage 窄门）"
         )
     return meta
+
+
+def _evidence_matrix(meta: dict[str, Any]) -> dict[str, Any]:
+    """证据矩阵 run → matrix 对象（read_run 已附 meta["matrix"]）；rows_ok==0 拒采纳。"""
+    matrix = meta.get("matrix")
+    if not isinstance(matrix, dict):
+        raise AgentServiceError("run 存证中找不到矩阵（matrix.json 缺失或被手改）")
+    if int((matrix.get("stats") or {}).get("rows_ok") or 0) < 1:
+        raise AgentServiceError("矩阵全部素材解析失败（rows_ok=0），无可采纳内容")
+    return matrix
+
+
+def _adopt_body(meta: dict[str, Any]) -> str:
+    """采纳正文：证据矩阵 → 渲染 Markdown 矩阵；否则取综合稿末步（§2.4）。"""
+    if meta.get("plan") == PLAN_EVIDENCE_MATRIX:
+        return matrix_core.render_matrix_markdown(_evidence_matrix(meta))
+    return _synthesis_text(meta)
 
 
 def _synthesis_text(meta: dict[str, Any]) -> str:
@@ -136,24 +157,44 @@ def adopt_material(run_id: str, *, title: str | None = None) -> dict[str, Any]:
         剥除后写入；AI 未带该行/值非法 → None——容错不阻断面）；
       - `origin.source_id="synthesis"`、`uri=synthesis://<run_id>/<指纹8>`。
     幂等：同 run 二次采纳 → 同 uri → 同 id → `add_material` 返回既有行零追加。
+
+    证据矩阵（plan=evidence_matrix_v1）走同函数另一支（§2.4）：正文=渲染的
+    Markdown 矩阵；`payload.meta.sub_type="evidence_matrix"` + `matrix_stats`；
+    `triage.confidence = stats.verified_ratio`（核验率）；rows_ok==0 → 拒。
     """
     meta = _require_done_synthesis(run_id)
-    body = _synthesis_text(meta)
-    body, confidence = parse_ai_confidence(body)  # N-4：剥末行自评（无标记原样）
     licenses = _adopt_licenses(meta)
     ids = [str(mid) for mid in (meta.get("inputs") or {}).get("material_ids") or []]
-    digest = hashlib.sha1(body.encode("utf-8")).hexdigest()[:8]
-    payload: dict[str, Any] = {"text": body, "meta": {"material_ids": ids}}
     notes = _snapshot_notes(licenses)
+    is_matrix = meta.get("plan") == PLAN_EVIDENCE_MATRIX
+    if is_matrix:
+        matrix = _evidence_matrix(meta)
+        body = matrix_core.render_matrix_markdown(matrix)
+        confidence: float | None = float((matrix.get("stats") or {}).get("verified_ratio") or 0.0)
+        meta_payload: dict[str, Any] = {
+            "material_ids": ids,
+            "sub_type": "evidence_matrix",
+            "matrix_stats": dict(matrix.get("stats") or {}),
+        }
+        source_id = EVIDENCE_MATRIX_SOURCE_ID
+        uri_scheme = EVIDENCE_MATRIX_URI_SCHEME
+        default_title = f"证据矩阵 · {run_id}"
+    else:
+        body, confidence = parse_ai_confidence(_synthesis_text(meta))  # N-4：剥末行自评
+        meta_payload = {"material_ids": ids}
+        source_id = SYNTHESIS_SOURCE_ID
+        uri_scheme = SYNTHESIS_URI_SCHEME
+        default_title = f"综合 · {run_id}"
+    digest = hashlib.sha1(body.encode("utf-8")).hexdigest()[:8]
     if notes:
-        payload["meta"]["license_note"] = notes
+        meta_payload["license_note"] = notes
     row = model.make_material(
         mtype="derived",
-        source_id=SYNTHESIS_SOURCE_ID,
-        uri=f"{SYNTHESIS_URI_SCHEME}://{run_id}/{digest}",
-        title=(title.strip() if isinstance(title, str) and title.strip() else f"综合 · {run_id}"),
+        source_id=source_id,
+        uri=f"{uri_scheme}://{run_id}/{digest}",
+        title=(title.strip() if isinstance(title, str) and title.strip() else default_title),
         license=strictest_license(licenses),
-        payload=payload,
+        payload={"text": body, "meta": meta_payload},
         provenance={
             "chain": [{"from_id": mid, "op": SYNTHESIS_OP} for mid in ids],
             "derived_from": [],
@@ -185,9 +226,10 @@ def adopt_compose(run_id: str, *, root: str | Path | None = None) -> dict[str, A
     from .. import compose_service
 
     meta = _require_done_synthesis(run_id)
-    body = _synthesis_text(meta)
-    slug = _compose_slug(run_id)
-    title = f"综合 · {run_id}"
+    body = _adopt_body(meta)
+    is_matrix = meta.get("plan") == PLAN_EVIDENCE_MATRIX
+    slug = f"evidence-matrix-{run_id}" if is_matrix else _compose_slug(run_id)
+    title = f"{'证据矩阵' if is_matrix else '综合'} · {run_id}"
     try:
         directory = compose_service.new_session(slug, title, root=root)
     except compose_service.ComposeError as exc:

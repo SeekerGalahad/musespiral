@@ -170,7 +170,13 @@ def _synth_one_line(
         else:
             from ...infra.video_encode import concat_audio_mp3
 
-            concat_audio_mp3(piece_files, cache_mp3)
+            try:
+                concat_audio_mp3(piece_files, cache_mp3)
+            except MissingToolError as exc:
+                # 分段合成产出的 p*.mp3 仍在 tmp_dir；缺 ffmpeg 无法拼接——上抛可读原因，
+                # 由 render 层转成带 MISSING_TOOL 的终态（2026-12-07 CI ubuntu 复现的真缺陷：
+                # 此处曾直接漏出 MissingToolError，job 落 failed 却没有 result 与 error_code）。
+                raise AudiobookError(f"缺 ffmpeg，无法拼接分段音频: {exc}") from exc
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
     if duration <= 0:
@@ -276,6 +282,22 @@ def render_audiobook_now(
         except _RateLimited as exc:
             _write_manifest(fs, manifest, done_lines, total_lines or len(rows))
             raise JobPaused(str(exc), result={"slug": slug, "rate_limited": True, **exc.result})
+        except AudiobookError as exc:
+            # 合成阶段就撞上缺工具（如单行多段拼接需要 ffmpeg）：转成带 MISSING_TOOL
+            # 的可读终态，而不是让裸异常落 failed 且无 result（2026-12-07 判例）。
+            msg = str(exc)
+            if "ffmpeg" in msg or "ffprobe" in msg:
+                _write_manifest(fs, manifest, done_lines, total_lines or len(rows))
+                raise JobFailure(
+                    msg,
+                    result={
+                        "slug": slug,
+                        "error_code": "MISSING_TOOL",
+                        "hint": "安装 ffmpeg 后可继续（行级 MP3 缓存已保留，重跑命中缓存零重合成）",
+                        "synthesized_lines": synthesized_lines,
+                    },
+                ) from None
+            raise
         synthesized_lines += n_synth
         total_lines += len(rows)
         done_lines += len(rows)

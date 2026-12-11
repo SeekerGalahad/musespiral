@@ -28,6 +28,11 @@ from .book_actions import (  # Tier C C0 书稿树域（契约 §3.29）：四�
     _book_snapshots_payload,
     _books_payload,
 )
+from .capture_actions import (  # Wave E E-S2（2026-12-10）：捕获窄门三读面
+    config_payload as _capture_config_payload,
+    ping_payload as _capture_ping_payload,
+    recent_payload as _capture_recent_payload,
+)
 from .fiction_actions import (  # Tier C C2/C3/C4 小说能力包（契约 §3.30）：六读面
     beats_payload as _beats_payload,
     codex_payload as _codex_payload,
@@ -50,10 +55,18 @@ from .booksource_actions import (  # R0 书源功能（契约 §3.9）：四读�
 from .deconstruct_actions import (  # 拆书实验室（2026-12-06，契约 §3.32）：一读面
     deconstruct_payload as _deconstruct_payload,
 )
+from .enrich_actions import enrich_batch_payload as _materials_enrich_payload  # P1-2：预加工候选批量读
+from .highlights_actions import (  # P2-1（素材架构 P2）：文内 Highlight 单素材锚定读面
+    highlights_payload as _materials_highlights_payload,
+)
+from .voice_actions import voice_payload as _voice_payload  # Wave D-1 M1：文风读面
+from .insight_actions import attribution_payload as _attribution_payload  # Wave D-1 M2
+from .backup_actions import backup_status_payload as _backup_status_payload  # Wave D-1 M2
 from .health import _health_payload, _healthz_payload  # W1-B1：+ /api/healthz 五键探针
 from .ingest_actions import _ingest_status_payload  # B 采集扩展：采集面状态（只读）
-from .localbook_actions import (  # B1 本地书籍（2026-11-26，契约 §3.27）：四读面
+from .localbook_actions import (  # B1 本地书籍（2026-11-26，契约 §3.27）：四读面 + TXT 导出流
     _localbook_chapter_payload,
+    _localbook_export_file_response,
     _localbook_info_payload,
     _localbook_list_payload,
     _localbook_toc_payload,
@@ -80,6 +93,7 @@ from .payload import (
     _discover_payload,
     _job_payload,
     _jobs_payload,
+    _material_books_payload,
     _material_collections_payload,
     _material_detail_payload,
     _materials_render_payload,
@@ -108,9 +122,14 @@ from .plugin_actions import (  # PL-3 接驳批（2026-11-20 复核修复）：�
     _plugin_check_payload,
     _plugins_payload,
 )
+from .plugin_actions.recipes_actions import (  # Studio 2.0 Phase 1（§2.1/§2.2）
+    _pipelines_preflight_payload,  # 运行前透明预检（纯读零 LLM 零落盘）
+    _pipelines_recipes_payload,  # 官方配方墙（ready 按插件区实时算）
+)
 from .quality_actions import (  # Wave 4 B5：类型化引用图谱 + 编审批注只读面
     _article_citations_payload,
     _editorial_latest_payload,
+    provenance_payload as _provenance_payload,  # Wave D-1 M1
 )
 from .security import (
     _HTML_CTYPE,
@@ -126,7 +145,10 @@ from .topic_radar_payload import (
 )
 from .tts_actions import _tts_file_response  # G-T5 朗读：MP3 字节流（内嵌 <audio> 播放面）
 from .version_actions import _article_diff_payload  # E-6 §3.7：版本池清单 + 两版 diff（纯读）
-from .video_actions import _video_status_payload  # Wave 5 B6-2：讲解视频状态与分镜读面
+from .video_actions import (  # Wave 5 B6-2：讲解视频状态与分镜读面；B3-S1：轻量包导出流
+    _video_export_response,
+    _video_status_payload,
+)
 from .visual_payload import (  # Phase C F70-F74：/api/visual 族 GET 载荷
     _visual_design_payload,
     _visual_presets_payload,
@@ -216,6 +238,7 @@ _GET_ROUTES = _RouteSet(
             "/api/materials/render",  # 素材查看器批（2026-11-26）：md→HTML 沙箱渲染数据面
             "/api/materials/file",  # 第二十一期 F60：素材文件字节流（三道门；与 /asset 同构不同域）
             "/api/materials/tags",  # 第二十一期 F63：标签频次表（全库现算 count 降序）
+            "/api/materials/books",  # 跨菜单工作流（2026-12-07）：素材库整书折叠聚合投影
             "/api/materials/collections",  # 第二十一期 F62：手工集合清单（GET/POST 双态路径）
             # ARCH-5 新增（2026-11-22 语义基础设施，正典=《musespiral-极限架构
             # 与功能扩展总规划-2026-11-21》§ARCH-5）：统一搜索读面
@@ -262,6 +285,8 @@ _GET_ROUTES = _RouteSet(
             "/api/book/original",
             # 2026-11-24 源中枢重设计批：阅读面板「未入库先读章」（零落盘）
             "/api/book/chapter",
+            # 跨菜单工作流（2026-12-07）：已注册本地书 UTF-8 TXT 下载流（GET 79→81）
+            "/api/book/export/file",
             # Tier C C0 书稿树域（2026-12-04，契约 §3.29，正典=《musespiral-TierC-01-
             # 书稿树与写作台-功能与后端设计-2026-12-04》§0.5/§二）：书架 / 总览 /
             # 节点读面 / 快照清单（纯读）。/api/book 的既有 /api/book/{info,toc,
@@ -333,11 +358,45 @@ _GET_ROUTES = _RouteSet(
             # 与确定性讲解视频状态读面（纯读，article 走 query）。GET 63→65。
             "/api/xhs_deck",
             "/api/video/status",
+            # Wave B-3 B3-S1（2026-12-08，正典=musespiral-WaveB3-视觉多页图卡与媒体工作台-
+            # 详细设计-2026-12-07 §3.4.1）：讲解视频轻量物料包导出流（剪映/Premiere/
+            # DaVinci 通用 ZIP：图卡 PNG + 音频 + SRT + 分镜脚本 + 清单；默认不打包
+            # 成品 MP4）。只读字节流，article/include_mp4 走 query。GET 81→82。
+            "/api/video/export",
             # 拆书实验室（2026-12-06，契约 §3.32，正典=《musespiral-拆书实验室-功能与后端
             # 设计-2026-12-06》§5.1）：拆解 run 列表 + 模板列表（?run= 时回单 run 详情，
             # 纯读零 LLM；拆解产物在 `<root>/_deconstruct/`，不属于任何书目录）。
             # GET 78→79。
             "/api/deconstruct",
+            # Wave D-1 M1（2026-12-10）：文风读面与原创度台账。GET 82→84。
+            "/api/voice",
+            "/api/provenance/report",
+            # Wave D-1 M2（2026-12-10）：归因与 Git 灾备状态。GET 84→86。
+            "/api/insight/attribution",
+            "/api/backup/status",
+            # Studio 2.0 Phase 1（2026-12-10，正典=《musespiral-Studio2.0-Phase1-
+            # 设置重构与流水线心流-详细设计-2026-12-10》§2.1/§2.2）：官方配方墙
+            # （4 条内置配方 + 实时插件就绪度）与运行前透明预检（纯读零 LLM 零
+            # 落盘）。两条精确路由 + POST /api/pipelines 保留 id 拒存
+            # （_RESERVED_PIPE_IDS）防遮蔽 /api/pipelines/<id> 动态段。GET 86→88。
+            "/api/pipelines/recipes",
+            "/api/pipelines/preflight",
+            # 拆书与素材架构补强 P1-2（2026-12-11）：素材预加工候选批量读面
+            # （纯读 sidecar；POST 同路径走 enrich_actions.ROUTES 建 job）。GET 88→89。
+            "/api/materials/enrich",
+            # 素材架构 P2-1（2026-12-11，正典=《musespiral-素材架构P2-Highlight与
+            # 证据矩阵-详细设计-2026-12-10》§1.4）：文内 Highlight 双模式只读面
+            # （?id= 单素材锚定 / ?all=1 跨素材精选；POST 同路径走
+            # highlights_actions.ROUTES 四动作）。GET 89→90（总控累积值）。
+            "/api/materials/highlights",
+            # Wave E 移动端传书（2026-12-11，正典=《musespiral-WaveE-移动端传书与碎片
+            # 捕获-详细设计-2026-12-10》§3.2）：捕获窄门三读面——连通性探针 / 捕获状态
+            # （令牌掩码 + CORS 白名单，**永不回显明文**）/ 最近本地书 + 捕获碎片（纯读，
+            # 不含正文与绝对路径）。/api/capture/config 为 GET/POST 双态（POST 写白名单
+            # 走 actions.capture_actions 四动作面）。GET 90→93（总控累积值）。
+            "/api/capture/ping",
+            "/api/capture/config",
+            "/api/mobile/recent",
             "/asset",  # 预览图片（§15.1 预览所需；仅图片白名单 + root 内）
         }
     ),
@@ -371,6 +430,8 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_xhs_deck_payload(ctx, query))
     if path == "/api/video/status":  # Wave 5 B6-2：确定性讲解视频状态与分镜读面（纯读）
         return 200, _JSON_CTYPE, _json_bytes(_video_status_payload(ctx, query))
+    if path == "/api/video/export":  # Wave B-3 B3-S1：轻量物料包 ZIP 字节流（三道门）
+        return _video_export_response(ctx, query)
     if path == "/api/annotations":
         return 200, _JSON_CTYPE, _json_bytes(_annotations_payload(ctx, query))
     if path == "/api/platforms":
@@ -399,8 +460,21 @@ def _get_response(
         return _material_file_response(ctx, query)
     if path == "/api/materials/tags":
         return 200, _JSON_CTYPE, _json_bytes(_material_tags_payload(ctx))
+    if path == "/api/materials/books":
+        return 200, _JSON_CTYPE, _json_bytes(_material_books_payload(ctx, query))
     if path == "/api/materials/collections":
         return 200, _JSON_CTYPE, _json_bytes(_material_collections_payload(ctx))
+    if path == "/api/materials/enrich":  # P1-2：预加工候选批量读（纯读，ids 走 query）
+        return 200, _JSON_CTYPE, _json_bytes(_materials_enrich_payload(ctx, query))
+    if path == "/api/materials/highlights":  # P2-1：文内 Highlight 双模式只读（纯读）
+        return 200, _JSON_CTYPE, _json_bytes(_materials_highlights_payload(ctx, query))
+    # Wave E 移动端传书（2026-12-11，契约 §3.2 作用域矩阵）：捕获窄门三读面
+    if path == "/api/capture/ping":  # 连通性探针（窄门带 Bearer）
+        return 200, _JSON_CTYPE, _json_bytes(_capture_ping_payload())
+    if path == "/api/capture/config":  # 令牌掩码 + CORS 白名单（仅本机回环）
+        return 200, _JSON_CTYPE, _json_bytes(_capture_config_payload())
+    if path == "/api/mobile/recent":  # 最近本地书 + 捕获碎片（纯读）
+        return 200, _JSON_CTYPE, _json_bytes(_capture_recent_payload(query))
     # P2 素材再加工循环（契约 §3.20）：版本列表 + 同链两版 diff（纯读）
     if path == "/api/materials/iterations":
         return 200, _JSON_CTYPE, _json_bytes(_material_iterations_payload(ctx, query))
@@ -459,6 +533,14 @@ def _get_response(
     # 拆书实验室（契约 §3.32）：run 列表 + 模板列表（?run= 回单 run 详情，纯读）
     if path == "/api/deconstruct":
         return 200, _JSON_CTYPE, _json_bytes(_deconstruct_payload(ctx, query))
+    if path == "/api/voice":
+        return 200, _JSON_CTYPE, _json_bytes(_voice_payload(ctx, query))
+    if path == "/api/provenance/report":
+        return 200, _JSON_CTYPE, _json_bytes(_provenance_payload(ctx, query))
+    if path == "/api/insight/attribution":
+        return 200, _JSON_CTYPE, _json_bytes(_attribution_payload(ctx, query))
+    if path == "/api/backup/status":
+        return 200, _JSON_CTYPE, _json_bytes(_backup_status_payload(ctx, query))
     # R3 书源接驳+R3.5 提炼（契约 §3.10）：三读面
     if path == "/api/book/info":
         return 200, _JSON_CTYPE, _json_bytes(_book_info_payload(ctx, query))
@@ -468,6 +550,8 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_book_original_payload(ctx, query))
     if path == "/api/book/chapter":
         return 200, _JSON_CTYPE, _json_bytes(_book_chapter_payload(ctx, query))
+    if path == "/api/book/export/file":
+        return _localbook_export_file_response(ctx, query)
     # Tier C C0 书稿树域（契约 §3.29）：四读面（书架/总览/节点/快照清单）
     if path == "/api/books":
         return 200, _JSON_CTYPE, _json_bytes(_books_payload(ctx, query))
@@ -522,6 +606,13 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_plugin_check_payload(ctx, plugin_id))
     if path == "/api/pipelines":
         return 200, _JSON_CTYPE, _json_bytes(_pipelines_payload())
+    # Studio 2.0 Phase 1（§2.1/§2.2）：两条精确 GET 必须先于下方
+    # `/api/pipelines/` 动态前缀分支（否则 "recipes"/"preflight" 会被当成
+    # 流水线 id 走进 _pipeline_detail_payload → 404）。
+    if path == "/api/pipelines/recipes":
+        return 200, _JSON_CTYPE, _json_bytes(_pipelines_recipes_payload(ctx))
+    if path == "/api/pipelines/preflight":
+        return 200, _JSON_CTYPE, _json_bytes(_pipelines_preflight_payload(ctx, query))
     # E-4 转写编辑接驳（PL-6 批，契约 §3.19）：runs/<run_id> 下两动态读面
     # ——segments（编辑版优先）/ audio（裁段 wav 字节流，tts 文件流同先例）。
     # 须先于通用 runs/<run_id> 分支；run_id 拒斜杠（白名单正则在载荷侧复检）。

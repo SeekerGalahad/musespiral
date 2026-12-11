@@ -2,6 +2,7 @@
 
 路由映射：
   - GET  /api/video/status        → _video_status_payload（只读状态与分镜清单）
+  - GET  /api/video/export        → _video_export_response（B3-S1：轻量物料包 ZIP 流）
   - POST /api/action/video_render → _action_video_render（异步 job kind=video_render）
   - POST /api/video/attach        → _action_video_attach（同步显式绑定 frontmatter.media）
 """
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from ..core.tts.voice import normalize_rate, validate_voice
 from ..core.video.storyboard import VIDEO_RATIOS
@@ -21,6 +23,8 @@ from .security import (
     _require_str,
     _resolve_file,
 )
+
+_TRUE_STRS: tuple[str, ...] = ("1", "true", "yes", "on")
 
 
 def _first(query: dict[str, list[str]], key: str) -> str:
@@ -67,6 +71,36 @@ def _video_status_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> d
     mp4 = video_service.mp4_path_for(article_path)
     payload["mp4_path"] = _rel(ctx.root, mp4) if mp4.is_file() else None
     return payload
+
+
+def _video_export_response(
+    ctx: _StudioContext, query: dict[str, list[str]]
+) -> tuple[int, str, bytes, tuple[tuple[str, str], ...]]:
+    """GET /api/video/export?article=<rel>&include_mp4=0|1 → 轻量物料包 ZIP 字节流。
+
+    B3-S1 §3.4.2 三道门（与 `localbook_actions._localbook_export_file_response`
+    同款二进制响应路径）：
+      1. 缺 ``article`` → 400（必填查询参数）；
+      2. ``_resolve_file``：绝对路径/越界/符号链接逃逸 → 400，不存在 → 404；
+      3. ``video_service.export_video_bundle_bytes``：未生成视频目录 → 400
+         （``VideoBundleError``，可读中文）。
+    默认 ``include_mp4=0``（不打包成品 MP4，避免百 MB 撑爆内存）。
+    """
+    article_rel = (_first(query, "article") or _first(query, "path") or "").strip()
+    if not article_rel:
+        raise _HttpError(400, "缺少必填查询参数 article")
+    article_path = _resolve_file(ctx.root, article_rel)
+    include_raw = (_first(query, "include_mp4") or "").strip().lower()
+    include_mp4 = include_raw in _TRUE_STRS
+    try:
+        filename, payload = video_service.export_video_bundle_bytes(
+            article_path, include_mp4=include_mp4
+        )
+    except video_service.VideoBundleError as exc:
+        raise _HttpError(400, str(exc)) from None
+    encoded = quote(filename, safe="")
+    disp = f'attachment; filename="video-pack.zip"; filename*=UTF-8\'\'{encoded}'
+    return 200, "application/zip", payload, (("Content-Disposition", disp),)
 
 
 def _action_video_render(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
@@ -149,5 +183,6 @@ def _action_video_attach(ctx: _StudioContext, data: dict[str, Any]) -> dict[str,
 __all__ = [
     "_action_video_attach",
     "_action_video_render",
+    "_video_export_response",
     "_video_status_payload",
 ]

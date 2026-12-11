@@ -1,0 +1,124 @@
+/* Wave E E-S3：桌面端捕获抽屉（capture_drawer.ts 懒 chunk 专属样式）。 */
+.mcap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 560px;
+  font-size: 13px;
+}
+.mcap-card {
+  border: 1px solid var(--line, #2b303c);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--card, #1d2028);
+}
+.mcap-card h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.mcap-status {
+  margin: 0;
+  color: var(--sub, #9aa3b2);
+}
+.mcap-status.mcap-err,
+.mcap-err {
+  color: var(--danger, #e5484d);
+}
+.mcap-hint {
+  margin: 6px 0 0;
+  color: var(--sub, #9aa3b2);
+  font-size: 12px;
+}
+.mcap-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.mcap-input {
+  flex: 1;
+  min-width: 200px;
+  background: var(--bg, #14161c);
+  color: var(--txt, #e6e9ee);
+  border: 1px solid var(--line, #2b303c);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+}
+.mcap-btn {
+  background: var(--card, #1d2028);
+  color: var(--txt, #e6e9ee);
+  border: 1px solid var(--line, #2b303c);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font: 600 12px/1 inherit;
+  cursor: pointer;
+}
+.mcap-btn-primary {
+  background: var(--accent, #5e9eeb);
+  border-color: var(--accent, #5e9eeb);
+  color: #fff;
+}
+.mcap-btn-ghost {
+  border: 0;
+  padding: 2px 8px;
+  color: var(--sub, #9aa3b2);
+}
+.mcap-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.mcap-pair-out .mcap-code {
+  margin: 10px 0 2px;
+  font: 700 26px/1 ui-monospace, Menlo, monospace;
+  letter-spacing: 0.35em;
+  color: var(--accent, #5e9eeb);
+  text-align: center;
+}
+.mcap-pair-out .mcap-url {
+  margin: 4px 0 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.mcap-link {
+  color: var(--accent, #5e9eeb);
+  text-decoration: none;
+  word-break: break-all;
+}
+.mcap-list {
+  list-style: none;
+  margin: 4px 0 8px;
+  padding: 0;
+}
+.mcap-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 0;
+  border-top: 1px solid var(--line, #2b303c);
+  word-break: break-all;
+}
+.mcap-list li:first-child {
+  border-top: 0;
+}
+.mcap-sub {
+  color: var(--sub, #9aa3b2);
+  font-size: 11px;
+  flex: none;
+}
+.mcap-badge {
+  background: var(--accent, #5e9eeb);
+  color: #fff;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1;
+  padding: 4px 8px;
+  margin-left: 8px;
+}
+.mcap-detached {
+  display: contents;
+}

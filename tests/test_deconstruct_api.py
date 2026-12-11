@@ -598,3 +598,334 @@ def test_routes_are_registered_and_served(monkeypatch: pytest.MonkeyPatch, tmp_p
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+# ── 四级混合算力漏斗（D-M1 / D-M2）──────────────────────────────────────────
+
+_MAP_CARD_YAML = """```yaml
+summary: 主角在宗门广场迎战强敌并借秘宝逆转局势。
+characters:
+  - 林默
+  - 苏婉
+conflict_type: 压迫挑衅-隐忍反击
+end_hook: 秘宝深处传出低语，指向后山禁地危机。
+```"""
+
+_ARC_CARD_YAML = """```yaml
+arc_title: 退婚立约与宗门初试
+core_conflict: 主角以弱势身份破除家族与外门双重打压。
+payoff_type: 打脸逆袭
+progression_summary: 主角自受辱起步，借机缘稳步突破，在单元高潮反杀对手赢得资格。
+key_characters:
+  - 林默
+  - 苏婉
+```"""
+
+_REDUCE_REPORT_AND_BEATS = """# 全书结构拆解报告
+
+## 开篇钩子与单元节奏
+开篇五章连续抛出身份压迫与底牌反转，每 15–25 章完成一次阶梯式爽点兑现。
+
+```yaml
+beats:
+  - purpose: hook
+    summary: 危机降临与当众受辱，迅速建立读者情绪锚点。
+    target_chars: 600
+    goal: 保住底线并寻找破局机会
+    conflict: 对手携势压迫
+    outcome: 立下期限赌约
+  - purpose: setup
+    summary: 主角盘点隐藏资源与成长路径。
+    target_chars: 500
+    goal: 激活底牌并完成初步修炼
+    conflict: 资源匮乏且时间紧迫
+    outcome: 掌握第一阶段关键能力
+  - purpose: escalate
+    summary: 外门试炼遭遇连环针对，冲突层层升级。
+    target_chars: 700
+    goal: 晋级核心名额
+    conflict: 裁判偏袒与强敌围堵
+    outcome: 险胜晋级并暴露部分底牌
+  - purpose: payoff
+    summary: 决战逆转击败宿敌，同时抛出更高层级悬念。
+    target_chars: 800
+    goal: 彻底扭转地位
+    conflict: 对手底牌尽出
+    outcome: 当众胜出，引出新地图伏笔
+```
+"""
+
+
+def _make_local_novel(root: Path, n_chapters: int, *, name: str = "long-novel.txt") -> dict[str, Any]:
+    """生成合成多章中文小说并导入本地书架。"""
+    parts: list[str] = []
+    for i in range(1, n_chapters + 1):
+        tension_line = "“住手！你竟敢在此动手？！”剑光炸裂，杀意骤起！" if i % 5 == 0 else "夜风微凉，众人沿着青石路缓缓前行。"
+        parts.append(
+            f"第{i}章 章节标题{i}\n\n"
+            f"第{i}章开场，林默站在宗门石阶前，回想起此前立下的三日之约。{tension_line}\n\n"
+            f"苏婉低声说道：“这一关并不简单，前方已有三位长老布下阵法，切莫大意。”\n\n"
+            f"话音未落，远方钟声长鸣，一场更大的风波正悄然逼近，第{i}章悬念就此埋下？\n\n"
+        )
+    txt = root / name
+    txt.write_text("\n".join(parts), encoding="utf-8")
+    return deconstruct_service.localbook_service.add_book(str(txt), rule="cn-chapter")
+
+
+def test_funnel_plan_returns_sampling_and_cost_plan_zero_llm(
+    ctx: _StudioContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """funnel 计划零 LLM，返回 mode/book_hash/sampling/cost_plan。"""
+    monkeypatch.setattr(deconstruct_service, "_chat", _bomb_chat)
+    monkeypatch.setattr(deconstruct_service, "_chat_stage", _bomb_chat)
+    book = _make_local_novel(ctx.root, 40)
+
+    out = deconstruct_actions._action_deconstruct_plan(
+        ctx, {"confirm": True, "source": "local", "book_id": book["id"], "mode": "funnel"}
+    )
+
+    assert out["ok"] is True
+    assert out["mode"] == "funnel"
+    assert len(out["book_hash"]) == 16
+    assert out["chapters"] == 40 and out["chapters_total"] == 40
+    assert out["sampling"]["gold_chapters"] == 5
+    assert out["sampling"]["peak_chapters"] >= 1
+    assert out["sampling"]["raptor_arcs"] >= 2
+    assert out["cost_plan"]["cloud_calls"] == 1
+    assert out["cost_plan"]["fallback_mode"] == "sample_only"
+
+
+def test_funnel_plan_bookengine_fetches_toc_only(
+    ctx: _StudioContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bookengine 漏斗 plan() 仅拉取 TOC，绝不逐章拉正文。"""
+    from musespiral.infra import engine_select
+
+    real_client = engine_select.get_engine_client()
+
+    class _TocOnlyWrapper:
+        def toc(self, source_url: str, book_url: str) -> dict[str, Any]:
+            return real_client.toc(source_url, book_url)
+
+        def content(self, *_a: Any, **_k: Any) -> dict[str, Any]:
+            raise AssertionError("funnel plan() 不得拉取 bookengine 章节正文")
+
+    monkeypatch.setattr(deconstruct_service, "get_engine_client", lambda: _TocOnlyWrapper())
+    out = _engine_plan(ctx, mode="funnel", max_chapters=0)
+
+    assert out["ok"] is True and out["mode"] == "funnel"
+    assert out["chapters"] == 12 and out["sampling"]["gold_chapters"] == 5
+    assert out["cost_plan"]["cloud_calls"] == 1
+
+
+def test_funnel_auto_mode_routing_and_classic_limit(ctx: _StudioContext) -> None:
+    """auto 模式按章数路由 classic/funnel；显式 classic 保持 30 章上限。"""
+    book = _make_local_novel(ctx.root, 40, name="auto-mode.txt")
+    c_out = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "max_chapters": 10})
+    assert c_out["mode"] == "classic" and c_out["chapters"] == 10
+
+    f_out = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "max_chapters": 35})
+    assert f_out["mode"] == "funnel" and f_out["chapters"] == 35
+
+    f_all = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "max_chapters": 0})
+    assert f_all["mode"] == "funnel" and f_all["chapters"] == 40
+
+    with pytest.raises(deconstruct_service.DeconstructError):
+        deconstruct_service.plan(
+            ctx.root, {"source": "local", "book_id": book["id"], "mode": "classic", "max_chapters": 35}
+        )
+
+
+def test_funnel_run_cache_hit_and_save_template(
+    ctx: _StudioContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """漏斗首跑产出 map/arc/report/beats_candidate；二跑 100% 缓存命中（0 LLM 调用）；模板可保存。"""
+    import yaml as _yaml
+    from musespiral.infra.ai import gateway as gateway_mod
+
+    book = _make_local_novel(ctx.root, 20, name="funnel-cache.txt")
+    llm_calls: list[tuple[str | None, str]] = []
+
+    def _stub(messages: list[dict[str, str]], *, task: str | None = None, **_kw: Any) -> str:
+        prompt = str(messages[0].get("content") or "")
+        llm_calls.append((task, prompt))
+        if task == deconstruct_service.TASK_MAP:
+            return _MAP_CARD_YAML
+        if task == deconstruct_service.TASK_ARC:
+            return _ARC_CARD_YAML
+        if task == deconstruct_service.TASK_REDUCE:
+            return _REDUCE_REPORT_AND_BEATS
+        raise AssertionError(f"意外 task: {task}")
+
+    monkeypatch.setattr(gateway_mod, "_real_chat", _stub)
+
+    # Run 1
+    p1 = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "mode": "funnel"})
+    r1 = deconstruct_service.run_now(ctx.root, p1["run_id"])
+    assert r1["status"] == "ready" and r1["mode"] == "funnel"
+    assert r1["cost_summary"]["cloud_calls"] == 1
+    assert sum(1 for t, _ in llm_calls if t == deconstruct_service.TASK_REDUCE) == 1
+
+    cache_dir = deconstruct_service.deconstruct_root(ctx.root) / "books" / p1["book_hash"]
+    map01 = _yaml.safe_load((cache_dir / "chapters" / "0001.map.yaml").read_text(encoding="utf-8"))
+    assert map01["chapter_index"] == 1 and map01["tier"] == "gold" and map01["degraded"] is False
+    arc01 = _yaml.safe_load((cache_dir / "arcs" / "arc_001.yaml").read_text(encoding="utf-8"))
+    assert arc01["arc_index"] == 1 and arc01["degraded"] is False
+
+    # run_detail 透出 report 与 beats_candidate
+    detail = deconstruct_service.run_detail(ctx.root, p1["run_id"])
+    assert "全书结构拆解报告" in detail["report"]
+    assert len(detail["beats_candidate"]) == 4
+
+    # save_template 缺省消费 beats_candidate.yaml
+    saved = deconstruct_actions._action_deconstruct_template_save(
+        ctx, {"confirm": True, "run_id": p1["run_id"], "name": "funnel-tpl"}
+    )
+    assert saved["ok"] is True and saved["beats"] == 4
+    sheet = sheet_from_yaml(
+        (deconstruct_service.templates_dir(ctx.root) / "funnel-tpl.yaml").read_text(encoding="utf-8")
+    )
+    assert [i for i in validate_beats(sheet) if i.severity == "error"] == []
+
+    # Run 2（同书新 run）：100% 命中磁盘缓存，零 LLM 调用
+    llm_calls.clear()
+    p2 = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "mode": "funnel"})
+    assert p2["cost_plan"]["local_cached_hits"] >= 21  # 20 map + 1 arc
+    r2 = deconstruct_service.run_now(ctx.root, p2["run_id"])
+    assert r2["status"] == "ready"
+    assert llm_calls == []
+    assert r2["calls"] == 0
+    assert r2["cost_summary"]["local_calls"] == 0 and r2["cost_summary"]["cloud_calls"] == 0
+
+
+def test_funnel_bad_map_yaml_retries_and_degrades_gracefully(
+    ctx: _StudioContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """单章 Map 坏 YAML 降温重试 1 次后写入 degraded=True 占位卡，不阻塞其余章。"""
+    import yaml as _yaml
+    from musespiral.infra.ai import gateway as gateway_mod
+
+    book = _make_local_novel(ctx.root, 6, name="bad-map.txt")
+    ch3_attempts = 0
+
+    def _stub(messages: list[dict[str, str]], *, task: str | None = None, **_kw: Any) -> str:
+        nonlocal ch3_attempts
+        prompt = str(messages[0].get("content") or "")
+        if task == deconstruct_service.TASK_MAP:
+            if "第3章" in prompt:
+                ch3_attempts += 1
+                return "完全无法解析的纯文本输出"
+            return _MAP_CARD_YAML
+        if task == deconstruct_service.TASK_ARC:
+            return _ARC_CARD_YAML
+        if task == deconstruct_service.TASK_REDUCE:
+            return _REDUCE_REPORT_AND_BEATS
+        raise AssertionError(task)
+
+    monkeypatch.setattr(gateway_mod, "_real_chat", _stub)
+    planned = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "mode": "funnel"})
+    res = deconstruct_service.run_now(ctx.root, planned["run_id"])
+
+    assert res["status"] == "ready"
+    assert ch3_attempts == 2
+    assert res["cost_summary"]["degraded_chapters"] == 1
+    cache_dir = deconstruct_service.deconstruct_root(ctx.root) / "books" / planned["book_hash"]
+    ch3 = _yaml.safe_load((cache_dir / "chapters" / "0003.map.yaml").read_text(encoding="utf-8"))
+    assert ch3["degraded"] is True and ch3["summary"]
+    ch4 = _yaml.safe_load((cache_dir / "chapters" / "0004.map.yaml").read_text(encoding="utf-8"))
+    assert ch4["degraded"] is False
+
+
+def test_funnel_sample_only_degradation_when_local_unavailable(
+    ctx: _StudioContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """本地小模型端点不可用时自动降级 sample_only，跳过其余本地调用，云端 Reduce 仍正常出稿。"""
+    from musespiral.infra.ai import gateway as gateway_mod
+    from musespiral.infra.ai.profiles import AIError
+
+    book = _make_local_novel(ctx.root, 8, name="offline-local.txt")
+    seen_tasks: list[str | None] = []
+
+    def _stub(messages: list[dict[str, str]], *, task: str | None = None, **_kw: Any) -> str:
+        seen_tasks.append(task)
+        if task == deconstruct_service.TASK_MAP:
+            raise AIError("本地端点连接被拒")
+        if task == deconstruct_service.TASK_REDUCE:
+            return _REDUCE_REPORT_AND_BEATS
+        raise AssertionError(f"降级后不应再调 {task}")
+
+    monkeypatch.setattr(gateway_mod, "_real_chat", _stub)
+    planned = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "mode": "funnel"})
+    res = deconstruct_service.run_now(ctx.root, planned["run_id"])
+
+    assert res["status"] == "ready"
+    assert res["cost_summary"]["sample_only"] is True
+    assert seen_tasks.count(deconstruct_service.TASK_MAP) == 1
+    assert seen_tasks.count(deconstruct_service.TASK_ARC) == 0
+    assert seen_tasks.count(deconstruct_service.TASK_REDUCE) == 1
+    cand = deconstruct_service.deconstruct_root(ctx.root) / planned["run_id"] / "beats_candidate.yaml"
+    sheet = sheet_from_yaml(cand.read_text(encoding="utf-8"))
+    assert [i for i in validate_beats(sheet) if i.severity == "error"] == []
+
+
+def test_funnel_run_writes_map_card_new_fields_and_resegments_arcs(
+    ctx: _StudioContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0-2 服务面：Stage 1 三字段落盘；Stage 1 后按 arc_shifts 重算 arcs 并刷新 manifest。"""
+    import yaml as _yaml
+    from musespiral.infra.ai import gateway as gateway_mod
+
+    shifted_yaml = """```yaml
+summary: 主角踏入新副本，旧势力全数退场。
+characters:
+  - 林默
+conflict_type: 副本切换-新局开启
+end_hook: 新副本深处传来召唤。
+value_shift: 由守城转为开荒探路
+payoff_or_setup: payoff
+arc_shift: true
+```
+"""
+
+    book = _make_local_novel(ctx.root, 40, name="resegment.txt")
+
+    def _stub(messages: list[dict[str, str]], *, task: str | None = None, **_kw: Any) -> str:
+        prompt = str(messages[0].get("content") or "")
+        if task == deconstruct_service.TASK_MAP:
+            # 仅第 20 章产出 arc_shift=true（副本切换点）
+            return shifted_yaml if "第20章" in prompt else _MAP_CARD_YAML
+        if task == deconstruct_service.TASK_ARC:
+            return _ARC_CARD_YAML
+        if task == deconstruct_service.TASK_REDUCE:
+            return _REDUCE_REPORT_AND_BEATS
+        raise AssertionError(f"意外 task: {task}")
+
+    monkeypatch.setattr(gateway_mod, "_real_chat", _stub)
+    planned = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "mode": "funnel"})
+    res = deconstruct_service.run_now(ctx.root, planned["run_id"])
+    assert res["status"] == "ready"
+
+    cache_dir = deconstruct_service.deconstruct_root(ctx.root) / "books" / planned["book_hash"]
+    map20 = _yaml.safe_load((cache_dir / "chapters" / "0020.map.yaml").read_text(encoding="utf-8"))
+    assert map20["value_shift"] == "由守城转为开荒探路"
+    assert map20["payoff_or_setup"] == "payoff"
+    assert map20["arc_shift"] is True
+    map01 = _yaml.safe_load((cache_dir / "chapters" / "0001.map.yaml").read_text(encoding="utf-8"))
+    assert map01["value_shift"] == "" and map01["payoff_or_setup"] == "transition"
+    assert map01["arc_shift"] is False
+
+    # 章节 JSON 的 map_card 同步带三字段
+    ch20 = json.loads(_chapter_files(ctx, planned["run_id"])[19].read_text(encoding="utf-8"))
+    assert ch20["map_card"]["value_shift"] == "由守城转为开荒探路"
+    assert ch20["map_card"]["arc_shift"] is True
+
+    # Stage 1 后重算：首单元应在副本切换点（第 20 章）断开，manifest 计数同步刷新
+    manifest = json.loads(
+        (deconstruct_service.deconstruct_root(ctx.root) / planned["run_id"] / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    arc01 = _yaml.safe_load((cache_dir / "arcs" / "arc_001.yaml").read_text(encoding="utf-8"))
+    assert arc01["end_chapter"] == 20
+    assert manifest["arcs_count"] >= 2
+    assert manifest["sampling"]["raptor_arcs"] == manifest["arcs_count"]

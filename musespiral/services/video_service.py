@@ -50,8 +50,15 @@ from ..core.visual.cards.templates import (
 from ..infra import events as event_bus
 from ..infra import video_encode
 from ..infra.storage.filesystem import atomic_write_bytes, backup_article
+from . import video_bundle_service
 from .materials.upload import register_local_video
 from .publish import tts_service
+# B3-S1 轻量物料包（GET /api/video/export 的服务面）：实现拆在独立模块
+# `video_bundle_service`（单文件 ≤400 行硬红线），此处只做设计文档点名入口的
+# re-export——`video_service.export_video_bundle_bytes` 恒可用。
+VIDEO_BUNDLE_README = video_bundle_service.VIDEO_BUNDLE_README
+VideoBundleError = video_bundle_service.VideoBundleError
+export_video_bundle_bytes = video_bundle_service.export_video_bundle_bytes
 
 # 同文章并发渲染互斥（Q5：同文章已在渲染中 → VideoBusyError，Studio 映射 409 Conflict）
 _ACTIVE_LOCK = threading.Lock()
@@ -735,9 +742,12 @@ def attach_video(
 
 
 __all__ = [
+    "VIDEO_BUNDLE_README",
+    "VideoBundleError",
     "VideoBusyError",
     "VideoServiceError",
     "attach_video",
+    "export_video_bundle_bytes",
     "mp4_path_for",
     "render_video",
     "video_dir_for",

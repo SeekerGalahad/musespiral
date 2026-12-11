@@ -57,6 +57,9 @@ export interface Cm6ShellOptions {
   onSlashAction?: SlashActionHandler;
   onSelectAnnotation?: (ann: EditorialAnnotation) => void;
   hunkCallbacks?: HunkActionCallbacks;
+  /** Q3 光标感知（B1-S2 §3.5.2）：选区落点变化时上报 1 基行号。
+   *  只读回调——回调内**绝不**派发 transaction，故对撤销栈零污染。 */
+  onCursorLineChange?: (line1: number) => void;
 }
 
 export interface Cm6ShellHandle {
@@ -101,6 +104,8 @@ export function createCm6State(
   doc: string,
   opts: Omit<Cm6ShellOptions, 'parent' | 'doc'> = {},
 ): EditorState {
+  // Q3 光标感知：per-state 记录上次上报行号，避免同行动作重复触发（B1-S2 §3.5.2）。
+  let lastCursorLine = -1;
   const extensions: Extension[] = [
     lineNumbers(),
     highlightActiveLine(),
@@ -124,6 +129,15 @@ export function createCm6State(
     ]),
     EditorView.lineWrapping,
     EditorView.updateListener.of((update) => {
+      // 光标感知（B1-S2 §3.5.2）：仅选区变化（selectionSet）且非 IME 组合、行号确实变化时
+      // 上报 1 基行号；本分支只读、零 dispatch，故不污染撤销栈，也不与下方标脏逻辑耦合。
+      if (opts.onCursorLineChange && update.selectionSet && !update.view.composing) {
+        const line1 = update.state.doc.lineAt(update.state.selection.main.head).number;
+        if (line1 !== lastCursorLine) {
+          lastCursorLine = line1;
+          opts.onCursorLineChange(line1);
+        }
+      }
       if (!update.docChanged) return;
       // 04 §4.3 / §八 #5：IME 组合输入期间不标脏、不触发自动保存（组合未提交时的
       // 中间态不该落盘）；compositionend 提交后 CM6 会再发一次 docChanged（composing=false），
@@ -156,6 +170,7 @@ export function mountCm6Shell(opts: Cm6ShellOptions): Cm6ShellHandle {
     onSlashAction: opts.onSlashAction,
     onSelectAnnotation: opts.onSelectAnnotation,
     hunkCallbacks: opts.hunkCallbacks,
+    onCursorLineChange: opts.onCursorLineChange,
   };
 
   const view = new EditorView({

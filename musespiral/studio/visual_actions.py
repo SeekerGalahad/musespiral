@@ -94,7 +94,9 @@ def _action_visual_save(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, 
     """POST /api/visual/save：设计稿落盘 v2（版本池先行 + 原子写）。
 
     B2：background/elements 随稿（图层状态表 {i,z,opacity,locked,visible,
-    blend,dx,dy}——提交期执法，违例 400）。"""
+    blend,dx,dy}——提交期执法，违例 400）。
+    B3-S1：``style_lock`` 可选入参——请求体含该键（含显式 null）即覆盖，
+    缺键则沿用旧锁（避免只改图层/背景时意外清锁）；违例 400 且零落盘。"""
     article_rel = _require_str(data, "article")
     article = _resolve_file(ctx.root, article_rel)
     kind = _require_str(data, "kind")
@@ -111,6 +113,9 @@ def _action_visual_save(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, 
     elements = data.get("elements")
     if elements is not None and not isinstance(elements, list):
         raise _HttpError(400, "elements 必须是数组")
+    style_lock = data.get("style_lock")
+    if style_lock is not None and not isinstance(style_lock, dict):
+        raise _HttpError(400, "style_lock 必须是 JSON 对象或 null")
     try:
         result = visual_service.save_design(
             article, kind=kind, template=template, spec=data.get("spec"),
@@ -118,6 +123,7 @@ def _action_visual_save(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, 
             preset_id=data.get("preset_id"), svg=data.get("svg"),
             theme=data.get("theme") or "lapis",
             background=background, elements=elements,
+            style_lock=style_lock, style_lock_given="style_lock" in data,
         )
     except ValueError as exc:
         raise _HttpError(400, str(exc)) from None

@@ -202,7 +202,8 @@ def build_prompt(session: CompositionSession, *, template: str | None = None) ->
     style_text = style_block(
         _load_habits_for_style(),
         load_style_samples(),
-        voice_directives=load_voice_directives(),
+        # Wave B-2 B2-S1（§3.3.4）：会话绑定的 voice_persona（空串→档案 active_persona）
+        voice_directives=load_voice_directives(session.voice_persona or None),
     )
     values = {
         "style": style_text,

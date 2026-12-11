@@ -106,6 +106,19 @@ class VoiceProfile:
     updated_at: str = ""
 
 
+def list_personas(profile: VoiceProfile) -> list[dict[str, Any]]:
+    """按声明顺序返回全部人设摘要。"""
+    return [
+        {
+            "id": persona.id,
+            "label": persona.label,
+            "tone": persona.tone,
+            "is_active": persona.id == profile.active_persona,
+        }
+        for persona in profile.personas.values()
+    ]
+
+
 def _default_persona(
     persona_id: str = DEFAULT_PERSONA_ID,
     *,

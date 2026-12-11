@@ -29,6 +29,7 @@ from typing import Any
 
 from ..core.content.themes import load_theme
 from ..core.visual import cover
+from ..core.visual.cards import deck as deck_core
 from ..core.visual.canvas import (
     ELEMENT_WHITELIST,
     REGISTRY,
@@ -335,6 +336,9 @@ def load_design(article_path: str | Path) -> dict[str, Any] | None:
     B2 v1→v2 读兼容：v1 老稿（无 version 键）**缺省补默认值**——version=1、
     background=None（模板槽色底）、elements=[]（图层默认态）；v2 稿的
     background/elements 原样透出（elements 经 _check_layers 归一执法）。
+
+    B3-S1：老稿缺 ``style_lock`` 键时读侧补 ``None``（零破坏迁移）；有值时经
+    ``deck_core.normalize_style_lock()`` 归一（违例抛可读 ValueError → 400）。
     """
     path = design_json_path(article_path)
     if not path.exists():
@@ -359,6 +363,8 @@ def load_design(article_path: str | Path) -> dict[str, Any] | None:
     overrides = raw.get("params_overrides")
     if overrides is not None and not isinstance(overrides, dict):
         raise ValueError("设计稿 params_overrides 应为对象或 null")
+    # B3-S1：跨载体视觉锚点读侧执法（缺键/None → None）
+    raw["style_lock"] = deck_core.normalize_style_lock(raw.get("style_lock"))
     # B2：v1 补默认 / v2 执法归一（读侧恒有键——消费端零分叉）
     if "version" not in raw or raw["version"] == 1:
         raw["version"] = 1
@@ -390,6 +396,8 @@ def save_design(
     theme: str = "lapis",
     background: dict[str, Any] | None = None,
     elements: list[dict[str, Any]] | None = None,
+    style_lock: dict[str, Any] | None = None,
+    style_lock_given: bool = True,
 ) -> dict[str, Any]:
     """设计稿落盘（design.json v2 + 可再生 SVG）；版本池先行 + 原子写（§1.1）。
 
@@ -401,13 +409,26 @@ def save_design(
       locked,visible,blend,dx,dy}], params, spec, …}``——background/elements
       提交期执法（Background 校验+模板允许集；_check_layers 归一），缺省存
       None/[]（等价 v1 语义）；读侧 load_design 对 v1 老稿补默认兼容；
+    - B3-S1：``style_lock`` 提交期经 ``normalize_style_lock`` 归一后随稿落盘
+      （违例零落盘；``locked_at`` 缺省由本层补 ``now_iso()``）。``style_lock_given``
+      区分「显式传 None（清除锁定）」与「调用方根本没提该字段（保留旧锁）」——
+      默认 True 维持服务层直调语义（显式传值覆盖），表现层按请求键存在性传值；
     - 返回 {dir, files, updated_at}（dir=绝对路径，调用方自行转 root 相对）。
     """
-    meta, spec, merged, bg_norm, layers = _validate_save_request(
+    meta, spec, merged, bg_norm, layers, lock_norm = _validate_save_request(
         article_path, kind=kind, template=template, spec=spec, params=params,
         params_overrides=params_overrides, preset_id=preset_id,
-        background=background, elements=elements,
+        background=background, elements=elements, style_lock=style_lock,
     )
+    if not style_lock_given and lock_norm is None:
+        # 未提及 style_lock：沿用旧稿（避免「重存设计稿意外清锁」）
+        try:
+            previous = load_design(article_path)
+        except ValueError:
+            previous = None
+        lock_norm = (previous or {}).get("style_lock") if previous else None
+    if lock_norm is not None and not lock_norm.get("locked_at"):
+        lock_norm["locked_at"] = _now_iso()
     svg_text = svg if svg is not None else _build_svg(meta, merged, spec, theme, background=bg_norm)
     if svg is not None:
         verify_svg(svg)
@@ -415,7 +436,7 @@ def save_design(
     return _write_design(
         out_dir, kind=kind, meta=meta, spec=spec, params=merged,
         params_overrides=params_overrides, preset_id=preset_id, svg_text=svg_text,
-        background=bg_norm, elements=layers,
+        background=bg_norm, elements=layers, style_lock=lock_norm,
     )
 
 
@@ -424,9 +445,13 @@ def _validate_save_request(
     params: dict[str, Any] | None, params_overrides: dict[str, Any] | None,
     preset_id: str | None, background: dict[str, Any] | None = None,
     elements: list[dict[str, Any]] | None = None,
-) -> tuple[Any, str, dict[str, Any], dict[str, Any] | None, list[dict[str, Any]]]:
-    """save 的提交期校验（kind/template/spec/kind 匹配 + schema + B2 背景/图层）
-    → (meta, spec, merged, 归一 background, 归一 elements)。"""
+    style_lock: dict[str, Any] | None = None,
+) -> tuple[Any, str, dict[str, Any], dict[str, Any] | None, list[dict[str, Any]],
+           dict[str, Any] | None]:
+    """save 的提交期校验（kind/template/spec/kind 匹配 + schema + B2 背景/图层 +
+    B3 style_lock）→ (meta, spec, merged, 归一 background, 归一 elements, 归一
+    style_lock)。``style_lock`` 违例在此抛 ValueError——**先校验后落盘，零脏写**。
+    """
     resolved_kind = str(kind or "").strip()
     if resolved_kind not in KINDS:
         raise ValueError(f"kind 非法: {kind!r}（可选: {'/'.join(KINDS)}）")
@@ -461,7 +486,9 @@ def _validate_save_request(
     else:
         bg_norm = None
     layers = _check_layers(elements)
-    return meta, resolved_spec, merged, bg_norm, layers
+    # B3-S1：style_lock 提交期执法（色槽白名单 + 素材 id 格式 + 前缀长度）
+    lock_norm = deck_core.normalize_style_lock(style_lock)
+    return meta, resolved_spec, merged, bg_norm, layers, lock_norm
 
 
 def _build_svg(meta: Any, merged: dict[str, Any], spec: str, theme: str,
@@ -477,6 +504,7 @@ def _write_design(
     out_dir: Path, *, kind: str, meta: Any, spec: str, params: dict[str, Any],
     params_overrides: dict[str, Any] | None, preset_id: str | None, svg_text: str,
     background: dict[str, Any] | None = None, elements: list[dict[str, Any]] | None = None,
+    style_lock: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """落盘 design.json（v2）+ SVG：版本池先行 + 原子写（§1.1 / §四 Q4）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -489,6 +517,8 @@ def _write_design(
         # B2 v2 键：背景层 + 图层状态表（v1 语义=background None/elements []）
         "background": background,
         "elements": elements or [],
+        # B3-S1：跨载体视觉锚点（与 deck.json 同构；None=未锁定）
+        "style_lock": style_lock,
     }
     json_path = out_dir / DESIGN_JSON
     if json_path.exists():  # 版本池先行（F43 helper，通用文件可用）

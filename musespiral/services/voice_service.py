@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -50,6 +51,7 @@ from ..infra.ai.prompts import load_override
 from ..infra.storage.filesystem import atomic_write_bytes
 
 VOICE_DISTILL_TASK = "voice_distill"
+VOICE_WRITE_LOCK = threading.RLock()
 _EXCERPT_PER_ARTICLE = 600
 # 书级 style.md 的头部（与 core/style/voice.py 的 _FRONTMATTER_RE 同形）
 _SCOPE_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
@@ -216,16 +218,22 @@ def save_voice_profile(
     home.mkdir(parents=True, exist_ok=True)
     voice_path = home / VOICE_FILE
     backup_path: Path | None = None
+    ts_backup: Path | None = None
 
-    if voice_path.is_file():
-        backup_path = home / f"{VOICE_FILE}.bak"
-        atomic_write_bytes(backup_path, voice_path.read_bytes())
+    with VOICE_WRITE_LOCK:
+        if voice_path.is_file():
+            old_bytes = voice_path.read_bytes()
+            backup_path = home / f"{VOICE_FILE}.bak"
+            atomic_write_bytes(backup_path, old_bytes)
+            ts_backup = home / f"{VOICE_FILE}.bak.{datetime.now().strftime('%Y%m%dT%H%M%S')}"
+            atomic_write_bytes(ts_backup, old_bytes)
 
-    atomic_write_bytes(voice_path, markdown.encode("utf-8"))
+        atomic_write_bytes(voice_path, markdown.encode("utf-8"))
     return {
         "ok": True,
         "path": str(voice_path),
         "backup_path": str(backup_path) if backup_path is not None else None,
+        "timestamped_backup_path": str(ts_backup) if ts_backup is not None else None,
         "profile": profile_to_dict(profile),
         "warnings": list(warnings),
     }

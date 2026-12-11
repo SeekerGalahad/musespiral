@@ -104,6 +104,58 @@ def test_identity_stale_reported_then_refreshed_on_save(root: Path, book: str) -
     assert "title: 第一章" in node_path.read_text(encoding="utf-8")
 
 
+# ── Wave B 缺口 #34：保存正文不得静默擦除身份头里的非身份键扩展 ──────
+
+
+def test_save_node_preserves_identity_head_extras(root: Path, book: str) -> None:
+    """非身份键（如引文溯源的 sources）读→存→读逐字保留；身份键仍由 tree.yaml 权威。"""
+    node_path = root / "demo.book" / "nodes" / "n000002.md"
+    node_path.write_text(
+        "---\nid: n000002\ntitle: 第一章\nparent: n000001\n"
+        "sources:\n  - id: \"a1b2c3d4e5f6\"\n    title: 参考素材\n---\n正文\n",
+        encoding="utf-8",
+    )
+    nv = store.load_node(root, book, "n000002")
+    store.save_node(root, book, "n000002", nv.text + "续\n", nv.sha256)
+    raw = node_path.read_text(encoding="utf-8")
+    # 身份键刷新为权威值；sources 扩展原样留存（结构化 list 不 str 化）
+    assert "title: 第一章" in raw
+    assert "sources:" in raw
+    parsed = store.split_node_text(raw)[0]
+    assert "sources" in parsed  # 头块仍带该键（split 面 str 化仅用于展示）
+    kept = store._node_head_extras(raw)
+    assert kept["sources"][0]["id"] == "a1b2c3d4e5f6"
+    assert store.load_node(root, book, "n000002").identity_stale is False
+
+
+def test_save_node_without_extras_header_is_byte_identical(root: Path, book: str) -> None:
+    """旧节点（头块仅 id/title/parent）读→存→读：头块逐字节不变（零回归）。"""
+    node_path = root / "demo.book" / "nodes" / "n000002.md"
+    nv = store.load_node(root, book, "n000002")
+    header_before = node_path.read_text(encoding="utf-8").split("---\n")[1]
+    store.save_node(root, book, "n000002", nv.text + "续\n", nv.sha256)
+    header_after = node_path.read_text(encoding="utf-8").split("---\n")[1]
+    assert header_before == header_after  # 无扩展键 → 头块逐字节不变
+
+
+def test_apply_node_preserves_identity_head_extras(root: Path, book: str) -> None:
+    """按 hunk 采纳（apply_node）同样保留非身份键扩展（与 save_node 同口径）。"""
+    node_path = root / "demo.book" / "nodes" / "n000002.md"
+    node_path.write_text(
+        "---\nid: n000002\ntitle: 第一章\nparent: n000001\nsources:\n  - id: \"a1b2c3d4e5f6\"\n---\n旧句。\n",
+        encoding="utf-8",
+    )
+    nv = store.load_node(root, book, "n000002")
+    out = store.apply_node(
+        root, book, "n000002",
+        [{"old_start": 0, "old_end": 1, "new_lines": ["新句。"]}],
+        nv.sha256,
+    )
+    assert out["applied"] == 1
+    assert "sources:" in node_path.read_text(encoding="utf-8")
+    assert store._node_head_extras(node_path.read_text(encoding="utf-8"))["sources"][0]["id"] == "a1b2c3d4e5f6"
+
+
 # ── 结构操作链路（next_seq 永不复用 / ops.jsonl / ToC）────────────
 
 

@@ -1,0 +1,162 @@
+/**
+ * B2-S2 `#article` 同屏审改工作台样式（懒加载 chunk，随 column_workbench 块走）。
+ * 只加 `.col-*` 前缀的新类与 `#detail-tabs[data-col-collapsed="1"]` 折叠规则——
+ * 不覆写任何既有选择器（article.css 的 10-Tab / 三栏布局零回归）。
+ */
+
+/* ── 右栏 4 组聚焦条 ─────────────────────────────────────────────── */
+.col-focus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 6px 6px 4px;
+  border-bottom: 1px solid var(--line-1);
+  background: var(--paper-0);
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+}
+.col-focus-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-pill);
+  background: var(--paper-1);
+  color: var(--ink-1);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.col-focus-pill:hover { border-color: var(--vermilion); color: var(--vermilion); }
+.col-focus-pill[aria-selected="true"] {
+  border-color: var(--vermilion);
+  color: var(--vermilion);
+  background: color-mix(in srgb, var(--vermilion) 10%, var(--paper-1));
+}
+.col-focus-pill .badge { padding: 0 5px; }
+.col-focus-more {
+  margin-left: auto;
+  border: 0;
+  background: 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-micro);
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: var(--radius-btn);
+}
+.col-focus-more:hover { background: var(--tint); color: var(--ink-1); }
+
+/* 原 10-Tab 折叠（只隐藏既有按钮；DOM 保留，test_studio_ui 零回归） */
+#detail-tabs[data-col-collapsed="1"] { display: none; }
+
+/* ── 实时 Slop 仪表盘 ───────────────────────────────────────────── */
+.col-slop-pill { cursor: pointer; }
+.col-slop-pill:hover { filter: brightness(1.08); }
+.col-slop-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 8px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-card);
+  background: var(--paper-1);
+  max-height: 220px;
+  overflow: auto;
+}
+.col-slop-hit {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: var(--radius-btn);
+  background: 0 0;
+  padding: 4px 6px;
+  cursor: pointer;
+  font-size: var(--fs-caption);
+  color: var(--ink-1);
+}
+.col-slop-hit:hover { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 8%, transparent); }
+.col-slop-hit b { flex: none; font-family: var(--font-mono); color: var(--amber); }
+.col-slop-hit span { min-width: 0; overflow-wrap: anywhere; }
+
+/* ── Per-Hunk 行内微调 ─────────────────────────────────────────── */
+.col-hunk-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px dashed var(--line-1);
+  background: color-mix(in srgb, var(--jade) 5%, var(--paper-0));
+}
+.col-hunk-ta {
+  width: 100%;
+  font: 12px/18px var(--font-mono);
+  resize: vertical;
+  min-height: 56px;
+}
+.col-hunk-ops { display: flex; gap: 6px; justify-content: flex-end; }
+
+/* ── 左栏引文池 ───────────────────────────────────────────────── */
+.col-cite-bind {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-1);
+}
+.col-cite-head { display: flex; align-items: center; gap: 6px; font-size: var(--fs-caption); }
+.col-cite-grow { flex: 1; }
+.col-cite-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }
+.col-cite-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-btn);
+  background: var(--paper-0);
+  font-size: var(--fs-micro);
+}
+.col-cite-row.is-broken { border-color: var(--amber); }
+.col-cite-id code { font-size: var(--fs-micro); color: var(--vermilion); }
+.col-cite-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.col-cite-row .btn { padding: 1px 6px; font-size: var(--fs-micro); }
+
+/* ── 悬浮引用卡 ───────────────────────────────────────────────── */
+.col-cite-popover {
+  position: fixed;
+  z-index: var(--z-pop);
+  max-width: 340px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-card);
+  background: var(--paper-1);
+  box-shadow: var(--shadow-md);
+  font-size: var(--fs-caption);
+  color: var(--ink-1);
+  pointer-events: auto;
+}
+.col-cite-card.is-broken { border-left: 3px solid var(--amber); padding-left: 8px; }
+.col-cite-card-head { font-size: var(--fs-body); margin-bottom: 4px; }
+.col-cite-card-meta { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: var(--ink-2); font-size: var(--fs-micro); }
+.col-cite-excerpt { margin: 6px 0; color: var(--ink-2); line-height: 1.6; max-height: 7.2em; overflow: hidden; }
+.col-cite-card-foot { display: flex; gap: 10px; flex-wrap: wrap; font-size: var(--fs-micro); }
+.col-cite-link { color: var(--vermilion); text-decoration: none; }
+.col-cite-link:hover { text-decoration: underline; }
+
+@media (max-width: 900px) {
+  .col-focus-bar { position: static; }
+  .col-cite-popover { max-width: 88vw; }
+}

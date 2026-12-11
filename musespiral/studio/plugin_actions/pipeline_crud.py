@@ -29,6 +29,10 @@ from .list_detail import _manifests_by_id, _pipelines_dir
 # 流水线 id 白名单（pgSlug 产物是小写字母数字连字符；拒绝空/穿越/过长）
 _PIPE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
+# 保留 id（Phase 1 §2.1：/api/pipelines/{recipes,preflight} 精确 GET 面 + runs/
+# 动态段命名空间）——保存撞名会遮蔽路由，POST 直接 400 拒存。
+_RESERVED_PIPE_IDS = frozenset({"recipes", "preflight", "runs"})
+
 
 def _action_pipeline_save(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
     """POST /api/pipelines：保存（含静态契约校验——非法顺序 400，不落盘）。
@@ -41,6 +45,10 @@ def _action_pipeline_save(ctx: _StudioContext, data: dict[str, Any]) -> dict[str
     pid = str(data.get("id") or "").strip()
     if not _PIPE_ID_RE.match(pid):
         raise _HttpError(400, f"id 非法（字母数字连字符，≤64 字符）: {pid!r}")
+    if pid in _RESERVED_PIPE_IDS:
+        raise _HttpError(
+            400, f"id 保留（路由命名空间，不可用作流水线 id）: {pid!r}（保留字: recipes/preflight/runs）"
+        )
     name = str(data.get("name") or pid).strip() or pid
     raw_nodes = data.get("nodes")
     if not isinstance(raw_nodes, list) or not raw_nodes:

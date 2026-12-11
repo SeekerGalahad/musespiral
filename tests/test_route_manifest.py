@@ -53,8 +53,11 @@ def test_dual_method_paths_are_known() -> None:
     """
     m = _manifest()
     assert set(m["dual_method_paths"]) == {
+        "/api/capture/config",  # GET=捕获状态（令牌掩码）/ POST=写 CORS 白名单（Wave E E-S2，2026-12-11）
         "/api/discover/star",
         "/api/materials/collections",
+        "/api/materials/enrich",  # GET=候选批量读（纯读） / POST=建预加工 job（P1-2，2026-12-11）
+        "/api/materials/highlights",  # GET=高亮读面（纯读） / POST=四动作合一（P2-1，2026-12-11）
         "/api/pipelines",  # GET=清单 / POST=保存（门首跑实抓的第 4 个）
         "/api/sources",
     }

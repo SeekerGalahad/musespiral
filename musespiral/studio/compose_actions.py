@@ -44,6 +44,8 @@ def _action_compose_new(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, 
 
     `kind?`（E-5 §3.6）：article 缺省 / novel——建会话时直接起小说模式
     （也可建后经 `compose/novel-summary` 的 `action=kind` 切换）。
+    `voice_persona?`（Wave B-2 B2-S1 §3.4.1）：建会话即绑定文风人设
+    （空串=档案 active_persona；也可建后经 novel-summary 的 action=persona 改）。
     """
     slug = _require_str(data, "slug")
     title = data.get("title")
@@ -52,8 +54,16 @@ def _action_compose_new(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, 
     kind = data.get("kind")
     if kind is not None and not isinstance(kind, str):
         raise _HttpError(400, "kind 必须是字符串或 null")
+    persona = data.get("voice_persona")
+    if persona is not None and not isinstance(persona, str):
+        raise _HttpError(400, "voice_persona 必须是字符串或 null")
+    extra: dict[str, Any] = {}
+    if kind:
+        extra["kind"] = kind
+    if persona:
+        extra["voice_persona"] = persona.strip()
     try:
-        d = _service().new_session(slug, title or slug, root=ctx.root, **({"kind": kind} if kind else {}))
+        d = _service().new_session(slug, title or slug, root=ctx.root, **extra)
     except Exception as exc:
         return _error_payload(exc, ctx.root)
     return {"ok": True, "slug": slug, "dir": _rel(ctx.root, d)}
@@ -438,6 +448,7 @@ def _action_compose_novel_summary(ctx: _StudioContext, data: dict[str, Any]) -> 
     | 缺省（无 action 且无 summary） | `{slug}` | **刷新前情提要**：读前 N-1 章 → `chat(task="novel_summary")` → <300 字 → 落 session.json `novel_summary`；末章=当前章不进摘要 |
     | `edit`（或给 `summary`） | `{slug, summary:"…"}` | **用户手改**：不调 AI、不推进已摘要章数；空串=清空（后续 prompt 不再注入） |
     | `kind` | `{slug, kind:"article"\\|"novel"}` | **会话种类切换**（novel 才显示/注入小说上下文） |
+    | `persona` | `{slug, voice_persona:"tech-column"}` | **文风人设切换**（Wave B-2 B2-S1 §3.4.1：免增新路由；空串=回档案 active_persona） |
     | `character_add` | `{slug, id:<素材id>}` | **挂卡**（幂等；素材须 meta.sub_type=character） |
     | `character_remove` | `{slug, id:<素材id>}` | **摘卡**（只解挂载，不删素材） |
     | `character_create` | `{name, role?, appearance?, speech_style?, key_events?, relations?}` | **建卡**（落素材库 sub_type=character；同名同内容 dedup，异内容拒绝）。relations（FEAT-4）= `[{to, relation}]` 人物关系 |
@@ -457,12 +468,12 @@ def _action_compose_novel_summary(ctx: _StudioContext, data: dict[str, Any]) -> 
         raise _HttpError(400, "summary 必须是字符串")
     if action is not None and not isinstance(action, str):
         raise _HttpError(400, "action 必须是字符串")
-    if action not in (None, "refresh", "edit", "kind", "character_add",
+    if action not in (None, "refresh", "edit", "kind", "persona", "character_add",
                       "character_remove", "character_create",
                       "foreshadow_add", "foreshadow_update", "foreshadow_remove"):
         raise _HttpError(
             400,
-            "action 必须是 refresh/edit/kind/character_add/character_remove/"
+            "action 必须是 refresh/edit/kind/persona/character_add/character_remove/"
             "character_create/foreshadow_add/foreshadow_update/foreshadow_remove 之一",
         )
     svc = _service()
@@ -510,6 +521,12 @@ def _action_compose_novel_summary(ctx: _StudioContext, data: dict[str, Any]) -> 
             kind = _require_str(data, "kind")
             return {"ok": True, "action": action,
                     **svc.set_session_kind(slug, kind, root=ctx.root)}
+        if action == "persona":
+            persona = data.get("voice_persona")
+            if not isinstance(persona, str):
+                raise _HttpError(400, "voice_persona 必须是字符串（空串=回档案 active_persona）")
+            return {"ok": True, "action": action,
+                    **svc.set_session_persona(slug, persona, root=ctx.root)}
         if action in ("character_add", "character_remove"):
             material_id = _require_str(data, "id")
             if action == "character_add":

@@ -114,8 +114,9 @@ function wbSearchMaterials(q) {
   getJSON('/api/materials?q=' + encodeURIComponent(q) + '&limit=12').then(function (d) {
     var rows = (d && d.items) || [];
     list.innerHTML = rows.length ? rows.map(function (m) {
-      var t = String(m.title || m.id || '素材');
-      return '<div class="wb-mat-row"><span title="' + esc(t) + '">' + esc(t) + '</span><button class="btn dh-btn" type="button" data-wb-ins="' + esc(t) + '">引用</button></div>';
+      var mid = String(m.material_id || m.id || '').trim();
+      var t = String(m.title || mid || '素材');
+      return '<div class="wb-mat-row"><span title="' + esc(t) + '">' + esc(t) + '</span><button class="btn dh-btn" type="button" data-wb-ins="' + esc(t) + '" data-wb-ins-id="' + esc(mid) + '">引用</button></div>';
     }).join('') : '<p class="action-hint">无匹配素材。</p>';
   }).catch(function () { list.innerHTML = '<p class="action-hint">素材查询失败。</p>'; });
 }
@@ -159,11 +160,30 @@ A.wbInit = function () {
     x = e.target.closest('[data-wb-line]'); if (x) { scrollEditorToLine(+x.getAttribute('data-wb-line')); return; }
     x = e.target.closest('[data-wb-ins]');
     if (x) {
-      var t = '\n> 引用：' + x.getAttribute('data-wb-ins') + '\n';
+      var mid = String(x.getAttribute('data-wb-ins-id') || '').trim();
+      var tok = mid ? ('[@' + mid + ']') : ('\n> 引用：' + x.getAttribute('data-wb-ins') + '\n');
+      var wb = window.__msDist && window.__msDist.workbench;
+      var sh = wb && wb.getShell ? wb.getShell() : null;
       var ed = window.__mdpubEditor, ea = g('edit-area');
-      if (ed && ed.insertText) ed.insertText(t);
-      else if (ea) { ea.value += t; ea.dispatchEvent(new Event('input', { bubbles: true })); }
-      if (typeof toast === 'function') toast('已插入素材引用', 'success');
+      if (sh && sh.insertAtCursor) {
+        sh.insertAtCursor(tok);
+        var v = sh.getValue ? sh.getValue() : '';
+        if (ea && v) ea.value = v;
+        if (ed && ed.cm && v && ed.cm.getValue() !== v) ed.cm.setValue(v);
+        if (typeof state !== 'undefined') state.saveSt = 'dirty';
+        if (typeof updateStatusbar === 'function') updateStatusbar();
+      } else if (ed && ed.cm && ed.cm.replaceSelection) {
+        ed.cm.replaceSelection(tok, 'end');
+      } else if (ed && ed.insertText) {
+        ed.insertText(tok);
+      } else if (ea) {
+        var s0 = ea.selectionStart != null ? ea.selectionStart : ea.value.length;
+        var s1 = ea.selectionEnd != null ? ea.selectionEnd : s0;
+        ea.value = ea.value.slice(0, s0) + tok + ea.value.slice(s1);
+        ea.selectionStart = ea.selectionEnd = s0 + tok.length;
+        ea.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      if (typeof toast === 'function') toast(mid ? ('已插入 ' + tok) : '已插入素材引用', 'success');
     }
   });
   if (g('wb-mat-q')) g('wb-mat-q').addEventListener('input', function () {

@@ -104,6 +104,10 @@ export interface ProposalView {
   status: string;
   created_by?: string;
   conflict?: boolean;
+  /** B1-S1 后端 enrich_proposals 透传（`GET /api/book/patches`）：1 基行号 + 对照预览 + 陈旧原因。 */
+  line_no?: number | null;
+  diff?: { field_label: string; before: string; after: string; op: string };
+  stale_reason?: 'text_changed' | 'state_changed' | null;
 }
 
 export interface PovFinding {
@@ -168,10 +172,11 @@ export function confBadge(p: Pick<ProposalView, 'confidence'>): { label: string;
   return { label: `${high ? '高' : '中'}置信 ${pct}%`, high };
 }
 
-/** 批量采纳白名单：pending、无 conflict、高置信（04 §4.4 批量口径 + 02 §3.3 conflict 默认不勾选）。 */
+/** 批量采纳白名单：pending、无 conflict、未失效、高置信
+ *  （04 §4.4 批量口径 + 02 §3.3 conflict 默认不勾选 + B1-S4 stale 不可采纳）。 */
 export function highConfidenceIds(list: ReadonlyArray<ProposalView>): string[] {
   return list
-    .filter((p) => p.status === 'pending' && !p.conflict && confBadge(p).high)
+    .filter((p) => p.status === 'pending' && !p.conflict && !p.stale_reason && confBadge(p).high)
     .map((p) => p.id);
 }
 
@@ -213,6 +218,14 @@ export function findQuoteLine(docText: string, quote: string): number | null {
   const idx = String(docText ?? '').indexOf(q);
   if (idx < 0) return null;
   return String(docText).slice(0, idx).split('\n').length;
+}
+
+/** B1-S4 卡片摘要：`before → after` 一行（无 diff 时退回提案摘要）。
+ *  中栏三栏抽屉里展示完整对照；卡片只留这一行，避免右栏被长文顶穿。 */
+export function proposalDiffLine(p: ProposalView): string {
+  const d = p.diff;
+  if (!d || (!d.before && !d.after)) return proposalSummary(p);
+  return `${d.before || '(无)'} → ${d.after || '(无)'}`;
 }
 
 /** 九态徽章（02 §4.2）：文案 + 色调（ok 绿 / warn 琥珀 / err 红 / 空 = 中性）。 */
@@ -695,6 +708,8 @@ export interface PanelFaceActions {
   onAdopt: (ids: string[]) => void;
   onDiscard: (ids: string[]) => void;
   onLocate: (p: ProposalView) => void;
+  /** B1-S4：打开三栏对照裁决抽屉（由 book_desk 按点击懒加载 book_patch_drawer）。 */
+  onOpenDrawer?: () => void;
   onFinalize: () => void;
   onRetryFace: (tab: 'codex' | 'hooks' | 'props') => void;
 }
@@ -1024,14 +1039,19 @@ function propsFace(body: HTMLElement, st: PropsFaceState, act: PanelFaceActions)
     grow.appendChild(el('span', { className: 'bk-alert-sub' }, '每条都能点回原句。正文改动后，旧提案自动作废。'));
     alert.appendChild(grow);
     body.appendChild(alert);
+    // B1-S4：主按钮 —— 逐条看 `before → after` 对照并批量裁决（独立懒加载 chunk）
+    const bar = el('div', { className: 'bk-panel-actions' });
+    const open = el('button', { className: 'btn btn-sm btn-primary', type: 'button' }, '打开三栏对照裁决');
+    open.title = '左看原句、中看旧状态→新提案、右看采纳后效果；批量出口只收高置信';
+    open.addEventListener('click', () => act.onOpenDrawer?.());
+    bar.appendChild(open);
     if (high.length > 1) {
-      const bar = el('div', { className: 'bk-panel-actions' });
       const b = el('button', { className: 'btn btn-sm', type: 'button' }, `采纳 ${high.length} 条高置信`);
       b.title = '批量采纳只收高置信；中置信留给你逐条裁决';
       b.addEventListener('click', () => act.onAdopt(high));
       bar.appendChild(b);
-      body.appendChild(bar);
     }
+    body.appendChild(bar);
     for (const p of pending) body.appendChild(proposalCard(p, act));
   } else if (!done.length) {
     const all = st.proposals.length;
@@ -1065,11 +1085,14 @@ function proposalCard(p: ProposalView, act: PanelFaceActions): HTMLElement {
   top.appendChild(el('span', { className: `badge${conf.high ? ' badge-ok' : ''}` }, conf.label));
   top.appendChild(el('span', { className: 'badge' }, kindLabel(p.kind)));
   if (p.status === 'stale') top.appendChild(el('span', { className: 'badge badge-warn' }, '已作废'));
+  else if (p.stale_reason) top.appendChild(el('span', { className: 'badge badge-warn' }, '已失效'));
   if (p.status === 'applied' || p.status === 'superseded') top.appendChild(el('span', { className: 'badge badge-ok' }, '已采纳'));
   if (p.status === 'rejected') top.appendChild(el('span', { className: 'badge' }, '已丢弃'));
   if (p.conflict) top.appendChild(el('span', { className: 'badge badge-err' }, '与当前设定冲突'));
   card.appendChild(top);
   card.appendChild(el('p', { className: 'bk-prop-t' }, proposalSummary(p)));
+  // B1-S4：`before → after` 摘要一行（完整对照在「三栏对照裁决」抽屉）
+  if (p.diff) card.appendChild(el('p', { className: 'bk-prop-diff' }, proposalDiffLine(p)));
   if (p.source && p.source.quote) {
     const quote = el('blockquote', { className: 'bk-prop-q' }, `「${p.source.quote}」`);
     card.appendChild(quote);
@@ -1078,8 +1101,15 @@ function proposalCard(p: ProposalView, act: PanelFaceActions): HTMLElement {
     locate.addEventListener('click', () => act.onLocate(p));
     quote.appendChild(locate);
   }
-  if (p.status === 'stale') {
-    card.appendChild(el('p', { className: 'bk-prop-stale' }, '正文已改，这条已作废。'));
+  // B1-S4：stale 如实给可读原因（正文改 / 设定变），不只一句「已作废」
+  if (p.status === 'stale' || p.stale_reason) {
+    const why =
+      p.status === 'stale'
+        ? '正文已改，这条已作废。'
+        : p.stale_reason === 'state_changed'
+          ? '设定已变：这条的「旧状态」不再成立，不可采纳。'
+          : '正文已改：原句可能已不在正文里，不可采纳。';
+    card.appendChild(el('p', { className: 'bk-prop-stale' }, why));
   } else if (p.status === 'pending') {
     const foot = el('div', { className: 'bk-panel-actions' });
     const adopt = el('button', { className: 'btn btn-sm', type: 'button' }, '采纳');

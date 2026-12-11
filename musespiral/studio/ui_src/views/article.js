@@ -224,7 +224,7 @@ d.loadMultimodalPanel().then(function(m){
 if(state.detailPath!==p)return;
 _edPanelUnsub=m.mountEditorialPanel(h,p,{
 onJumpLine:function(ln){setTab('edit',false);if(window.__mdpubEditor&&window.__mdpubEditor.cm)window.__mdpubEditor.cm.setCursor({line:Math.max(0,ln-1),ch:0});},
-onApplyAnnotation:function(ann){return d.workbench?d.workbench.applyAnnotationSuggestion(ann).then(function(){var sh=d.workbench.getShell();if(sh){EA.value=sh.getValue();renderHl();scheduleLive();updateStatusbar();}}):Promise.resolve();}
+onApplyAnnotation:function(ann){return d.workbench?d.workbench.applyAnnotationSuggestion(ann).then(function(ok){if(!ok)return;var b=d.workbench.lastSyncedBody;if(b){var s=window.__mdpubArtApply&&window.__mdpubArtApply._session;if(s)s.internalWrite=true;try{EA.value=b;if(window.__mdpubEditor&&window.__mdpubEditor.cm)(window.__mdpubEditor.activate?window.__mdpubEditor.activate(EA):window.__mdpubEditor.cm.setValue(b));}finally{if(s)s.internalWrite=false;}state.saveSt='saved';renderHl();scheduleLive();updateStatusbar();}}):Promise.resolve();}
 });
 }).catch(function(e){toast('编审面板加载失败：'+e.message,ER);});
 }
@@ -633,7 +633,7 @@ toast('封面已更新 · '+MG_COVER.mp[0]+'×'+MG_COVER.mp[1],OK,{label:'打开
 VAPI.article={enter:async function(route){
 var path=route.params.get('path')||'';
 var tab=route.params.get('tab')||'edit';
-state.tab=['edit','variants','checks','preview','review','versions','actions'].indexOf(tab)>=0?tab:'edit';
+state.tab=['edit','variants','checks','preview','review','versions','actions','editorial','multimodal'].indexOf(tab)>=0?tab:'edit';
 if(tab==='diff')state.tab='diff';
 if(!path){
 location.hash='#publish';

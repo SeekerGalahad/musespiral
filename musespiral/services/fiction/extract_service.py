@@ -59,6 +59,7 @@ __all__ = [
     "ExtractError",
     "adopt_patch",
     "discard_patch",
+    "enrich_proposals",
     "extract_chapter_now",
     "impact_knowledge",
     "impact_patches",
@@ -546,6 +547,67 @@ def list_patches(
                 continue
             out.append(p)
     out.sort(key=lambda p: (p.node, p.id))
+    return out
+
+
+def enrich_proposals(
+    root: str | Path,
+    slug: str,
+    proposals: list[StateProposal],
+    *,
+    node_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """提案读面增强（纯读）：每条追加 `line_no` / `diff` / `stale_reason`。
+
+    `diff` 用 `build_proposal_diff` 现算对照预览；`line_no` 以来源 `start`
+    偏移定位，失效时退回到正文里 `quote` 的首次出现；`stale_reason` 仅在
+    `status == "pending"` 时实时预判（正文哈希变 → `text_changed`；状态哈希
+    变 → `state_changed`），**只读不写盘**（不改分批的陈旧检查契约）。
+    """
+    from ...core.fiction.surfacing import build_proposal_diff, char_offset_to_line_no
+
+    cards = {c.id: c for c in load_cards(root, slug)}
+    want_state = any(p.status == "pending" for p in proposals)
+    cur_state_hash = state_hash(root, slug) if want_state else ""
+    node_texts: dict[str, str] = {}
+    node_hashes: dict[str, str] = {}
+
+    def _node(nid: str) -> tuple[str, str]:
+        if nid not in node_texts:
+            try:
+                nv = load_node(root, slug, nid)
+                node_texts[nid] = nv.text
+                node_hashes[nid] = nv.sha256
+            except BookNotFoundError:
+                node_texts[nid] = ""
+                node_hashes[nid] = ""
+        return node_texts[nid], node_hashes[nid]
+
+    def _line_no(text: str, p: StateProposal) -> int | None:
+        line = char_offset_to_line_no(text, p.source.start)
+        if line is not None:
+            return line
+        idx = text.find(p.source.quote) if p.source.quote else -1
+        return char_offset_to_line_no(text, idx) if idx >= 0 else None
+
+    def _stale(p: StateProposal) -> str | None:
+        if p.status != "pending":
+            return None
+        text = node_texts.get(p.node, "")
+        if p.source.text_hash and node_hashes.get(p.node, "") != p.source.text_hash:
+            return "text_changed"
+        if p.base_state_hash and p.base_state_hash != cur_state_hash:
+            return "state_changed"
+        return None
+
+    out: list[dict[str, Any]] = []
+    for p in proposals:
+        text, _hash = _node(p.node) if p.node else ("", "")
+        row = p.to_dict()
+        row["line_no"] = _line_no(text, p)
+        row["diff"] = build_proposal_diff(p, cards=cards, cursor=p.cursor)
+        row["stale_reason"] = _stale(p)
+        out.append(row)
     return out
 
 

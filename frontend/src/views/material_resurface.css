@@ -1,0 +1,7 @@
+/* P1-1 写作期主动浮现面板（懒加载 chunk 样式） */
+.resurface-panel { border: 1px solid var(--border, #ddd); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.resurface-head { display: flex; align-items: center; gap: 8px; }
+.resurface-card { border-top: 1px dashed var(--border, #ddd); padding: 6px 0; }
+.resurface-title { font-weight: 600; }
+.resurface-snippet { color: var(--muted, #666); font-size: 12px; margin: 4px 0; }
+.resurface-acts { display: flex; gap: 6px; }

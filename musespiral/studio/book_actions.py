@@ -100,11 +100,45 @@ def _action_book_search(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, 
     return {"ok": True, "job_id": out["job_id"]}
 
 
+def _action_book_export_txt(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/book/export_txt：网络书整本导出 UTF-8 TXT + 可选自动注册本地书架 → job book_export_txt。"""
+    source_url = data.get("sourceUrl")
+    if not isinstance(source_url, str) or not source_url.strip():
+        raise _HttpError(400, "缺少必填字段 sourceUrl（书源地址）")
+    book_url = data.get("bookUrl")
+    if not isinstance(book_url, str) or not book_url.strip():
+        raise _HttpError(400, "缺少必填字段 bookUrl（书籍详情页地址）")
+    book = data.get("book")
+    if not isinstance(book, dict):
+        raise _HttpError(400, "缺少必填字段 book（含 name/author）")
+    chapters = data.get("chapters")
+    if chapters is not None and not isinstance(chapters, list):
+        raise _HttpError(400, "chapters 必须是章节数组或省略")
+    register_local = data.get("register_local", True)
+    if not isinstance(register_local, bool):
+        raise _HttpError(400, "register_local 必须是布尔值")
+    try:
+        out = book_fetch_service.submit_export_txt(
+            _runner(),
+            source_url,
+            book_url,
+            book,
+            chapters,
+            register_local=register_local,
+        )
+    except book_fetch_service.BookFetchError as exc:
+        raise _HttpError(400, str(exc)) from None
+    except BookEngineUnavailable as exc:
+        return _error_payload(exc, ctx.root)
+    return {"ok": True, "job_id": out["job_id"]}
+
+
 def _action_from_chapters(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
     """POST /api/materials/from-chapters：选章入素材库 → job book_fetch。
 
     「入素材库」这一人工动作=决策点（设计 §三裁定）；端点闸即 confirm——
     **提交期零落盘**（preview 零落盘纪律：materials/book_cache 全部由 job 写）。
+    支持可选 ``mode="chapters"|"bundle"``（缺省 ``"chapters"``）。
     """
     source_url = data.get("sourceUrl")
     if not isinstance(source_url, str) or not source_url.strip():
@@ -118,9 +152,14 @@ def _action_from_chapters(ctx: _StudioContext, data: dict[str, Any]) -> dict[str
     chapters = data.get("chapters")
     if not isinstance(chapters, list) or not chapters:
         raise _HttpError(400, "缺少必填字段 chapters（非空章节数组）")
+    mode = data.get("mode")
+    if mode is None:
+        mode = "chapters"
+    if mode not in ("chapters", "bundle"):
+        raise _HttpError(400, "mode 必须是 chapters 或 bundle（缺省 chapters）")
     digest = data.get("digest")
     if digest is None:
-        digest = True  # R3.5 正典 §2.1：AI 提炼 switch 默认开
+        digest = mode != "bundle"  # 分章默认开 AI 提炼；bundle 默认零 LLM
     if not isinstance(digest, bool):
         raise _HttpError(400, "digest 必须是布尔值（AI 提炼开关）")
     try:
@@ -131,6 +170,7 @@ def _action_from_chapters(ctx: _StudioContext, data: dict[str, Any]) -> dict[str
             book,
             chapters,
             digest=digest,
+            mode=mode,
         )
     except book_fetch_service.BookFetchError as exc:
         raise _HttpError(400, str(exc)) from None
@@ -241,6 +281,7 @@ def _book_chapter_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> d
     }
 
 __all__ = [
+    "_action_book_export_txt",
     "_action_book_search",
     "_action_bookengine_demo",
     "_action_from_chapters",
@@ -280,7 +321,8 @@ def _action_bookengine_demo(ctx: _StudioContext, data: dict[str, Any]) -> dict[s
 # （node/save 是无 confirm 的编辑器高频保存——乐观锁就是它的闸门；
 # 其余一律过 _require_confirm，漏传 = 400 零费用）。
 # 错误映射：BookError/TreeOpError → 400 · BookNotFoundError → 404 ·
-# ConflictError（base_sha256 乐观锁）→ 409（00 §3.5 状态口径）。
+# BookExistsError（slug 冲突）与 ConflictError（base_sha256 乐观锁）→ 409
+# （00 §3.5 状态口径 / B1 设计 §3.4）。
 
 
 def _slug_of(data: dict[str, Any]) -> str:
@@ -298,8 +340,12 @@ def _node_id_of(data: dict[str, Any], key: str = "node_id") -> str:
 
 
 def _book_map_error(exc: Exception) -> "_HttpError":
-    """服务层可读异常 → HTTP 语义（400/404/409 三档）。"""
-    if isinstance(exc, ConflictError):
+    """服务层可读异常 → HTTP 语义（400/404/409 三档）。
+
+    409 两类：① slug 冲突（`BookExistsError`，B1 设计 §3.4）；② base_sha256
+    乐观锁过期（`ConflictError`）。两者都**不是**请求形状错，故不复用 400。
+    """
+    if isinstance(exc, (book_store.BookExistsError, ConflictError)):
         return _HttpError(409, str(exc))
     if isinstance(exc, book_store.BookNotFoundError):
         return _HttpError(404, str(exc))
@@ -451,7 +497,13 @@ def _book_snapshots_payload(ctx: _StudioContext, query: dict[str, list[str]]) ->
 
 
 def _action_book_create(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/book/create：新建书稿（可带 template=blank；模板系留后续 Wave）。"""
+    """POST /api/book/create：新建书稿（template=blank 或拆书模板名）。
+
+    `template` 为 None / "blank" 走现役逻辑（只建书目录）；非空模板名时先
+    经 `deconstruct_service.load_template` 校验存在性（404 零副作用）并预校验
+    节拍表（400），再建书 → 建首章（含空场景围栏）→ 灌入节拍表。失败回滚的
+    保障是「校验先于建书」：模板读取/解析/校验全部在 create_book 之前完成。
+    """
     _require_confirm(data)
     slug = _slug_of(data)
     title = data.get("title")
@@ -464,13 +516,54 @@ def _action_book_create(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, 
     if not isinstance(lang, str) or not lang.strip():
         raise _HttpError(400, "lang 必须是非空字符串（缺省 zh）")
     template = data.get("template")
-    if template not in (None, "blank"):
-        raise _HttpError(400, "template 仅支持 blank（其余模板随后续 Wave 提供）")
+    template_name: str | None = None
+    if template is not None and template != "blank":
+        if not isinstance(template, str) or not template.strip():
+            raise _HttpError(400, "template 必须是 blank 或合法模板名")
+        template_name = template.strip()
+    sheet = None
+    if template_name is not None:
+        from ..core.fiction.beats import sheet_from_data, validate_beats
+        from ..services.fiction import deconstruct_service
+
+        try:
+            loaded = deconstruct_service.load_template(ctx.root, template_name)
+        except deconstruct_service.RunNotFoundError as exc:
+            raise _HttpError(404, str(exc)) from None
+        except deconstruct_service.DeconstructError as exc:
+            raise _HttpError(400, str(exc)) from None
+        try:
+            sheet = sheet_from_data(loaded["sheet"])
+        except ValueError as exc:
+            raise _HttpError(400, f"模板节拍表不可用: {exc}") from None
+        errors = [i for i in validate_beats(sheet, hook_exists=frozenset()) if i.severity == "error"]
+        if errors:
+            raise _HttpError(400, "模板节拍表校验未过: " + "; ".join(i.message for i in errors))
     try:
         view = book_store.create_book(ctx.root, slug, title.strip(), kind=kind.strip(), lang=lang.strip())
     except (book_store.BookError, ConflictError) as exc:
         raise _book_map_error(exc) from None
-    return {"ok": True, "slug": view.slug, "title": view.book.get("title")}
+    out: dict[str, Any] = {"ok": True, "slug": view.slug, "title": view.book.get("title")}
+    if sheet is not None and template_name is not None:
+        from ..core.tree import NodeMeta as _NodeMeta
+        from ..services.fiction import beats_service
+
+        node = book_store.create_node(
+            ctx.root, slug, None, _NodeMeta(id="", title="第一章", kind="chapter")
+        )
+        node_id = node["node_id"]
+        fence = "<!-- ms:scene s01 -->\n<!-- /ms:scene -->\n"
+        base = book_store.load_node(ctx.root, slug, node_id).sha256
+        book_store.save_node(ctx.root, slug, node_id, fence, base)
+        bands = beats_service.save_sheet(ctx.root, slug, node_id, sheet)
+        out.update(
+            {
+                "template_applied": template_name,
+                "initial_node_id": node_id,
+                "beats": bands["beats"],
+            }
+        )
+    return out
 
 
 def _action_book_update(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
@@ -519,6 +612,8 @@ def _action_book_import(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, 
 
         try:
             out = import_now(ctx.root, slug, resolved_title, source)
+        except book_store.BookExistsError as exc:
+            raise _HttpError(409, str(exc)) from None
         except BookImportError as exc:
             raise _HttpError(400, str(exc)) from None
         return {"ok": True, **out}
@@ -527,6 +622,8 @@ def _action_book_import(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, 
     payload = {"slug": slug, "title": resolved_title, "source": source_raw}
     try:
         out = submit_import(_runner(), ctx.root, payload)
+    except book_store.BookExistsError as exc:
+        raise _HttpError(409, str(exc)) from None
     except BookImportError as exc:
         raise _HttpError(400, str(exc)) from None
     return {"ok": True, "job_id": out["job_id"]}
@@ -651,8 +748,9 @@ def _action_book_node_delete(ctx: _StudioContext, data: dict[str, Any]) -> dict[
 
 
 def _action_book_node_save(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/book/node/save：保存正文（无 confirm——base_sha256 乐观锁即闸门，
-    不匹配 409 且磁盘未变）。"""
+    """POST /api/book/node/save：保存正文（**通用 POST 闸门**要求 `confirm: true`
+    ——server.py::_require_confirm 对全部 `_ACTION_ROUTES` 强制；`base_sha256` 乐观锁
+    是第二重闸门，不匹配 409 且磁盘未变）。"""
     slug = _slug_of(data)
     node_id = _node_id_of(data)
     text = data.get("text")
@@ -727,8 +825,9 @@ def _action_book_snapshot_restore(ctx: _StudioContext, data: dict[str, Any]) -> 
     return {"ok": True, **out}
 
 
-# POST 动作注册片段（actions.py::_ACTION_ROUTES 合并；11 条，契约 §3.29）
+# POST 动作注册片段（actions.py::_ACTION_ROUTES 合并；11+1 条）
 ROUTES: dict[str, Any] = {
+    "/api/book/export_txt": _action_book_export_txt,
     "/api/book/create": _action_book_create,
     "/api/book/update": _action_book_update,
     "/api/book/import": _action_book_import,
