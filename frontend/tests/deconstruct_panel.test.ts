@@ -13,16 +13,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildPlanPayload,
+  buildStoryBibleRunPayload,
   collectBeats,
   defaultTemplateName,
   hookLabel,
   hooksLine,
   keptBeats,
   overviewRequest,
+  planBudgetWarning,
   planRequest,
   planHeadline,
   purposeLabel,
   saveTemplateRequest,
+  storyBibleRunRequest,
   structureHint,
   templateNameValid,
   tensionPoints,
@@ -170,5 +173,58 @@ describe('网络动作显式 confirm（契约 §1.2 全 POST 必带 confirm）',
     await overviewRequest({ fetchImpl });
     const [url] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(url).toBe('/api/deconstruct?limit=50');
+  });
+});
+
+describe('三模式（classic / funnel / story_bible）与预算预警（R3）', () => {
+  it('buildPlanPayload forwards mode, chapter range and pause_after_resolve only when provided', () => {
+    expect(
+      buildPlanPayload({
+        sourceKind: 'local',
+        bookId: 'bk1',
+        mode: 'story_bible',
+        chapterStart: 5,
+        chapterEnd: 30,
+        pauseAfterResolve: true,
+      }),
+    ).toEqual({
+      confirm: true,
+      source: 'local',
+      book_id: 'bk1',
+      mode: 'story_bible',
+      chapter_start: 5,
+      chapter_end: 30,
+      pause_after_resolve: true,
+    });
+  });
+
+  it('buildStoryBibleRunPayload pins mode=story_bible and preserves confirm', () => {
+    expect(buildStoryBibleRunPayload({ sourceKind: 'local', bookId: 'bk1', maxChapters: 20 })).toMatchObject({
+      confirm: true,
+      source: 'local',
+      book_id: 'bk1',
+      mode: 'story_bible',
+      max_chapters: 20,
+    });
+  });
+
+  it('planBudgetWarning reads direct field or nested cost_plan.budget_warning', () => {
+    expect(planBudgetWarning({ budget_warning: '超出每日上限' })).toBe('超出每日上限');
+    expect(planBudgetWarning({ cost_plan: { budget_warning: '需要 200 次调用' } })).toBe('需要 200 次调用');
+    expect(planBudgetWarning({})).toBe('');
+  });
+
+  it('storyBibleRunRequest posts confirm:true to /api/deconstruct/run with mode=story_bible', async () => {
+    const fetchImpl = mockFetch({ ok: true, job_id: 'j1', book_hash: 'h1' });
+    await storyBibleRunRequest({ sourceKind: 'local', bookId: 'bk1', pauseAfterResolve: true }, { fetchImpl });
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(url).toBe('/api/deconstruct/run');
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      confirm: true,
+      source: 'local',
+      book_id: 'bk1',
+      mode: 'story_bible',
+      pause_after_resolve: true,
+    });
   });
 });

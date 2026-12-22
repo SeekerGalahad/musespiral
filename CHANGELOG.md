@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.4.0] - 2026-12-21
+
+### FavVault 知识总线闭环 · 雷达历史日期与防重锁 · 工程可靠性加固 · MCP 35（v1.4 Wave 1–4，2026-12-21）
+
+设计正典 = `docs/项目方案/musespiral/musespiral-v1.4演进详细设计-FavVault知识总线闭环与雷达深化及工程可靠性加固-2026-12-21.md`。**契约终值五元组**：`CONTRACT_GET_EXACT` 103→**104** / `CONTRACT_POST_EXACT` 180→**181** / `KINDS` **42**（+0）/ `TASKS` **52**（+0）/ MCP 工具 33→**35**（+2）；首屏体积硬门全绿（`core.css ≤ 38,000 B`、`dist/app.js` gzip-9 `≤ 10,000 B`）。
+
+- **Wave 1（F1 FavVault-Nexus 知识总线双向闭环）**：加固 `infra/sources/favvault_nexus.py`（loopback / Tailscale `100.64.0.0/10` 白名单、禁 3xx 重定向、禁系统代理、2 MiB 响应上限、3s 灰灯降级）；`sources.json` 注册面新增 `favvault_nexus` 源类型并拒绝明文 token 落盘；`ingest_service._refresh_favvault_nexus` 防环过滤 `producer=musespiral`；新增 `services/favvault_bridge_service.py` 与 `POST /api/sources/favvault/push`（`confirm: true` 闸门 + `is_sensitive_radar_path` 隔离），`#sources` 接入健康态与一键推送。
+- **Wave 2（F2 雷达历史日期切换 · 并发锁 · 发版脚本加固）**：新增 `GET /api/radar/dates` 与 `radar_bridge_service.list_radar_dates`；`draft_from_radar` 写盘路径加模块级 `_DRAFT_WRITE_LOCK` 并在 LLM 调用路径启用 `timeout=90`；`#home` 雷达卡新增历史日期下拉切换（`AbortController` 取消在途请求防竞态）与卡片级单飞起稿锁；`scripts/release.sh` 新增 `[0/7]` 脏树/构建前预检及双仓 `--from-head` 模式。
+- **Wave 3（F3 工程防腐第 3 轮 ≤ 500L 拆分 + Formal Model 5）**：全仓剩余 6 个超长核心文件全部拆至 `≤ 500L`——后端 `studio/payload.py`（460L）+ `payload_materials.py`（348L）、`services/book/store.py`（91L）+ `store_codec.py`（331L）+ `store_read.py`（219L）+ `store_ops.py`（372L）、`services/search_service.py`（379L）+ `search_index.py`（409L）；前端 `book_beats.ts`（398L）、`deconstruct_panel.ts`（489L）、`book_desk.ts`（500L）及其配套子模块；`tests/formal/test_state_machines.py` 增补 Formal Model 5（`FavVaultNexusBridge` BFS 5 条不变量全覆盖）。
+- **Wave 4（F4 MCP 2.1 + 1.4.0 版本收口）**：新增 `commands/mcp/tools_v14.py`（`list_radar_dates` 只读 + `sync_favvault_sparks` 确认闸与未注册灰灯降级，MCP 33→35）；同步 `pyproject.toml` / `__init__.py` / `docs/openapi.json` / `studio/ui.html` / `CHANGELOG.md` 至 `1.4.0`。
+
+## [1.3.0] - 2026-12-21
+
+### 资讯雷达可视化飞轮 · 写作约束治理 · 播客声线预设 · 工程防腐（v1.3 Wave 1–4，2026-12-21）
+
+设计正典 = `docs/项目方案/musespiral/musespiral-v1.3演进详细设计-雷达可视化飞轮与约束治理及工程防腐-2026-12-21.md`。本版经 Mira 三轮真机与实弹真接口（真实 LLM + 真实 `edge-tts` + 隔离工作区 + 真浏览器截图）验收通过 **GO**（代码基线 `ece8e83e9`，模块树 `7138bde189fd58525f388251d7fa32b251d34e19`）。**契约终值五元组**：`CONTRACT_GET_EXACT` **103** / `CONTRACT_POST_EXACT` **180** / `KINDS` **42** / `TASKS` **52** / MCP 工具 31→**33**；体积与视觉硬门全绿：`core.css` **37,672 B**（≤ 38,000 B）、`app.js` gzip-9 **9,890 B**（≤ 10,000 B）、Playwright 视觉门 **58 checks / 0 fails / 0 warns**、前端 Vitest **687 passed**。
+
+- **Wave 1（`#home` 资讯雷达可视化飞轮）**：新增 `studio/handlers/radar.py`（`GET /api/radar/preview`、`POST /api/radar/import`、`POST /api/radar/draft`），支持 `only_uris` 勾选子集导入与单条/多条一键起稿入 `#article`；`draft_from_radar(use_ai=True)` 贯通真实 LLM 网关 `chat_policed(task="compose", cache=False)`（注入 Style DNA 与启用中写作约束；未配置或失败显式报错，零静默回退模板）；安全红线双锁——HTTP 仅接受 `date` 正则定位默认雷达目录并叠加 `is_sensitive_radar_path()` 隔离敏感归档（拒绝任意 `source` 路径）。首页懒加载 `home_radar_card.ts`（两行标题防截断、HTML 实体还原与去重主标题）。
+- **Wave 2（写作约束生命周期治理 · 播客声线预设 · MCP 33）**：`feedback_loop_service.py` 补 `RLock` 与 `update_constraint` / `delete_constraint`，新增 `POST /api/feedback/constraints/{update,delete}`；`#insight` 首屏直显「写作约束治理」卡片（启用/暂停/删除，明暗双主题可读）。Style DNA 新增 `podcast_defaults`（声线与语速预设），`podcast_service.render_podcast` 与 `studio/podcast_actions.py` 完整透传生效 `style_dna_id` 与 `rate`。MCP 2.0 扩充 `commands/mcp/tools_v13.py`（新增 `draft_from_radar`、`manage_writing_constraint`，31→33 工具，严守默认 dry-run / `confirm=true` / `--read-only` 三闸）。
+- **Wave 3（工程防腐与形式化验证）**：拆分全仓 Top 5 超长文件——`core/fiction/deconstruct.py`（66L + `schema`/`metrics`/`export`）、`services/media_prompt_service.py`（360L + `query`/`versions`/`transfer`）、`services/publish/video_service.py`（432L + `render_backends`/`status`）、`frontend/src/views/material/index.ts`（832L + `list_view`/`batch_actions`）、`frontend/src/views/plugin_run/index.ts`（843L + `preflight_panel`/`verdict_panel`）；`tests/formal/test_state_machines.py` 增补 Formal Model 4 BFS 状态机验证。
+- **Wave 4（版本收口与 v1.0–v1.2 演进汇总）**：统一版本号至 `1.3.0`（`pyproject.toml` / `__init__.py` / `studio/ui.html` / `docs/openapi.json` / `CHANGELOG.md`），合并 v1.0 实弹真模型打磨、v1.1 工程防线、v1.2 资讯雷达 CLI/服务层飞轮与 MCP 2.0（24→31）全部已验收基线。
+
 ## [0.12.0] - 2026-12-11
 
 ### 后 Wave-D1 四轨落地（Studio 2.0 Phase 1 · 拆书与素材 P0+P1 · 素材架构 P2 · Wave E 移动端传书，2026-12-11）

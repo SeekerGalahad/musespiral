@@ -66,6 +66,10 @@ GET_PARAMS = {
     # 拆书与素材架构补强 P1-2（2026-12-11）：候选批量读——ids 逗号分隔可选
     # （缺省空集回空 items，上限 100 个），不入必填表。
     "/api/materials/enrich": [],
+    # SB-M3（2026-12-12，契约 §3.33，正典=《musespiral-百万级长篇逆向设定集详细设计
+    # -2026-12-12》§4.2）：设定集读面——book_hash 必填（16 位 hex 书目指纹）；
+    # section/item_id/sub_type/lens 可选，见表 GET_OPTIONAL_PARAMS。
+    "/api/deconstruct/bible": ["book_hash"],
 }
 # 动作请求体必填参数（规范名优先；alias 列在描述里）
 ACTION_PARAMS = {
@@ -94,6 +98,11 @@ ACTION_PARAMS = {
     # 上限 200,000 字）；bind-sources 必填 article（material_ids 为字符串
     # 数组，非本表只产 string schema 的登记形态，形状见函数 docstring）。
     "/api/article/slop-check": {"required": ["content"], "aliases": {}},
+    # SB-M3（2026-12-12，契约 §3.33）：resolve 的 yaml 与 resume 互为二选一（不可 express 为
+    # 单字段必填），故只登记 book_hash；adopt 只登记 book_hash（items 可选=全采）。
+    "/api/deconstruct/bible/resolve": {"required": ["book_hash"], "aliases": {}},
+    "/api/deconstruct/bible/adopt": {"required": ["book_hash"], "aliases": {}},
+    "/api/deconstruct/bible/import-book": {"required": ["book_hash", "slug"], "aliases": {}},
     "/api/article/bind-sources": {"required": ["article"], "aliases": {}},
 }
 
@@ -105,6 +114,10 @@ GET_OPTIONAL_PARAMS: dict[str, list[tuple[str, str]]] = {
     "/api/insight/attribution": [("days", "integer")],
     # P1-2（2026-12-11）：预加工候选批量读——ids 逗号分隔（上限 100）
     "/api/materials/enrich": [("ids", "string")],
+    # SB-M3（2026-12-12）：设定集读面选段与单卡/预检定位（缺省 overview）
+    "/api/deconstruct/bible": [("section", "string"), ("sub_type", "string"),
+                               ("item_id", "string"), ("lens", "string"),
+                               ("slug", "string"), ("mode", "string"), ("items", "string")],
 }
 
 # 200 响应描述覆盖（默认「OK（JSON 或字节流）」；此处是已核验的业务语义）。
@@ -114,6 +127,7 @@ GET_RESPONSE_DESC: dict[str, str] = {
     "/api/insight/attribution": "发布归因矩阵；样本不足时 sufficient:false",
     "/api/backup/status": "Git 灾备状态与最近 tar 备份",
     "/api/materials/enrich": "预加工候选 sidecar 批量读（{id: 候选}，纯读）",
+    "/api/deconstruct/bible": "设定集读面：section=list|overview|resolution|card|matrix|adopt_diff|book_preview（纯读零 LLM）",
 }
 
 # POST 额外响应（如冲突 409）与非默认 200 语义。
@@ -139,6 +153,9 @@ POST_RESPONSE_DESC: dict[str, str] = {
     "/api/insight/attribution_brief": "建议列表，或 ok:false",
     "/api/materials/compact": "压缩结果（compacted / reason / 行数 / 备份名）",
     "/api/materials/enrich": "job_id（预加工批次）",
+    "/api/deconstruct/bible/resolve": "已保存（saved.backup）与/或续跑 job_id",
+    "/api/deconstruct/bible/adopt": "adopted / collection_id / material_ids",
+    "/api/deconstruct/bible/import-book": "codex / hooks 导入统计与 jump_hash",
 }
 
 # 只声明 required、不展开 properties 的 POST（Wave D-1 M1/M2 手工入册时的形态；

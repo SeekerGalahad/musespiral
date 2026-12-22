@@ -30,6 +30,10 @@ __all__ = ["ROUTES", "deconstruct_payload"]
 
 _GET_DECONSTRUCT = "/api/deconstruct"
 
+# SB-M3 深度模式（story_bible）经本端点转发给 bible_service 的字段（设计 §5.2 复用 plan/run）
+_BIBLE_RUN_KEYS = ("mode", "source", "sourceUrl", "bookUrl", "book_id", "chapter_start", "chapter_end",
+                   "pause_after_resolve", "incremental", "title", "retry_failed_cards", "book_hash")
+
 
 def _q(query: dict[str, list[str]], key: str) -> str | None:
     values = query.get(key) or []
@@ -88,12 +92,26 @@ def _action_deconstruct_plan(ctx: _StudioContext, data: dict[str, Any]) -> dict[
 
 
 def _action_deconstruct_run(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/deconstruct/run：执行拆解 → job `fiction_deconstruct`（计费）。"""
+    """POST /api/deconstruct/run：执行拆解 → job `fiction_deconstruct`（计费）。
+
+    `mode="story_bible"`（SB-M3，设计 §5.2 复用本端点）无 run 目录：来源/区间/检查点参数随请求
+    转发给 `bible_service`（其 `_source_of` 只认 source+坐标），`run_id` 在深度模式下不适用。
+    """
     _require_confirm(data)
+    if data.get("mode") == "story_bible":
+        run_payload: dict[str, Any] = {k: data[k] for k in _BIBLE_RUN_KEYS if data.get(k) is not None}
+        try:
+            out = deconstruct_service.submit_run(_runner(), ctx.root, run_payload)
+        except deconstruct_service.DeconstructBusyError as exc:
+            raise _HttpError(409, str(exc)) from None
+        except (deconstruct_service.DeconstructError, ValueError) as exc:
+            raise _HttpError(400, str(exc)) from None
+        return {"ok": True, "run_id": str(out.get("run_id") or ""), "job_id": out["job_id"],
+                "book_hash": out.get("book_hash")}
     run_id = data.get("run_id")
     if not isinstance(run_id, str) or not run_id.strip():
         raise _HttpError(400, "缺少必填字段 run_id（plan 返回的那个）")
-    run_payload: dict[str, Any] = {"run_id": run_id.strip()}
+    run_payload = {"run_id": run_id.strip()}
     if data.get("mode") is not None:
         run_payload["mode"] = data.get("mode")
     try:

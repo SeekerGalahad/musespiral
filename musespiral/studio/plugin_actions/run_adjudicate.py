@@ -1,23 +1,8 @@
 """plugin_actions · run_adjudicate 域——运行提交 / 三态裁决 / 节点重生成。
 
-ARCH-2 ③（拆自 studio/plugin_actions.py 单文件 950 行，行为零变更）：
-
-  - POST /api/pipelines/run（ROUTES 片段 1 条）：plan_pipeline 校验先行
-    （零 job 纪律）→ _submit(kind=plugin_pipeline) → {job_id, run_id}；
-  - POST /api/pipelines/runs/<run_id>/adopt|discard：三态裁决（AI-1 批
-    2026-11-21，契约 §3.19 修订 3；body {step:'ks'|'aw', indices?}——动态段
-    POST 为 URL 形（run_id 在段内，server._handle 裁决分流先于 GET 面判定），
-    把 run 的 draft 产物转 adopted/discarded）；
-  - POST /api/pipelines/runs/<run_id>/regenerate：节点重生成（AI-3 批
-    2026-11-21，正典=裁决机制设计 §2.3 三件套·重生成；body {step:'ks'|'aw',
-    feedback?}）——从该节点重跑（前序不重跑），旧产物归档 outputs.v{N}.json
-    、新产物 status 重置 draft；长动作（ks/aw 是 AI 节点）走 job
-    kind=plugin_pipeline，前端轮询 jobs 面。
-
-裁决落点=**生效文档**：ranges 有编辑版（ranges.edited.json，E-4）改编辑版、
-无编辑版改原始 outputs.json inline——与 GET segments「编辑版优先」读面同源；
-article 直改 outputs.json inline（article.status 与顶层 article_status 直判面
-同步）。已终态（adopted→adopt 等）幂等零改。
+  - POST /api/pipelines/run：plan_pipeline 校验先行 → _submit(kind=plugin_pipeline) → {job_id, run_id}；
+  - POST /api/pipelines/runs/<run_id>/adopt|discard：三态裁决（draft → adopted/discarded）；
+  - POST /api/pipelines/runs/<run_id>/regenerate：节点重生成（旧产物归档 outputs.v{N}.json）。
 """
 from __future__ import annotations
 
@@ -26,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+from ...jobs.runner import JobFailure
 from ...jobs.store import now_iso
 from ...services import pipeline_service_plugins as psp
 from ..security import _HttpError, _StudioContext
@@ -71,6 +57,59 @@ def _validate_indices(raw: Any, total: int) -> list[int] | None:
                 400, f"indices 越界: {i}（产物共 {total} 项，合法下标 0-{total - 1}）"
             )
     return sorted(dict.fromkeys(raw))
+
+
+def _check_pipeline_result(result: dict[str, Any]) -> dict[str, Any]:
+    """OPT-06：流水线内层 status==failed 时同步将外层 job 标为 failed（附 failed_at/detail）。"""
+    if isinstance(result, dict) and result.get("status") == "failed":
+        failed_at = str(result.get("failed_at") or "")
+        detail = next(
+            (str(s.get("detail") or "") for s in reversed(result.get("steps") or [])
+             if isinstance(s, dict) and s.get("status") == "failed"),
+            "",
+        )
+        msg = f"流水线失败（节点 {failed_at}）: {detail}" if failed_at else (detail or "流水线执行失败")
+        raise JobFailure(msg, result=result)
+    return result
+
+
+def _merge_run_inputs(
+    saved: dict[str, Any], data: dict[str, Any], overrides: dict[str, dict[str, Any]]
+) -> None:
+    """OPT-07：兼容 inputs 与 config_overrides 首节点绑定（含 material_ids 与直供路径）。"""
+    nodes = saved.get("nodes") if isinstance(saved.get("nodes"), list) else []
+    if not nodes or not isinstance(nodes[0], dict):
+        return
+    first, first_nid = nodes[0], str(nodes[0].get("id") or "")
+    first_port = recipes_actions._first_file_port(str(first.get("plugin") or ""))
+    by_nid = {str(n.get("id") or ""): n for n in nodes if isinstance(n, dict)}
+    if "material_ids" in data and first_nid:
+        overrides.setdefault(first_nid, {}).setdefault("material_ids", data["material_ids"])
+    raw_inputs = data.get("inputs")
+    if raw_inputs is not None:
+        if not isinstance(raw_inputs, dict):
+            raise _HttpError(400, "inputs 必须是对象（dict）")
+        if raw_inputs and all(k in by_nid and isinstance(v, dict) for k, v in raw_inputs.items()):
+            for nid, port_map in raw_inputs.items():
+                pm = dict(port_map)
+                if "material_ids" in pm:
+                    overrides.setdefault(nid, {})["material_ids"] = pm.pop("material_ids")
+                if pm:
+                    by_nid[nid]["inputs"] = {**(by_nid[nid].get("inputs") or {}), **pm}
+        else:
+            pm = dict(raw_inputs)
+            if "material_ids" in pm and first_nid:
+                overrides.setdefault(first_nid, {})["material_ids"] = pm.pop("material_ids")
+            if first_port and "file" in pm and first_port != "file" and first_port not in pm:
+                pm[first_port] = pm.pop("file")
+            if pm:
+                first["inputs"] = {**(first.get("inputs") or {}), **pm}
+    if first_nid and first_port and isinstance(overrides.get(first_nid), dict):
+        cfg = overrides[first_nid]
+        for alias in (first_port, "file"):
+            if alias in cfg and isinstance(cfg[alias], str) and cfg[alias].strip():
+                first["inputs"] = {**(first.get("inputs") or {}), first_port: cfg.pop(alias).strip()}
+                break
 
 
 def _append_run_log(run_dir: Path, node_id: str, msg: str) -> None:
@@ -249,7 +288,7 @@ def run_regenerate(ctx: _StudioContext, data: dict[str, Any], run_id: str) -> di
         raise _HttpError(400, str(err)) from None
 
     def _body(_job_id: str) -> dict[str, Any]:
-        return psp.regenerate_node(run_id, node_id, feedback=feedback)
+        return _check_pipeline_result(psp.regenerate_node(run_id, node_id, feedback=feedback))
 
     out = _submit(
         ctx, "plugin_pipeline",
@@ -287,7 +326,8 @@ def _action_pipeline_run(ctx: _StudioContext, data: dict[str, Any]) -> dict[str,
                 )
             if not isinstance(cfg, dict):
                 raise _HttpError(400, f"config_overrides[{nid!r}] 必须是配置对象（dict）")
-            overrides[nid] = cfg
+            overrides[nid] = dict(cfg)
+    _merge_run_inputs(saved, data, overrides)  # OPT-07 inputs/config_overrides 兼容
     recipes_actions.apply_material_binding(saved, overrides)  # C7 素材→首节点绑定
 
     engine_nodes: list[dict[str, Any]] = []
@@ -307,7 +347,7 @@ def _action_pipeline_run(ctx: _StudioContext, data: dict[str, Any]) -> dict[str,
     run_id = psp._new_run_id(pid)
 
     def _body(_job_id: str) -> dict[str, Any]:
-        return psp.run_pipeline(engine_nodes, run_id=run_id)
+        return _check_pipeline_result(psp.run_pipeline(engine_nodes, run_id=run_id))
 
     job_params: dict[str, Any] = {"pipeline": pid, "run_id": run_id}
     if overrides:

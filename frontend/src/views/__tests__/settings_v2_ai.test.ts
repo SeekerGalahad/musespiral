@@ -63,8 +63,14 @@ describe('settings_v2_ai：四类 AI Tab 与预设确认', () => {
     expect(fullText(host.querySelector('.ms-set2-adv') as FakeEl)).toContain('4 项');
     expect(ctx.api.getJSON).toHaveBeenCalledWith('/api/ai/usage?days=7');
     expect(ctx.api.getJSON).toHaveBeenCalledWith('/api/ai/budget');
+    expect(host.querySelectorAll('.ms-set2-table-scroll').length).toBeGreaterThanOrEqual(2);
+    const modelCell = host.querySelector('.ms-set2-model') as FakeEl;
+    expect(modelCell).toBeTruthy();
+    expect(modelCell.getAttribute('title')).toBeTruthy();
     await flush();
     expect(fullText(host.querySelector('.ms-set2-usage') as FakeEl)).toContain('日预算 200 次');
+    const pbarName = host.querySelector('.pbar-name') as FakeEl;
+    expect(pbarName?.getAttribute('title')).toBe(pbarName?.textContent);
     handle.destroy();
   });
 

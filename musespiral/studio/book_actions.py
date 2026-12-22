@@ -665,6 +665,8 @@ def _action_book_node_create(ctx: _StudioContext, data: dict[str, Any]) -> dict[
     _require_confirm(data)
     slug = _slug_of(data)
     parent_id = data.get("parent_id")
+    if isinstance(parent_id, str) and not parent_id.strip():
+        parent_id = None
     if parent_id is not None:
         parent_id = _node_id_of({"node_id": parent_id}, "node_id")
     index = data.get("index")
@@ -715,6 +717,8 @@ def _action_book_node_move(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
     slug = _slug_of(data)
     node_id = _node_id_of(data)
     parent_id = data.get("parent_id")
+    if isinstance(parent_id, str) and not parent_id.strip():
+        parent_id = None
     if parent_id is not None:
         parent_id = _node_id_of({"node_id": parent_id}, "node_id")
     index = data.get("index")

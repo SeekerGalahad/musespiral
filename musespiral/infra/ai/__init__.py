@@ -11,7 +11,7 @@
 旧路径 musespiral/ai.py 为兼容垫片（rewrite 仍留在彼处，Phase C 迁 services/），
 消费方 import 零改动。
 """
-from .client import _post_chat_stream, _sse_lines, adapt_mock, chat, chat_stream
+from .client import AICancelledError, _post_chat_stream, _sse_lines, adapt_mock, chat, chat_stream
 from .profiles import (
     TASKS,
     AIError,
@@ -27,6 +27,7 @@ from .profiles import (
 )
 
 __all__ = [
+    "AICancelledError",
     "AIError",
     "TASKS",
     "_ai_path",

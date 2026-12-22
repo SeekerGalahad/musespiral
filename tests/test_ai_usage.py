@@ -168,3 +168,49 @@ def test_summarize_window_excludes_older_days(env):
 def test_summarize_empty(env):
     s = usage.summarize(days=7, today="2026-11-17")
     assert s["rows"] == [] and s["totals"] == {"calls": 0, "hits": 0, "chars_in": 0, "chars_out": 0}
+
+
+def test_optional_token_keys_and_run_summary(env):
+    r1 = usage.append(
+        ts="2026-12-16T12:00:00", task="bible_extract_ledger", profile="magpie",
+        cache_hit=False, chars_in=3000, chars_out=900, run_id="bible:abc1234567890def",
+        tokens_in=2100, tokens_out=1500, tokens_reasoning=800, tokens_cached=200,
+    )
+    assert r1["tokens_in"] == 2100 and r1["tokens_reasoning"] == 800
+    assert set(r1) <= set(usage.ROW_KEYS) | set(usage.OPTIONAL_TOKEN_KEYS)
+    usage.append(
+        ts="2026-12-16T12:00:05", task="bible_extract_ledger", profile="magpie",
+        cache_hit=True, chars_in=3000, chars_out=900, run_id="bible:abc1234567890def",
+    )
+    agg = usage.run_summary("bible:abc1234567890def")
+    assert agg == {
+        "calls": 1, "hits": 1, "chars_in": 3000, "chars_out": 900,
+        "tokens_in": 2100, "tokens_out": 1500, "tokens_reasoning": 800, "tokens_cached": 200,
+    }
+
+
+def test_client_extracts_sse_usage_and_falls_back_on_stream_options_400(monkeypatch):
+    from musespiral.infra.ai import client, profiles
+
+    monkeypatch.setattr(client, "load_ai_config", lambda task=None: {
+        "base_url": "http://127.0.0.1:3425/v1", "model": "test-m", "api_key": "",
+    })
+    seen_bodies: list[dict] = []
+
+    def fake_post(url, headers, body, timeout):
+        payload = json.loads(body.decode("utf-8"))
+        seen_bodies.append(payload)
+        if "stream_options" in payload and len(seen_bodies) == 1:
+            raise profiles.AIError("AI 返回 400: unknown field stream_options")
+        return [
+            b'data: {"choices":[{"delta":{"content":"OK"}}]}\n',
+            b'data: {"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":18,"completion_tokens_details":{"reasoning_tokens":7}}}\n',
+            b"data: [DONE]\n",
+        ]
+
+    monkeypatch.setattr(client, "_post_chat_stream", fake_post)
+    text = client.chat([{"role": "user", "content": "hi"}], task="compose")
+    assert text == "OK"
+    assert len(seen_bodies) == 2 and "stream_options" not in seen_bodies[1]
+    tok = client.pop_last_usage()
+    assert tok == {"tokens_in": 42, "tokens_out": 18, "tokens_reasoning": 7}

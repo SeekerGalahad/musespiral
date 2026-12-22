@@ -362,9 +362,14 @@ export interface WorkbenchMountHandle {
 let mountedWorkbench: WorkbenchMountHandle | null = null;
 
 export function mountColumnWorkbench(): WorkbenchMountHandle {
-  if (mountedWorkbench) {
+  if (mountedWorkbench && document.getElementById('col-focus-bar')) {
     void mountedWorkbench.refresh();
     return mountedWorkbench;
+  }
+  // 冷启动直达 `#article` 时 `bootDist()` 早于 `ensureView('article')` 注入骨架：
+  // 此时 `#wb-right` 尚未入树，绝不缓存空壳句柄，等待随后的 `ms:view-enter` 真实挂载。
+  if (typeof document !== 'undefined' && !document.getElementById('wb-right')) {
+    return { refresh: async () => undefined, destroy: () => undefined };
   }
   const handle = mountWorkbenchPanels();
   const citations = mountColumnCitations({

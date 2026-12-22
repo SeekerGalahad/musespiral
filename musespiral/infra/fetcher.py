@@ -21,6 +21,7 @@ robots 缓存：进程内 TTL 缓存（默认 300s，缓存命中不发请求）
 from __future__ import annotations
 
 import ipaddress
+import os
 import socket
 import threading
 import time
@@ -172,16 +173,23 @@ class RobotsCache:
         self._lock = threading.Lock()
         self._entries: dict[str, tuple[float, dict[str, Any]]] = {}
 
-    def get(self, origin: str) -> dict[str, Any]:
+    def get(self, origin: str, *, proxy: str | None = None) -> dict[str, Any]:
         """origin（scheme://netloc）→ {state, crawl_delay, rules}；TTL 过期重取。"""
+        key = origin if not proxy else f"{origin}|proxy={proxy}"
         now = self._clock()
         with self._lock:
-            entry = self._entries.get(origin)
+            entry = self._entries.get(key)
             if entry is not None and now - entry[0] < self._ttl:
                 return entry[1]
-        fetched = self._fetch(origin)
+        if self._fetch is _fetch_robots:
+            fetched = _fetch_robots(origin, proxy=proxy)
+        else:
+            try:
+                fetched = self._fetch(origin, proxy=proxy)  # type: ignore[call-arg]
+            except TypeError:
+                fetched = self._fetch(origin)
         with self._lock:
-            self._entries[origin] = (self._clock(), fetched)
+            self._entries[key] = (self._clock(), fetched)
         return fetched
 
     def clear(self) -> None:
@@ -189,10 +197,10 @@ class RobotsCache:
             self._entries.clear()
 
 
-def _fetch_robots(origin: str) -> dict[str, Any]:
+def _fetch_robots(origin: str, *, proxy: str | None = None) -> dict[str, Any]:
     """拉取并解析 origin/robots.txt：404/4xx→allowed；网络错/5xx→unknown。"""
     try:
-        resp = _raw_get(urljoin(origin, "/robots.txt"), max_redirects=_ROBOTS_REDIRECTS)
+        resp = _raw_get(urljoin(origin, "/robots.txt"), max_redirects=_ROBOTS_REDIRECTS, proxy=proxy)
     except FetchError as exc:
         return {"state": "unknown", "crawl_delay": None, "rules": None, "error": str(exc)}
     if resp.status_code >= 500:
@@ -210,11 +218,11 @@ def _fetch_robots(origin: str) -> dict[str, Any]:
     }
 
 
-def _robots_gate(url: str, mode: str) -> dict[str, Any]:
+def _robots_gate(url: str, mode: str, *, proxy: str | None = None) -> dict[str, Any]:
     """对单条 URL 做 robots 判定（mode=auto 硬拒 / manual 徽章不阻断）。"""
     parsed = urlparse(url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
-    info = _ROBOTS.get(origin)
+    info = _ROBOTS.get(origin, proxy=proxy)
     state = str(info.get("state") or "unknown")
     crawl_delay = info.get("crawl_delay")
     rules = info.get("rules")
@@ -244,7 +252,15 @@ def reset_robots_cache() -> None:
 # ── 底层 GET（门 2 每跳执法；不跟随重定向）──────────────────────────
 
 
-def _request(current: str) -> requests.Response:
+def _resolve_proxies(proxy: str | None = None) -> dict[str, str] | None:
+    """DEF-04 可选出网代理：显式参数 > 环境变量 MUSESPIRAL_PROXY；空值走默认直连/系统环境。"""
+    val = (proxy if proxy is not None else os.environ.get("MUSESPIRAL_PROXY", "")).strip()
+    if not val:
+        return None
+    return {"http": val, "https": val}
+
+
+def _request(current: str, *, proxy: str | None = None) -> requests.Response:
     """单跳裸请求（门 1+2 已由调用方执法）：网络错 → FetchError。"""
     try:
         return requests.get(
@@ -253,31 +269,32 @@ def _request(current: str) -> requests.Response:
             timeout=_TIMEOUT,
             allow_redirects=False,
             stream=False,
+            proxies=_resolve_proxies(proxy),
         )
     except requests.RequestException as exc:
         raise FetchError(f"网络请求失败: {exc}") from None
 
 
-def _raw_get(url: str, *, max_redirects: int) -> requests.Response:
+def _raw_get(url: str, *, max_redirects: int, proxy: str | None = None) -> requests.Response:
     """门内单跳 GET（robots.txt 自取用）：形状门→egress 门→请求。
 
     返回未跟随重定向的响应；每跳先过门再发请求，拒绝时零请求发出。
     """
     current = assert_public_url(url)
     _assert_public_ips(current)
-    return _request(current)
+    return _request(current, proxy=proxy)
 
 
 # ── 公开入口：fetch（五段门全量）────────────────────────────────────
 
 
-def fetch(url: str, *, mode: str = "auto") -> FetchResult:
+def fetch(url: str, *, mode: str = "auto", proxy: str | None = None) -> FetchResult:
     """统一出网 GET：五段门依序执法，任一拒即 RefusedError/FetchError。
 
     mode="auto"（RSS 刷新等自动流）：robots disallowed/unknown 均硬拒；
     mode="manual"（人工剪藏/爬取）：robots 只作徽章数据随结果返回。
     重定向 ≤5 跳手动跟随，每跳重跑全部闸门（含 robots——跨 origin 跳转
-    重新判定）。
+    重新判定）。可选 proxy（或 env MUSESPIRAL_PROXY）仅作传输层代理，不绕过安全门。
     """
     if mode not in ("auto", "manual"):
         raise ValueError(f"mode 必须是 auto/manual: {mode!r}")
@@ -286,9 +303,9 @@ def fetch(url: str, *, mode: str = "auto") -> FetchResult:
     resp: requests.Response | None = None
     for _hop in range(_MAX_REDIRECTS + 1):
         _assert_public_ips(current)  # 门 2（每跳，先于 robots——门序即红线序）
-        robots_info = _robots_gate(current, mode)  # 门 3（每跳）
+        robots_info = _robots_gate(current, mode, proxy=proxy)  # 门 3（每跳）
         try:
-            resp = _request(current)
+            resp = _request(current, proxy=proxy)
         except FetchError as exc:
             raise FetchError(f"{current}: {exc}") from None
         location = resp.headers.get("Location")

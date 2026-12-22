@@ -514,7 +514,10 @@ def test_versions_js_structure_and_loader() -> None:
         assert f'id="{anchor}"' in tmpl, anchor
     ui = UI_JS.read_text(encoding="utf-8")
     assert "'assets/versions.js'" in ui
-    assert "'versions'" in ui  # tab 白名单承认該 tab（否则深链回落 edit）
+    # ENG-03 Slice 3：?tab= 白名单迁至 TS（article/pure.ts VALID_TABS）
+    pure_ts = (Path(__file__).resolve().parent.parent / "frontend" / "src" / "views" / "article"
+               / "pure.ts").read_text(encoding="utf-8")
+    assert "'versions'" in pure_ts
     core = CORE_JS.read_text(encoding="utf-8")
     assert "assets/versions.js" in core  # 构建产物里的装载面
 

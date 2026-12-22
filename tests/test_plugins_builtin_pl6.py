@@ -175,7 +175,7 @@ def _assert_anchors_traceable(
 
 def test_plugin_article_writer_task_registered() -> None:
     assert "plugin_article_writer" in TASKS
-    assert len(TASKS) == 47  # 拆书后 43；D1-M0 43→45（voice_distill/attribution_brief）；P1-2 +material_enrich；P2 +evidence_extract
+    assert len(TASKS) == 52  # 拆书后 43；D1-M0 43→45（voice_distill/attribution_brief）；P1-2 +material_enrich；P2 +evidence_extract
     assert "plugin_article_writer" in prompt_tasks()  # prompts.d 覆盖级联面派生
 
 

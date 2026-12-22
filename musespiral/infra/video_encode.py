@@ -25,6 +25,14 @@ from uuid import uuid4
 _DEFAULT_TIMEOUT_S = 600
 _PROBE_TIMEOUT_S = 60
 _DEFAULT_SYNC_TOLERANCE_S = 0.2
+VIDEO_TRANSITIONS: tuple[str, ...] = ("none", "fade", "crossfade")
+
+
+def normalize_transition(value: Any) -> str:
+    raw = str(value or "none").strip().lower()
+    if raw not in VIDEO_TRANSITIONS:
+        raise ValueError(f"不支持的转场模式: {raw!r}（可选: {', '.join(VIDEO_TRANSITIONS)}）")
+    return raw
 
 
 class VideoEncodeError(RuntimeError):
@@ -284,6 +292,124 @@ def write_concat_manifest(
     return manifest_path
 
 
+def _build_fade_vf(
+    fps: int,
+    expected_video_dur: float,
+    transition_sec: float,
+    slide_boundaries_s: list[float] | None,
+) -> str:
+    """构造确定性淡入淡出滤镜链（每段 fade 通过 enable='between(t,...)' 限定窗口，避免后续 fade=in 把前段压黑）。"""
+    td = max(0.08, min(1.0, float(transition_sec)))
+    half = round(td / 2.0, 3)
+    parts = [f"fps={max(1, int(fps))}", f"trim=duration={expected_video_dur:.4f}"]
+    if expected_video_dur > td * 2:
+        parts.append(f"fade=t=in:st=0:d={half:.3f}:enable='between(t,0,{half:.3f})'")
+        for b in (slide_boundaries_s or []):
+            bt = float(b)
+            if half < bt < expected_video_dur - half:
+                out_st = max(0.0, bt - half)
+                in_end = min(expected_video_dur, bt + half)
+                parts.append(
+                    f"fade=t=out:st={out_st:.3f}:d={half:.3f}:enable='between(t,{out_st:.3f},{bt:.3f})'"
+                )
+                parts.append(
+                    f"fade=t=in:st={bt:.3f}:d={half:.3f}:enable='between(t,{bt:.3f},{in_end:.3f})'"
+                )
+        end_st = max(0.0, expected_video_dur - half)
+        parts.append(
+            f"fade=t=out:st={end_st:.3f}:d={half:.3f}:enable='between(t,{end_st:.3f},{expected_video_dur:.3f})'"
+        )
+    return ",".join(parts)
+
+
+def _encode_crossfade_segments(
+    ffmpeg: str,
+    frame_entries: list[tuple[Path, float]],
+    audio: Path,
+    tmp_out: Path,
+    *,
+    fps: int,
+    expected_video_dur: float,
+    transition_sec: float,
+    slide_boundaries_s: list[float],
+    work_dir: Path,
+    cancel_event: threading.Event | None,
+) -> subprocess.CompletedProcess[str]:
+    """按卡边界切分 concat 子流并用 FFmpeg xfade 叠化拼接，严格保持总时长不变。"""
+    td = max(0.1, min(1.0, float(transition_sec)))
+    cuts = sorted(b for b in slide_boundaries_s if td < b < expected_video_dur - td)
+    if not cuts:
+        raise VideoEncodeError("无有效跨卡边界可用于 xfade")
+    segments: list[list[tuple[Path, float]]] = []
+    cur_seg: list[tuple[Path, float]] = []
+    cursor = 0.0
+    cut_idx = 0
+    for fp, dur in frame_entries:
+        d = max(0.04, float(dur))
+        if cut_idx < len(cuts) and cursor >= cuts[cut_idx] - 0.02 and cur_seg:
+            segments.append(cur_seg)
+            cur_seg = []
+            cut_idx += 1
+        cur_seg.append((fp, d))
+        cursor += d
+    if cur_seg:
+        segments.append(cur_seg)
+    if len(segments) < 2:
+        raise VideoEncodeError("分段数不足 2，跳过 xfade")
+
+    seg_manifests: list[Path] = []
+    seg_durs: list[float] = []
+    try:
+        for idx, seg in enumerate(segments):
+            seg_dur = sum(d for _, d in seg)
+            if seg_dur <= td * 1.2:
+                raise VideoEncodeError(f"第 {idx + 1} 段时长 {seg_dur:.2f}s 过短，无法应用 {td:.2f}s xfade")
+            padded = list(seg)
+            if idx < len(segments) - 1:
+                last_fp, last_d = padded[-1]
+                padded[-1] = (last_fp, round(last_d + td, 4))
+            mf = work_dir / f".xfade_seg_{idx:02d}.{os.getpid()}.txt"
+            write_concat_manifest(padded, mf)
+            seg_manifests.append(mf)
+            seg_durs.append(seg_dur)
+
+        cmd: list[str] = [ffmpeg, "-y"]
+        for mf in seg_manifests:
+            cmd.extend(["-f", "concat", "-safe", "0", "-i", str(mf)])
+        cmd.extend(["-i", str(audio)])
+        audio_in = len(seg_manifests)
+
+        fc_parts: list[str] = []
+        for i in range(len(seg_manifests)):
+            fc_parts.append(f"[{i}:v]fps={max(1, int(fps))},format=yuv420p,settb=AVTB[v{i}]")
+        prev = "v0"
+        offset = seg_durs[0]
+        for i in range(1, len(seg_manifests)):
+            nxt = f"x{i}" if i < len(seg_manifests) - 1 else "vraw"
+            fc_parts.append(
+                f"[{prev}][v{i}]xfade=transition=fade:duration={td:.3f}:offset={offset:.4f}[{nxt}]"
+            )
+            prev = nxt
+            offset += seg_durs[i]
+        fc_parts.append(f"[vraw]trim=duration={expected_video_dur:.4f},setpts=PTS-STARTPTS[vout]")
+
+        cmd.extend([
+            "-filter_complex", ";".join(fc_parts),
+            "-map", "[vout]",
+            "-map", f"{audio_in}:a",
+            "-c:v", "libx264",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", "128k",
+            "-movflags", "+faststart",
+            str(tmp_out),
+        ])
+        return _run_cmd(cmd, cancel_event=cancel_event)
+    finally:
+        for mf in seg_manifests:
+            mf.unlink(missing_ok=True)
+
+
 def encode_video(
     frame_entries: list[tuple[Path, float]],
     audio_path: str | Path,
@@ -292,6 +418,9 @@ def encode_video(
     concat_path: Path | None = None,
     fps: int = 30,
     tolerance_s: float = _DEFAULT_SYNC_TOLERANCE_S,
+    transition: str = "none",
+    transition_sec: float = 0.35,
+    slide_boundaries_s: list[float] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     """将已烙字幕 PNG 帧序列 + 合并音轨封装为 H.264+AAC+faststart MP4 并经 ffprobe 验收。"""
@@ -299,6 +428,7 @@ def encode_video(
     audio = Path(audio_path)
     if not audio.is_file():
         raise VideoEncodeError(f"音轨文件不存在: {audio}")
+    trans = normalize_transition(transition)
 
     target = Path(out_path)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -307,35 +437,71 @@ def encode_video(
     expected_video_dur = sum(max(0.04, float(d)) for _, d in frame_entries)
 
     tmp = target.parent / f".{target.stem}.{os.getpid()}.{uuid4().hex[:8]}.tmp.mp4"
+    degraded_reason: str | None = None
+    applied_transition = trans
     try:
-        proc = _run_cmd(
-            [
-                ffmpeg,
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                str(manifest),
-                "-i",
-                str(audio),
-                "-vf",
-                f"fps={max(1, int(fps))},trim=duration={expected_video_dur:.4f}",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "128k",
-                "-movflags",
-                "+faststart",
-                str(tmp),
-            ],
-            cancel_event=cancel_event,
-        )
+        proc: subprocess.CompletedProcess[str] | None = None
+        if trans == "crossfade" and slide_boundaries_s:
+            try:
+                proc = _encode_crossfade_segments(
+                    ffmpeg,
+                    frame_entries,
+                    audio,
+                    tmp,
+                    fps=fps,
+                    expected_video_dur=expected_video_dur,
+                    transition_sec=transition_sec,
+                    slide_boundaries_s=slide_boundaries_s,
+                    work_dir=target.parent,
+                    cancel_event=cancel_event,
+                )
+                if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+                    degraded_reason = f"xfade 滤镜失败，已降级为 fade: {(proc.stderr or '').strip()[-160:]}"
+                    tmp.unlink(missing_ok=True)
+                    proc = None
+                    applied_transition = "fade"
+            except VideoEncodeError as exc:
+                degraded_reason = f"xfade 不可用，已降级为 fade: {exc}"
+                tmp.unlink(missing_ok=True)
+                proc = None
+                applied_transition = "fade"
+        elif trans == "crossfade":
+            degraded_reason = "未提供卡间边界，crossfade 已降级为 fade"
+            applied_transition = "fade"
+
+        if proc is None:
+            if applied_transition == "fade":
+                vf = _build_fade_vf(fps, expected_video_dur, transition_sec, slide_boundaries_s)
+            else:
+                vf = f"fps={max(1, int(fps))},trim=duration={expected_video_dur:.4f}"
+            proc = _run_cmd(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(manifest),
+                    "-i",
+                    str(audio),
+                    "-vf",
+                    vf,
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "128k",
+                    "-movflags",
+                    "+faststart",
+                    str(tmp),
+                ],
+                cancel_event=cancel_event,
+            )
         if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
             err = (proc.stderr or "").strip()[-400:]
             raise VideoEncodeError(f"FFmpeg 封装 MP4 失败: {err}")
@@ -360,6 +526,9 @@ def encode_video(
 
     probe["output"] = str(target)
     probe["concat_manifest"] = str(manifest)
+    probe["transition"] = applied_transition
+    if degraded_reason:
+        probe["degraded_reason"] = degraded_reason
     return probe
 
 
@@ -495,8 +664,107 @@ def mux_m4b(
     }
 
 
+def mix_audio_with_bgm(
+    voice_path: str | Path,
+    bgm_path: str | Path,
+    out_path: str | Path,
+    *,
+    bgm_volume: float = 0.18,
+    bgm_volume_db: float | None = None,
+    ducking: bool = True,
+    fade_sec: float = 1.5,
+    cancel_event: threading.Event | None = None,
+) -> Path:
+    """将人声主音轨与背景音乐混音（支持 dB 音量、首尾淡入淡出、sidechaincompress 人声闪避与自动降级）。"""
+    ffmpeg = _require_binary("ffmpeg")
+    voice = Path(voice_path)
+    bgm = Path(bgm_path)
+    if not voice.is_file():
+        raise VideoEncodeError(f"人声音轨不存在: {voice}")
+    if not bgm.is_file():
+        raise VideoEncodeError(f"背景音乐文件不存在: {bgm}")
+    if bgm_volume_db is not None:
+        db = max(-40.0, min(0.0, float(bgm_volume_db)))
+        vol = max(0.01, min(1.0, 10.0 ** (db / 20.0)))
+    else:
+        vol = max(0.0, min(1.0, float(bgm_volume)))
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    suffix = target.suffix.lower() or ".mp3"
+    tmp = target.parent / f".{target.stem}.{os.getpid()}.{uuid4().hex[:8]}.tmp{suffix}"
+
+    voice_dur = 0.0
+    try:
+        p = probe_media(voice)
+        voice_dur = float(p.get("audio_duration_s") or p.get("duration_s") or 0.0)
+    except VideoEncodeError:
+        voice_dur = 0.0
+
+    fade_chain = f"volume={vol:.4f}"
+    fd = max(0.0, min(3.0, float(fade_sec)))
+    if fd > 0.05 and voice_dur > fd * 2.2:
+        fade_chain += f",afade=t=in:st=0:d={fd:.2f},afade=t=out:st={max(0.0, voice_dur - fd):.2f}:d={fd:.2f}"
+    elif fd > 0.05:
+        fade_chain += f",afade=t=in:st=0:d={min(fd, 0.5):.2f}"
+
+    def _run_mix(use_ducking: bool) -> subprocess.CompletedProcess[str]:
+        if use_ducking:
+            fc = (
+                f"[0:a]asplit=2[v_sc][v_mix];"
+                f"[1:a]{fade_chain}[bgm_vol];"
+                f"[bgm_vol][v_sc]sidechaincompress=threshold=0.04:ratio=6:attack=30:release=300[bgm_duck];"
+                f"[v_mix][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
+            )
+        else:
+            fc = (
+                f"[1:a]{fade_chain}[bgm_vol];"
+                f"[0:a][bgm_vol]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
+            )
+        codec_args = (
+            ["-c:a", "libmp3lame", "-b:a", "128k"]
+            if suffix == ".mp3"
+            else ["-c:a", "aac", "-b:a", "128k"]
+        )
+        return _run_cmd(
+            [
+                ffmpeg,
+                "-y",
+                "-i",
+                str(voice),
+                "-stream_loop",
+                "-1",
+                "-i",
+                str(bgm),
+                "-filter_complex",
+                fc,
+                "-map",
+                "[aout]",
+                "-ar",
+                "24000",
+                *codec_args,
+                str(tmp),
+            ],
+            cancel_event=cancel_event,
+        )
+
+    try:
+        proc = _run_mix(ducking)
+        if ducking and (proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0):
+            tmp.unlink(missing_ok=True)
+            proc = _run_mix(False)
+        if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+            err = (proc.stderr or "").strip()[-400:]
+            raise VideoEncodeError(f"BGM 混音失败: {err}")
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return target
+
+
 __all__ = [
     "MissingToolError",
+    "VIDEO_TRANSITIONS",
     "VideoCancelledError",
     "VideoEncodeError",
     "concat_audio_mp3",
@@ -504,6 +772,7 @@ __all__ = [
     "encode_video",
     "find_binary",
     "generate_silence_mp3",
+    "mix_audio_with_bgm",
     "mux_m4b",
     "probe_duration",
     "probe_media",

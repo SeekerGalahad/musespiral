@@ -93,3 +93,46 @@
   opacity: 0.6;
   background: color-mix(in srgb, var(--ink-1, #1a1a1a) 3%, transparent);
 }
+
+/* UI-P1-3：#material 搜索栏「✕ 清空」按钮防挤压换行 */
+#mat-search-x {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* UI-P1-4：#material 详情抽屉弹性布局，正文滚动、底部操作栏固定不裁切 */
+#mat-drawer {
+  display: flex;
+  flex-direction: column;
+  max-height: 85vh;
+  bottom: auto;
+  overflow: hidden;
+}
+#mat-drawer > .drawer-head {
+  flex-shrink: 0;
+}
+#mat-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+#mat-drawer-body > #mi-view,
+#mat-drawer-body > #mi-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+#mat-drawer-body > .mat-acts {
+  flex-shrink: 0;
+  position: sticky;
+  bottom: 0;
+  background: var(--paper-1, #fff);
+  border-top: 1px solid var(--line-1, #e2e2e2);
+  padding: 10px 0 8px;
+  margin-top: auto;
+  z-index: 2;
+}
+#mat-drawer > #mat-hl-list {
+  flex-shrink: 0;
+  max-height: 26vh;
+  overflow-y: auto;
+}

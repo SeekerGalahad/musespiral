@@ -411,3 +411,66 @@ def test_chapter_body_excludes_title_line_d2() -> None:
     text2 = "书名\n\n第一章 甲\n\n内容一。\n\n第二章 乙\n\n内容二。\n\n第三章 丙\n"
     chs2 = parse_chapters(text2)
     assert slice_chapter(text2, chs2[2]["start"], chs2[2]["end"])["content"].strip() == ""
+
+
+def test_indented_heading_does_not_leak_tail_chars_opt02() -> None:
+    """OPT-02：前导全角空格/缩进标题行不得把标题尾 2 字漏进正文。"""
+    from musespiral.core.localbook.chapters import parse_chapters
+    from musespiral.core.localbook.reader import slice_chapter
+
+    text = (
+        "\u3000\u3000第1章 开局斩杀小魔天血乌\n正文内容一。\n"
+        "  第2章 夜探青楼  \r\n正文内容二。\r\n"
+        "\t第3章 幕后杀手\n正文内容三。\n"
+    )
+    chs = parse_chapters(text)
+    assert len(chs) == 3
+    body1 = slice_chapter(text, chs[0]["start"], chs[0]["end"])["content"]
+    body2 = slice_chapter(text, chs[1]["start"], chs[1]["end"])["content"]
+    body3 = slice_chapter(text, chs[2]["start"], chs[2]["end"])["content"]
+    assert body1.startswith("正文内容一。") and "血乌" not in body1
+    assert body2.startswith("正文内容二。") and "青楼" not in body2
+    assert body3.startswith("正文内容三。") and "杀手" not in body3
+
+
+def test_disambiguate_chapter_hits_filters_bare_sections_opt04() -> None:
+    """OPT-04：同时存在带副标题第X章（≥5且≥20%）与无副标题第X节（≥20%）时自动去噪。"""
+    from musespiral.core.localbook.chapters import (
+        disambiguate_chapter_hits,
+        parse_chapters,
+        parse_with_rule_stats,
+    )
+
+    lines = []
+    for i in range(1, 7):
+        lines.append(f"第{i * 2 - 1}节")
+        lines.append(f"\u3000\u3000第{i}章 章节标题{i}")
+        lines.append(f"第{i}章前半段。")
+        lines.append(f"第{i * 2}节")
+        lines.append(f"第{i}章后半段。")
+    text = "\n".join(lines) + "\n"
+
+    chs, structure, hit_count, filtered = parse_with_rule_stats(
+        text, get_rule("cn-novel-standard")
+    )
+    assert structure == "chapters"
+    assert len(chs) == 6 and hit_count == 6 and filtered == 12
+    assert all(c["title"].startswith("第") and "章" in c["title"] for c in chs)
+    # 消歧后被夹在章内的分页符不把章劈成两半
+    assert "第1章前半段。" in text[chs[0]["start"]:chs[0]["end"]]
+    assert "第1章后半段。" in text[chs[0]["start"]:chs[0]["end"]]
+
+    # 显式关闭消歧 → 保留全部 18 条
+    chs_raw = parse_chapters(text, disambiguate=False)
+    assert len(chs_raw) == 18
+
+    # 不满足条件时不触发：纯第X节（无第X章）
+    only_sec = [(i * 10, i * 10 + 3, f"第{i}节") for i in range(1, 10)]
+    kept, removed = disambiguate_chapter_hits(only_sec)
+    assert removed == 0 and len(kept) == 9
+    # 不满足条件时不触发：带副标题第X章不足 5 条
+    few_ch = [(0, 6, f"第{i}章 标题") for i in range(1, 5)] + [
+        (0, 3, f"第{i}节") for i in range(1, 5)
+    ]
+    kept2, removed2 = disambiguate_chapter_hits(few_ch)
+    assert removed2 == 0 and len(kept2) == 8

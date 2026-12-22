@@ -156,12 +156,77 @@ def _collect_stream_chunks(communicate: Any) -> list[dict[str, Any]]:
     return asyncio.run(_drain())
 
 
+def _reattach_punctuation(
+    words: list[dict[str, Any]],
+    source_text: str,
+) -> list[dict[str, Any]]:
+    """edge-tts WordBoundary 会丢弃中文/英文标点；按原文游标补回紧随词后的标点，避免去标点粘连。"""
+    if not words or not source_text:
+        return words
+    out: list[dict[str, Any]] = []
+    pos = 0
+    n = len(source_text)
+    for w in words:
+        piece = str(w.get("text") or "").strip()
+        if not piece:
+            continue
+        idx = source_text.find(piece, pos)
+        if idx >= 0:
+            end = idx + len(piece)
+            punct = ""
+            while end < n and source_text[end] in _CUE_BREAK_PUNCT:
+                punct += source_text[end]
+                end += 1
+            pos = end
+            if punct and not piece.endswith(punct):
+                piece = piece + punct
+        out.append({**w, "text": piece})
+    return out
+
+
+def _split_text_cues(text: str, duration_s: float, max_cue_chars: int = 22) -> list[dict[str, Any]]:
+    """无 Boundary 事件时的兜底分句字幕：按标点与 18–22 字上限均匀切分，避免单行截断。"""
+    limit = max(6, int(max_cue_chars))
+    cleaned = " ".join(text.split())
+    if not cleaned:
+        return []
+    parts: list[str] = []
+    buf = ""
+    for ch in cleaned:
+        buf += ch
+        if ch in _CUE_BREAK_PUNCT and len(buf) >= max(4, limit // 2):
+            parts.append(buf.strip())
+            buf = ""
+        elif len(buf) >= limit:
+            parts.append(buf.strip())
+            buf = ""
+    if buf.strip():
+        parts.append(buf.strip())
+    total_chars = sum(len(p) for p in parts) or 1
+    cues: list[dict[str, Any]] = []
+    cursor = 0.0
+    for i, p in enumerate(parts, start=1):
+        seg = max(0.2, duration_s * len(p) / total_chars)
+        end_s = duration_s if i == len(parts) else min(duration_s, cursor + seg)
+        cues.append({
+            "index": i,
+            "start_s": round(cursor, 3),
+            "end_s": round(max(end_s, cursor + 0.05), 3),
+            "text": p,
+        })
+        cursor = end_s
+    return cues
+
+
 def _aggregate_word_cues(
     words: list[dict[str, Any]],
     *,
     max_cue_chars: int = 22,
+    source_text: str = "",
 ) -> list[dict[str, Any]]:
     """将 WordBoundary 词级时间戳按中文/英文标点与字数上限聚合成字幕 Cue 列表。"""
+    if source_text:
+        words = _reattach_punctuation(words, source_text)
     cues: list[dict[str, Any]] = []
     buf_text = ""
     buf_start: float | None = None
@@ -281,20 +346,13 @@ def synthesize_timed(
         ) from exc
 
     timing_source = words if words else sentences
-    cues = _aggregate_word_cues(timing_source, max_cue_chars=max_cue_chars)
+    cues = _aggregate_word_cues(timing_source, max_cue_chars=max_cue_chars, source_text=text)
     if cues:
         duration_s = round(max(c["end_s"] for c in cues), 3)
     else:
-        # 若远端或测试假件未产出任何 Boundary 事件，按语速保守估时并产出整段字幕
+        # 若远端或测试假件未产出任何 Boundary 事件，按语速保守估时并按标点/字数切分多条字幕
         duration_s = round(max(1.0, len(text) / 4.5), 3)
-        cues = [
-            {
-                "index": 1,
-                "start_s": 0.0,
-                "end_s": duration_s,
-                "text": text[:max_cue_chars],
-            }
-        ]
+        cues = _split_text_cues(text, duration_s, max_cue_chars=max_cue_chars)
 
     return {
         "output": str(target),

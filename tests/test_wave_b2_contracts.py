@@ -239,11 +239,14 @@ def test_workbench_apply_request_literal_carries_confirm_true_and_editorial_hunk
 
 
 def test_article_js_tab_whitelist_covers_editorial_and_multimodal() -> None:
-    """BUG-B2-3：`?tab=` 白名单必须收录 editorial / multimodal，否则深链静默跌回 edit。"""
-    src = (UI_SRC / "views" / "article.js").read_text(encoding="utf-8")
-    m = re.search(r"state\.tab=\[(.*?)\]\.indexOf\(tab\)", src)
-    assert m, "article.js 未找到 ?tab= 白名单表达式"
-    allowed = [s.strip().strip("'\"") for s in m.group(1).split(",")]
+    """BUG-B2-3：`?tab=` 白名单必须收录 editorial / multimodal，否则深链静默跌回 edit。
+
+    ENG-03 Slice 3：article 视图迁 TS 后白名单在 frontend/src/views/article/pure.ts
+    （VALID_TABS），深链消费在 index.ts。"""
+    src = _ts_source("views/article/pure.ts")
+    m = re.search(r"VALID_TABS\s*=\s*\[(.*?)\]", src, re.S)
+    assert m, "pure.ts 未找到 VALID_TABS 白名单"
+    allowed = re.findall(r"'([^']+)'", m.group(1))
     for tab in ("editorial", "multimodal"):
         assert tab in allowed, f"?tab= 白名单缺少 {tab!r}（BUG-B2-3）：{allowed}"
     # 既有页签一个都不能掉（回归防线）
@@ -255,30 +258,27 @@ def test_article_js_on_apply_annotation_syncs_cm5_and_textarea() -> None:
     """BUG-B2-1③（结构锚 + 边界说明）：`onApplyAnnotation` 钩子在无 CM6 shell
     （CM5 / textarea）时也回写正文。
 
-    **改造边界（缺口 #23）**：`article.js` 是 classic 浏览器脚本（匿名 IIFE、无模块
-    导出），unit 级无法直接调用该钩子而不重建整棵 DOM 与 CM5 全局——真行为面由 A3
-    真浏览器用例承担（`tests/e2e/test_studio_article_apply_e2e.py` 真实
-    「采纳 → POST /api/article/apply → 正文回写」）。故此处保留结构锚，并把断言对象
-    收紧为**钩子块内**的三处语义位点（正则锚定，非全文件裸子串）。"""
-    src = (UI_SRC / "views" / "article.js").read_text(encoding="utf-8")
-    m = re.search(r"onApplyAnnotation:function\(ann\)\{([\s\S]*?)\}\}", src)
-    assert m, "article.js 未找到 onApplyAnnotation 接线"
-    hook = m.group(1)
+    ENG-03 Slice 3：article 视图迁 TS 后钩子在 frontend/src/views/article/panels.ts；
+    真行为面由 A3 真浏览器用例承担（`tests/e2e/test_studio_article_apply_e2e.py` 真实
+    「采纳 → POST /api/article/apply → 正文回写」）。此处保留结构锚，断言对象收紧为
+    **钩子块内**的三处语义位点。"""
+    src = _ts_source("views/article/panels.ts")
+    start = src.index("onApplyAnnotation:")
+    end = src.index("Promise.resolve()", start)
+    hook = src[start:end]
     assert re.search(r"lastSyncedBody", hook), "onApplyAnnotation 未消费 lastSyncedBody（CM5/textarea 回写失效）"
-    assert re.search(r"EA\.value\s*=", hook), "onApplyAnnotation 未回写 textarea（EA.value）"
-    assert re.search(r"__mdpubEditor\.cm", hook), "onApplyAnnotation 未同步 CM5"
+    assert re.search(r"w\.EA\.value\s*=", hook), "onApplyAnnotation 未回写 textarea（EA.value）"
+    assert re.search(r"__mdpubEditor\??\.cm", hook), "onApplyAnnotation 未同步 CM5"
 
 
 def test_article_js_delta_budget_two_spots_only() -> None:
-    """doc §2.2 硬规则：article.js 只许改 2 处（tab 白名单 + onApplyAnnotation 回写），
-    合计 ≤ 120 B。这里直接对源码行做定点断言，防止后续切片顺手再加。"""
-    src = (UI_SRC / "views" / "article.js").read_text(encoding="utf-8")
-    # 两处标记都在同一行内各自完成（单行改动，便于审计）
-    tab_line = next(ln for ln in src.splitlines() if "state.tab=[" in ln)
-    apply_line = next(ln for ln in src.splitlines() if "onApplyAnnotation:function" in ln)
-    assert tab_line is not apply_line
-    assert len(tab_line.encode("utf-8")) < 400, "tab 白名单行异常膨胀"
-    assert len(apply_line.encode("utf-8")) < 700, "onApplyAnnotation 行异常膨胀"
+    """ENG-03 Slice 3 迁移判例：原 article.js「只许改 2 处」（tab 白名单 + onApplyAnnotation
+    回写）的预算规则随文件迁 TS 转为双功能锚存在性断言——两处语义位点都在 TS 源里。"""
+    pure = _ts_source("views/article/pure.ts")
+    panels = _ts_source("views/article/panels.ts")
+    m = re.search(r"VALID_TABS\s*=\s*\[(.*?)\]", pure, re.S)
+    assert m and "editorial" in m.group(1) and "multimodal" in m.group(1)
+    assert "onApplyAnnotation:" in panels
 
 
 # ── BUG-B2-2：引用卡 Schema 对齐 ───────────────────────────────
@@ -417,10 +417,10 @@ def test_b2_s0_contract_zero_delta() -> None:
 
     get_exact = consts["CONTRACT_GET_EXACT"]
     post_exact = consts["CONTRACT_POST_EXACT"]
-    assert len(get_exact) == 93, f"GET 契约锁应为 93（P1-2 后 89；P2 +1；WaveE +3），实为 {len(get_exact)}"
-    assert len(post_exact) == 163, f"POST 契约锁应为 163（157；P2 +1；WaveE +5），实为 {len(post_exact)}"
-    assert len(KINDS) == 40, f"KINDS 应为 40（39；P1-2 +1 material_enrich），实为 {len(KINDS)}"
-    assert len(TASKS) == 47, f"TASKS 应为 47（46；P2 +1 evidence_extract），实为 {len(TASKS)}"
+    assert len(get_exact) == 104, f"GET 契约锁应为 104（含 v1.4 +1），实为 {len(get_exact)}"
+    assert len(post_exact) == 181, f"POST 契约锁应为 181（含 v1.4 +1），实为 {len(post_exact)}"
+    assert len(KINDS) == 42, f"KINDS 应为 42，实为 {len(KINDS)}"
+    assert len(TASKS) == 52, f"TASKS 应为 52（含 Wave3 +1 feedback_distill），实为 {len(TASKS)}"
     # 锁与运行时真值一致（口径同 test_architecture.py::test_route_surface_matches_api_contract）
     assert set(get_exact) == set(_GET_ROUTES) | set(_SSE_GET_ROUTES)
     assert set(post_exact) == (

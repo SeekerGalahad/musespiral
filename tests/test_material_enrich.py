@@ -195,3 +195,15 @@ def test_enrich_actions_confirm_and_params(env: Path, tmp_path: Path) -> None:
         enrich_actions.materials_enrich_payload(ctx, {"confirm": True, "limit": "20"})
     assert enrich_actions.enrich_batch_payload(ctx, {"ids": ["没有"]}) == {"ok": True, "items": {}}
     assert enrich_actions.ROUTES["/api/materials/enrich"] is enrich_actions.materials_enrich_payload
+
+
+def test_opt10_enrich_get_without_ids_returns_recent_20(env: Path, tmp_path: Path) -> None:
+    """OPT-10：GET /api/materials/enrich 不传 ?ids= 时默认返回最近 20 条预加工摘要。"""
+    ctx = _StudioContext(root=Path(tmp_path))
+    assert enrich_actions.enrich_batch_payload(ctx, {}) == {"ok": True, "items": {}}
+    rows = [svc.add_material(_material(f"doc-{i:02d}.md", text=f"第 {i} 篇素材正文内容足够长的一段文本。")) for i in range(25)]
+    esvc.enrich_materials([r["id"] for r in rows], limit=25, chat_fn=_ok_chat([]))
+    res = enrich_actions.enrich_batch_payload(ctx, {})
+    assert res["ok"] is True
+    assert len(res["items"]) == 20
+    assert all("ai_summary" in v for v in res["items"].values())

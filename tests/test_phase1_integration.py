@@ -100,7 +100,9 @@ def test_preflight_route_served_over_http(server) -> None:
     status, data = _json(server, "/api/pipelines/preflight?id=recipe-doc-extract")
     assert status == 200 and data["ok"] is True
     assert data["pipeline_id"] == "recipe-doc-extract"
-    assert data["can_run"] is True  # 单节点纯本地：不受 AI 闸约束
+    # 单节点纯本地：不受 AI 闸约束；但未绑素材且首节点必填 file/path（OPT-07）→ 阻断
+    assert data["can_run"] is False
+    assert data["block_reason"] and "勾选至少 1 份文档" in data["block_reason"]
     assert data["input_check"]["total"] == 0  # 无 mids：只做节点链与算力判定
     assert data["nodes_display"][0]["plugin_id"] == "doc-extract"
 
@@ -129,12 +131,12 @@ def test_contract_lock_matches_runtime_surface() -> None:
     from tests.test_architecture import CONTRACT_GET_EXACT, CONTRACT_POST_EXACT
 
     actual_get = set(_GET_ROUTES) | set(_SSE_GET_ROUTES)
-    assert len(CONTRACT_GET_EXACT) == 93 and len(actual_get) == 93  # P1-2 后 89；P2 +1；WaveE +3
+    assert len(CONTRACT_GET_EXACT) == 104 and len(actual_get) == 104  # v1.4 +1（/api/radar/dates）
     assert actual_get == CONTRACT_GET_EXACT
     assert {"recipes", "preflight"} <= {
         p.rsplit("/", 1)[-1] for p in CONTRACT_GET_EXACT if p.startswith("/api/pipelines/")
     }
-    assert len(CONTRACT_POST_EXACT) == 163  # 157；P2 +1；WaveE +5
+    assert len(CONTRACT_POST_EXACT) == 181  # 180；v1.4 +1（/api/sources/favvault/push）
 
 
 # ── ③ 快照同步：route_manifest 字面量 + openapi.json ───────────────────────
@@ -156,7 +158,7 @@ def test_openapi_snapshot_carries_phase1_routes() -> None:
     params = preflight["get"]["parameters"]
     assert [(p["name"], p["required"]) for p in params] == [("id", True)]
     n_get = sum(1 for v in spec["paths"].values() if "get" in v)
-    assert n_get == 93  # 89；P2 +1；WaveE +3
+    assert n_get == 104  # v1.4 +1（/api/radar/dates）
 
 
 # ── ④ 前端字节门（唯一允许的静态面增量：main.ts 一行分派） ─────────────────

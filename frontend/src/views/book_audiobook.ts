@@ -170,13 +170,29 @@ function note(text: string): HTMLElement {
   return el('p', { className: 'bk-der-note' }, text);
 }
 
-/** 音色表（角色 / 音色 / 语速 / 音高）。act.onSave 收全表。 */
+/** 音色表（角色 / 音色 / 语速 / 音高）。act.onSave 收全表；cast 为空时自动补叙述者与脚本说话人默认行。 */
 export function renderCastTable(
   container: HTMLElement,
-  ctx: { cast: CastRowView[] },
+  ctx: { cast: CastRowView[]; script?: ScriptRowView[] },
   act: { onSave: (cast: Record<string, { voice: string; rate: string; pitch: string }>) => void },
 ): void {
-  const rows: Array<{ id: string; row: CastRowView }> = (ctx.cast || []).map((c) => ({ id: c.id, row: c }));
+  const existing = (ctx.cast || []).filter((c) => c && c.id);
+  const seen = new Set(existing.map((c) => c.id));
+  const seeded: CastRowView[] = [...existing];
+  if (!seen.has(NARRATOR)) {
+    seeded.unshift({ id: NARRATOR, voice: DEFAULT_VOICE, rate: '+0%', pitch: '+0Hz' });
+    seen.add(NARRATOR);
+  }
+  const speakers = speakerChoices(ctx.script, existing);
+  let voiceIdx = 4; // 从晓晓/晓伊等常用角色声线起轮分配
+  for (const sp of speakers) {
+    if (!sp || seen.has(sp)) continue;
+    const v = VOICE_OPTIONS[voiceIdx % VOICE_OPTIONS.length]?.value || DEFAULT_VOICE;
+    voiceIdx += 1;
+    seeded.push({ id: sp, voice: v, rate: '+0%', pitch: '+0Hz' });
+    seen.add(sp);
+  }
+  const rows: Array<{ id: string; row: CastRowView }> = seeded.map((c) => ({ id: c.id, row: c }));
   const tbl = el('table', { className: 'bk-voice-tbl' });
   const head = el('thead');
   const hr = el('tr');

@@ -29,6 +29,7 @@ from typing import Any, Callable, Iterator
 
 from . import budget as budget_mod
 from . import cache as cache_mod
+from . import client as client_mod
 from . import usage as usage_mod
 from .client import chat as _real_chat
 from .profiles import AIError, resolve_profile_name
@@ -211,7 +212,7 @@ def chat_policed(
     if not ok:
         raise BudgetExceeded(reason or f"任务 {task} 预算触顶")
 
-    # ③ 调用 chat()（原函数原样；签名与行为零改动）
+    # ③ 调用 chat()（原函数原样；签名与行为零改动；真实网络路径顺带收集 SSE usage）
     caller = chat_fn if chat_fn is not None else _real_chat
     call_kwargs: dict[str, Any] = {
         "task": task,
@@ -221,9 +222,12 @@ def chat_policed(
     }
     if model:
         call_kwargs["model"] = model
+    if chat_fn is None:
+        client_mod.clear_last_usage()
     text = caller(messages, **call_kwargs)
     if not isinstance(text, str):
         raise AIError("AI 响应格式异常: gateway 收到非字符串返回")
+    tok_usage = (client_mod.pop_last_usage() or {}) if chat_fn is None else {}
 
     # ④ 记账（未命中行 = 出账行）
     usage_mod.append(
@@ -234,6 +238,10 @@ def chat_policed(
         chars_in=chars_in,
         chars_out=len(text),
         run_id=run_id,
+        tokens_in=tok_usage.get("tokens_in"),
+        tokens_out=tok_usage.get("tokens_out"),
+        tokens_reasoning=tok_usage.get("tokens_reasoning"),
+        tokens_cached=tok_usage.get("tokens_cached"),
     )
 
     # ⑤ 写缓存（仅该调用点 opt-in 时；条目上限 LRU 由 cache 内部收口）
@@ -248,12 +256,17 @@ def chat_policed(
             created_at=stamp,
         )
 
-    return {
+    resp: dict[str, Any] = {
         "text": text,
         "cache_hit": False,
         "chars_in": chars_in,
         "chars_out": len(text),
+        "profile": profile_name,
     }
+    for k in ("tokens_in", "tokens_out", "tokens_reasoning", "tokens_cached"):
+        if k in tok_usage:
+            resp[k] = tok_usage[k]
+    return resp
 
 
 def _now_iso() -> str:

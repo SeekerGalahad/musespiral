@@ -45,9 +45,11 @@ export function renderPublishSection(body: HTMLElement, env: MetaEnv): void {
     const tr = el('tr');
     const dot = el('span',
       `health-dot ${light.state === 'ok' ? 'ok' : light.state === 'err' ? 'down' : 'unknown'}`);
-    const cell = el('td', 'nowrap');
-    cell.append(el('span', 'nowrap', light.label), dot);
-    tr.append(cell, el('td', 'nowrap', light.state), el('td', 'nowrap ms-set2-url', light.detail));
+    const statusCell = el('td', 'nowrap');
+    const statusWrap = el('span', 'ms-set2-status');
+    statusWrap.append(dot, el('span', 'nowrap', light.state));
+    statusCell.append(statusWrap);
+    tr.append(el('td', 'nowrap', light.label), statusCell, el('td', 'nowrap ms-set2-url', light.detail));
     table.append(tr);
   }
   body.append(table);
@@ -58,7 +60,7 @@ export function renderPublishSection(body: HTMLElement, env: MetaEnv): void {
 // ── 分区 5：数据维护与灾备 ──────────────────────────────────────────
 
 export function renderMaintainSection(body: HTMLElement, env: MetaEnv): void {
-  head(body, 'Git 灾备（Wave D-1 无损承接）',
+  head(body, 'Git 版本灾备',
     '提交本地文本快照、可选推远端；绝不改你的原稿，只做版本留痕。');
   const backupHost = env.adopt('backup-host');
   body.append(backupHost);

@@ -196,7 +196,7 @@ function injectBookWorkflowBar(): void {
   bar.innerHTML =
     `<button class="btn" type="button" id="bk-wf-local">＋ 加入本地书架</button>` +
     `<button class="btn" type="button" id="bk-wf-txt">⬇ 导出整本 TXT</button>` +
-    `<button class="btn btn-primary" type="button" id="bk-wf-decon">🔬 送入拆书实验室</button>` +
+    `<button class="btn btn-primary" type="button" id="bk-wf-decon">送入拆书实验室</button>` +
     `<button class="btn" type="button" id="bk-wf-tray">🧺 放入创作篮</button>` +
     `<span class="bk-wf-status" id="bk-wf-status"></span>`;
 

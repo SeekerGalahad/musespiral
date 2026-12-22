@@ -3,6 +3,7 @@
  */
 
 import { getJSON, postJSON } from '../core/api';
+import { showToast } from '../core/dom';
 import { stagingTray } from '../core/staging_tray';
 import './attribution_panel.css';
 
@@ -36,7 +37,12 @@ export interface AttributionPayload {
   sample_count?: number;
   top_outliers?: OutlierRow[];
   dimensions?: Record<string, DimensionBucket[]>;
+  title_style_weights?: Record<string, number>;
 }
+
+const STYLE_LABELS: Record<string, string> = {
+  question: '问题式', number: '数字式', emotion: '情绪式', plain: '平述式',
+};
 
 const DIM_LABELS: Record<string, string> = {
   title_style: '标题风格',
@@ -89,17 +95,31 @@ export function mountAttributionPanel(
   host.replaceChildren();
   const summary = document.createElement('p');
   summary.className = 'attr-summary';
+  const weightsLine = document.createElement('p');
+  weightsLine.className = 'attr-summary';
+  weightsLine.hidden = true;
   const list = document.createElement('div');
   list.className = 'attr-list';
   const tableHost = document.createElement('div');
   tableHost.className = 'attr-dims';
+  const actionsRow = document.createElement('div');
+  actionsRow.className = 'attr-actions';
   const brief = document.createElement('button');
   brief.type = 'button';
   brief.className = 'btn';
   brief.textContent = '生成下周建议';
+  const importBtn = document.createElement('button');
+  importBtn.type = 'button';
+  importBtn.className = 'btn btn-ghost';
+  importBtn.textContent = '📊 导入表现报表 (CSV/Excel)';
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = '.csv,.tsv,.xlsx';
+  fileInput.hidden = true;
+  actionsRow.append(brief, importBtn, fileInput);
   const ideas = document.createElement('div');
   ideas.className = 'attr-list';
-  host.append(summary, list, tableHost, brief, ideas);
+  host.append(summary, weightsLine, list, tableHost, actionsRow, ideas);
 
   const renderDimensions = (dims: Record<string, DimensionBucket[]> | undefined): void => {
     tableHost.replaceChildren();
@@ -132,6 +152,16 @@ export function mountAttributionPanel(
   const paint = (payload: AttributionPayload): void => {
     const empty = emptyAttributionText(payload);
     summary.textContent = empty || `近 ${payload.days ?? days} 天 · 样本 ${payload.sample_count ?? 0} 篇`;
+    const entries = Object.entries(payload.title_style_weights ?? {});
+    if (entries.length) {
+      weightsLine.hidden = false;
+      weightsLine.textContent =
+        '标题风格选题加权：' +
+        entries.map(([k, v]) => `${STYLE_LABELS[k] ?? k} ${Number(v).toFixed(2)}x`).join(' · ');
+    } else {
+      weightsLine.hidden = true;
+      weightsLine.textContent = '';
+    }
     list.replaceChildren();
     tableHost.replaceChildren();
     if (empty) return;
@@ -152,6 +182,46 @@ export function mountAttributionPanel(
     if (mine !== ticket || !host.isConnected) return;
     paint(payload);
   };
+
+  importBtn.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      showToast('报表文件超过 4 MB 上限，请裁剪后导入', 'err');
+      return;
+    }
+    importBtn.disabled = true;
+    const isXlsx = file.name.toLowerCase().endsWith('.xlsx');
+    const reader = new FileReader();
+    reader.onload = () => {
+      const body: Record<string, unknown> = { confirm: true, action: 'import_metrics', days, platform: 'mp' };
+      if (isXlsx) {
+        const rawUrl = String(reader.result ?? '');
+        body.xlsx_b64 = rawUrl.includes(',') ? rawUrl.split(',', 2)[1] : rawUrl;
+      } else {
+        body.csv_text = String(reader.result ?? '');
+      }
+      void postJSON<{ ok?: boolean; imported?: number; matched_existing?: number }>(
+        '/api/insight/attribution_brief',
+        body,
+      ).then((res) => {
+        showToast(`已导入 ${res.imported ?? 0} 条表现记录（匹配已有发布 ${res.matched_existing ?? 0} 篇）`, 'ok');
+        return load();
+      }).catch((err: unknown) => {
+        showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`, 'err');
+      }).finally(() => {
+        if (host.isConnected) importBtn.disabled = false;
+      });
+    };
+    reader.onerror = () => {
+      importBtn.disabled = false;
+      showToast('读取报表文件失败', 'err');
+    };
+    if (isXlsx) reader.readAsDataURL(file);
+    else reader.readAsText(file, 'utf-8');
+  });
 
   brief.addEventListener('click', () => {
     const mine = ++ticket;

@@ -17,7 +17,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..core.discovery import feedback as fb_core
+from ..core.discovery import feedback_sources as fb_src
 from ..core.materials import model as mat_model
+from ..infra import feedback_fetch as fb_fetch
 from ..infra.ai import AIError, ai_configured
 from ..infra.ai.gateway import chat_policed
 from ..jobs.store import now_iso
@@ -245,9 +247,81 @@ def import_feedback_file(
     )
 
 
+_FALLBACK_HINT = "可改用人工粘贴评论/弹幕文本或上传 .txt/.csv/.json 文件"
+
+
+def fetch_and_import_feedback(
+    source_url: str,
+    *,
+    platform: str = "",
+    max_items: int = fb_src.DEFAULT_MAX_ITEMS,
+    use_ai: bool = False,
+    persist: bool = True,
+    max_insights: int = 12,
+    fetch_fn: fb_fetch.FetchFn | None = None,
+    chat_fn: ChatFn | None = None,
+) -> dict[str, Any]:
+    """只读拉取公开受众反馈源（B 站弹幕/HN/公开 RSS 或 JSON）并接入导入聚类管线。"""
+    src = fb_src.detect_feedback_source(source_url)
+    limit = max(1, min(int(max_items or fb_src.DEFAULT_MAX_ITEMS), fb_src.MAX_ITEMS_CEILING))
+    resolved_plat = (platform or src.platform or "generic").strip().lower() or "generic"
+
+    try:
+        if src.kind == "bilibili_video":
+            meta = fb_fetch.fetch_bilibili_pagelist(src.identifier, fetch_fn=fetch_fn)
+            cid = fb_src.extract_bilibili_cid_from_pagelist(meta["text"])
+            dm = fb_fetch.fetch_bilibili_danmaku_xml(cid, fetch_fn=fetch_fn)
+            comments = fb_src.parse_bilibili_danmaku_xml(dm["text"], max_items=limit)
+        elif src.kind == "bilibili_danmaku_xml":
+            dm = fb_fetch.fetch_bilibili_danmaku_xml(src.cid, fetch_fn=fetch_fn)
+            comments = fb_src.parse_bilibili_danmaku_xml(dm["text"], max_items=limit)
+        elif src.kind == "hn_item":
+            doc = fb_fetch.fetch_hn_item(src.identifier, fetch_fn=fetch_fn)
+            comments = fb_src.parse_hn_item_json(doc["text"], max_items=limit)
+        elif src.kind == "youtube_video":
+            raise ValueError(
+                "YouTube 单视频评论接口需 API 密钥，零认证模式请提供频道公开 Feed 链接"
+                f"（youtube.com/feeds/videos.xml?channel_id=...），或{_FALLBACK_HINT}"
+            )
+        else:
+            doc = fb_fetch.fetch_public_document(src.normalized_url, fetch_fn=fetch_fn)
+            comments = fb_src.parse_public_document(
+                doc["text"],
+                content_type=str(doc.get("content_type") or ""),
+                platform=resolved_plat,
+                max_items=limit,
+            )
+    except fb_fetch.FeedbackFetchError as exc:
+        raise ValueError(f"自动采集受众反馈失败（{exc}）；{_FALLBACK_HINT}") from None
+    except ValueError as exc:
+        # 解析期拒绝（如 DOCTYPE/XXE 防护、响应非公开 Feed 结构）同样降级为可读失败提示，
+        # 引导人工粘贴，而非把底层安全策略原文直接抛给用户。
+        raise ValueError(f"自动采集受众反馈失败（{exc}）；{_FALLBACK_HINT}") from None
+
+    if not comments:
+        raise ValueError(f"未能从该公开链接提取到有效评论或弹幕；{_FALLBACK_HINT}")
+
+    payload_json = fb_src.comments_to_json_payload(comments)
+    res = import_feedback(
+        payload_json,
+        fmt="json",
+        platform=resolved_plat,
+        source_label=src.normalized_url,
+        use_ai=use_ai,
+        persist=persist,
+        max_insights=max_insights,
+        chat_fn=chat_fn,
+    )
+    res["source_url"] = src.normalized_url
+    res["source_kind"] = src.kind
+    res["fetched_count"] = len(comments)
+    return res
+
+
 __all__ = [
     "AUDIENCE_FEEDBACK_SUB_TYPE",
     "CLUSTER_PROMPT_TEMPLATE",
+    "fetch_and_import_feedback",
     "import_feedback",
     "import_feedback_file",
 ]

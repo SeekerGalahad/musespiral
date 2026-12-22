@@ -395,14 +395,14 @@ def test_contract_lock_membership() -> None:
     # TierC C5（2026-12-04）：GET +1（derive）；POST +8（storyboard/{build,save,render,approve} + audiobook/{speakers,script/save,cast,render}）
     # TierC F3（2026-12-05）：GET 77→78（derive/file 关键帧图）；POST 142→143（storyboard/animatic）
     # Studio 2.0 Phase 1（2026-12-10，契约 §3.34）：GET 86→88（pipelines/recipes、pipelines/preflight）
-    assert len(CONTRACT_GET_EXACT) == 93 and len(CONTRACT_POST_EXACT) == 163  # Phase1 后 88/155；补强 +1/+2；P2 +1 GET +1 POST；WaveE +3/+5
+    assert len(CONTRACT_GET_EXACT) == 104 and len(CONTRACT_POST_EXACT) == 181  # +v1.4(radar/dates + favvault/push)
 
 
 def test_job_kind_and_provenance_op_registered() -> None:
     from musespiral.core.materials import model
     from musespiral.jobs.store import KINDS
 
-    assert "localbook_fetch" in KINDS and len(KINDS) == 40  # TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；F3 +fiction_animatic；拆书 +fiction_deconstruct；跨菜单 +book_export_txt；P1-2 +material_enrich
+    assert "localbook_fetch" in KINDS and len(KINDS) == 42  # TierC C0 +book_import；C1 +book_compile；TierC C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；F3 +fiction_animatic；拆书 +fiction_deconstruct；跨菜单 +book_export_txt；P1-2 +material_enrich
     assert "adopt" in model.PROVENANCE_OPS
     # 单链豁免真的生效（原始 text 携带单条 adopt 链可通过校验）
     row = model.make_material(
@@ -428,3 +428,92 @@ def test_chapter_cap_aligned_with_network_book() -> None:
     from musespiral.studio.book_actions import CHAPTER_CAP as STUDIO_CAP
 
     assert CHAPTER_CAP == STUDIO_CAP == 200_000
+
+
+def test_opt04_author_suffix_stripped_and_reparse_pattern_aliases(
+    server, tmp_path: Path
+) -> None:
+    """OPT-04：提取 author 后剥离书名尾部 `作者：xxx`；reparse 兼容 pattern / custom_regex / disambiguate。"""
+    lines = ["作者：扑街天线", ""]
+    for i in range(1, 7):
+        lines.append(f"第{i}节")
+        lines.append(f"\u3000\u3000第{i}章 测试标题{i}")
+        lines.append(f"第{i}章正文。")
+    book = tmp_path / "系统很抽象，还好我也是 作者：扑街天线.txt"
+    book.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    meta = svc.add_book(str(book))
+    assert meta["title"] == "系统很抽象，还好我也是"
+    assert meta["author"] == "扑街天线"
+    assert meta["chapters"] == 6 and meta["filtered_noise_headings"] == 6
+    assert svc.book_chapter(meta["id"], 1)["content"].startswith("第1章正文。")
+
+    # reparse 关闭消歧 → 12 条（6 节 + 6 章）
+    code, body = _request(
+        server,
+        "POST",
+        "/api/localbook/reparse",
+        {"id": meta["id"], "disambiguate": False, "confirm": True},
+    )
+    assert code == 200 and body["book"]["chapters"] == 12
+    assert body["book"]["filtered_noise_headings"] == 0
+
+    # reparse 支持 pattern 与 custom_regex 两个别名
+    code, body_pat = _request(
+        server,
+        "POST",
+        "/api/localbook/reparse",
+        {"id": meta["id"], "pattern": r"^第\d+章\s+.+$", "confirm": True},
+    )
+    assert code == 200 and body_pat["book"]["chapters"] == 6
+    code, body_re = _request(
+        server,
+        "POST",
+        "/api/localbook/reparse",
+        {"id": meta["id"], "custom_regex": r"^第\d+节$", "confirm": True},
+    )
+    assert code == 200 and body_re["book"]["chapters"] == 6
+    # 非法正则 → 400
+    code, bad_re = _request(
+        server,
+        "POST",
+        "/api/localbook/reparse",
+        {"id": meta["id"], "pattern": "([unclosed", "confirm": True},
+    )
+    assert code == 400 and "正则" in bad_re["error"]
+
+
+def test_opt11_toc_pagination_and_missing_id_message(server, book_file: Path) -> None:
+    """OPT-11：/api/localbook/toc 支持 offset/limit 分页；from-local-chapters 缺 id 报错文案准确。"""
+    code, added = _request(
+        server, "POST", "/api/localbook/add", {"path": str(book_file), "confirm": True}
+    )
+    assert code == 200
+    bid = added["book"]["id"]
+
+    # 不传分页 → 原全量行为
+    code, full = _request(server, "GET", f"/api/localbook/toc?id={bid}")
+    assert code == 200 and full["total"] == 3 and len(full["chapters"]) == 3
+    assert "offset" not in full and "limit" not in full
+
+    # 传 limit & offset → 切片且 total 仍为全书总数
+    code, page = _request(server, "GET", f"/api/localbook/toc?id={bid}&offset=1&limit=1")
+    assert code == 200 and page["total"] == 3 and len(page["chapters"]) == 1
+    assert page["chapters"][0]["index"] == 2
+    assert page["offset"] == 1 and page["limit"] == 1
+
+    # 非法分页参数 → 400
+    code, bad_lim = _request(server, "GET", f"/api/localbook/toc?id={bid}&limit=abc")
+    assert code == 400 and "limit" in bad_lim["error"]
+    code, bad_off = _request(server, "GET", f"/api/localbook/toc?id={bid}&offset=-1")
+    assert code == 400 and "offset" in bad_off["error"]
+
+    # /api/materials/from-local-chapters 缺 id → 不再出现误导的「root 内相对路径/平台码」
+    code, err = _request(
+        server,
+        "POST",
+        "/api/materials/from-local-chapters",
+        {"chapters": [1], "confirm": True},
+    )
+    assert code == 400
+    assert err["error"] == "缺少必填字段 id（本地书 book_id）"

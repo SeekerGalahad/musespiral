@@ -256,6 +256,7 @@ def test_list_books_shape(root: Path, book: str) -> None:
     row = books[0]
     assert row["slug"] == "demo"
     assert row["title"] == "演示书"
+    assert row["chapters"] == 2
     assert row["chars"] > 0
     assert row["last_node_id"] == "n000002"
     assert row["progress"] == 0.0  # 未设 targets.total_chars

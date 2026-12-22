@@ -9,6 +9,7 @@
  *   正式采纳（per-tag 忙态锁防连点）。当前 triage.tags 由宿主 callback 读取。
  */
 import { getJSON, postJSON, waitForJob, isAbortError } from '../core/api';
+import { askDialogConfirm } from '../core/dialogs';
 import { escHtml, showToast } from '../core/dom';
 import './material_enrich_badge.css';
 
@@ -95,7 +96,11 @@ export function mountMaterialEnrichBadge(
 
   const runBatch = async (): Promise<void> => {
     if (jobInFlight || destroyed) return;
-    const ok = window.confirm('预加工未整理素材？\n将按已配置的任务路由批量生成候选摘要与建议标签（单批上限 20 条），结果仅存候选区，不会直接修改素材；点建议标签「+」采纳后才正式写入。');
+    const ok = await askDialogConfirm({
+      title: '预加工未整理素材',
+      message: '将按已配置的任务路由批量生成候选摘要与建议标签（单批上限 20 条），结果仅存候选区，不会直接修改素材；点建议标签「+」采纳后才正式写入。',
+      confirmText: '开始预加工',
+    });
     if (!ok) return;
     jobInFlight = true;
     btn.disabled = true;

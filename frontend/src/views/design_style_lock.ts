@@ -10,6 +10,14 @@
  */
 import { getJSON, postJSON, type RequestOptions } from '../core/api';
 import { escHtml, showToast } from '../core/dom';
+import {
+  bindBrandKitControls,
+  renderBrandKitCreatorHtml,
+  renderBrandKitSelectorHtml,
+  type BrandKitOption,
+} from './design_brand_kit';
+
+export type { BrandKitOption } from './design_brand_kit';
 
 export interface StyleLock {
   theme?: string;
@@ -108,7 +116,7 @@ export interface StyleLockState {
   source: 'design' | 'deck' | 'none';
 }
 
-/** 读面：`GET /api/visual/design` + `GET /api/xhs_deck`（无稿/404 各自静默为 null）。 */
+/** 读面：`GET /api/visual/design?optional=1` + `GET /api/xhs_deck`（无稿静默为 null，零 404 探测噪音）。 */
 export async function loadStyleLock(
   article: string,
   opts: RequestOptions = {},
@@ -117,7 +125,7 @@ export async function loadStyleLock(
   if (!rel) return { lock: null, source: 'none' };
   const q = `article=${encodeURIComponent(rel)}`;
   const [design, deck] = await Promise.all([
-    getJSON<{ style_lock?: StyleLock | null }>(`/api/visual/design?${q}`, opts).catch(() => null),
+    getJSON<{ style_lock?: StyleLock | null }>(`/api/visual/design?${q}&optional=1`, opts).catch(() => null),
     getJSON<{ style_lock?: StyleLock | null }>(`/api/xhs_deck?${q}`, opts).catch(() => null),
   ]);
   const lock = pickStyleLock(design?.style_lock, deck?.style_lock);
@@ -155,7 +163,7 @@ export async function saveStyleLock(
   const rel = String(article ?? '').trim();
   if (!rel) throw new Error('先选择文章');
   const design = await getJSON<DesignReplay>(
-    `/api/visual/design?article=${encodeURIComponent(rel)}`,
+    `/api/visual/design?article=${encodeURIComponent(rel)}&optional=1`,
     opts,
   ).catch(() => null);
   if (design && design.kind && design.template) {
@@ -190,14 +198,15 @@ export async function saveStyleLock(
 export interface StyleLockOptions {
   slots: string[];
   materials: Array<{ id: string; label: string }>;
+  kits?: BrandKitOption[];
+  defaultKitId?: string;
 }
 
-/** 锚点候选：色槽取 `GET /api/visual/templates`（服务端 SEMANTIC_COLOR_SLOTS 同源），
- *  参考素材取素材库 `type=image`（`GET /api/materials`）。两者读失败均降级为空。 */
+/** 锚点候选：色槽取 `/api/visual/templates`，参考素材取 `/api/materials`，品牌包取 `/api/brand_kits`。 */
 export async function fetchStyleLockOptions(
   opts: RequestOptions = {},
 ): Promise<StyleLockOptions> {
-  const [tpl, mats] = await Promise.all([
+  const [tpl, mats, bk] = await Promise.all([
     getJSON<{ items?: Array<{ color_slots?: string[] }>; slot_hexes?: Record<string, string> }>(
       '/api/visual/templates',
       opts,
@@ -206,12 +215,27 @@ export async function fetchStyleLockOptions(
       '/api/materials?type=image&limit=60',
       opts,
     ).catch(() => null),
+    getJSON<{
+      default_id?: string;
+      kits?: Array<{ id?: string; name?: string; theme?: string; style_ref_material_ids?: string[] }>;
+    }>(
+      '/api/brand_kits',
+      opts,
+    ).catch(() => null),
   ]);
   const slots = tpl?.items?.[0]?.color_slots ?? Object.keys(tpl?.slot_hexes ?? {});
   const materials = (mats?.items ?? [])
     .filter((m) => m && m.id)
     .map((m) => ({ id: String(m.id), label: String(m.title || m.id) }));
-  return { slots, materials };
+  const kits = (bk?.kits ?? [])
+    .filter((k) => k && k.id)
+    .map((k) => ({
+      id: String(k.id),
+      name: String(k.name || k.id),
+      theme: String(k.theme || DEFAULT_STYLE_THEME),
+      ref_material_id: String(k.style_ref_material_ids?.[0] || ''),
+    }));
+  return { slots, materials, kits, defaultKitId: String(bk?.default_id || '') };
 }
 
 // ── 锚点条 DOM（紧凑条，展开后是可保存的表单）─────────────────────────
@@ -244,6 +268,7 @@ export function renderStyleLockBar(): HTMLElement {
       🎨 系列视觉锚点 <span class="dv-wb-lock-state" data-dv-lock="state">未锁定</span>
     </button>
     <div class="dv-wb-lock-body" data-dv-lock="body" hidden>
+      ${renderBrandKitSelectorHtml()}
       <label class="dv-wb-field"><span>主题</span>
         <input class="input" data-dv-lock="theme" maxlength="${STYLE_LOCK_THEME_MAX}" placeholder="${DEFAULT_STYLE_THEME}" aria-label="系列主题"></label>
       <label class="dv-wb-field"><span>主题色槽</span>
@@ -257,11 +282,12 @@ export function renderStyleLockBar(): HTMLElement {
         <button class="btn btn-primary" type="button" data-dv-lock="save">保存锚点</button>
         <button class="btn" type="button" data-dv-lock="clear">解除锁定</button>
       </div>
+      ${renderBrandKitCreatorHtml()}
     </div>`;
   return bar;
 }
 
-/** 绑定锚点条：读面回填、保存/解除走 `saveStyleLock`。 */
+/** 绑定锚点条：读面回填、保存/解除走 `saveStyleLock`，品牌包 CRUD 委派给 `design_brand_kit.ts`。 */
 export function bindStyleLockBar(bar: HTMLElement): StyleLockBarHandle {
   const el = <T extends Element = HTMLElement>(key: string): T | null =>
     bar.querySelector<T>(`[data-dv-lock="${key}"]`);
@@ -288,6 +314,7 @@ export function bindStyleLockBar(bar: HTMLElement): StyleLockBarHandle {
 
   const fillOptions = async (): Promise<void> => {
     const opts = await fetchStyleLockOptions();
+    brandKitPanel.update(opts.kits ?? [], String(opts.defaultKitId || ''));
     if (slotEl) {
       slotEl.innerHTML = '<option value="">不锁定</option>' +
         opts.slots.map((s) => `<option value="${escHtml(s)}">${escHtml(s)}</option>`).join('');
@@ -298,6 +325,14 @@ export function bindStyleLockBar(bar: HTMLElement): StyleLockBarHandle {
     }
     filled = true;
   };
+
+  const brandKitPanel = bindBrandKitControls(bar, {
+    onApplyKit: (k) => {
+      if (themeEl) themeEl.value = k.theme;
+      if (refEl && k.ref_material_id) refEl.value = k.ref_material_id;
+    },
+    onReloadOptions: fillOptions,
+  });
 
   const draft = (): StyleLockDraft => ({
     theme: themeEl?.value ?? '',

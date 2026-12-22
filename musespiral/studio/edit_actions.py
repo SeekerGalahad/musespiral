@@ -14,7 +14,9 @@ from __future__ import annotations
 import secrets
 from typing import Any
 
+from pathlib import Path
 from ..infra import ai
+from ..infra.storage.filesystem import atomic_write_bytes, backup_article
 from ..jobs.store import now_iso
 from ..services import annotate_service, article_apply
 from .annotations import _mutate_annotations, _read_annotations, _save_body
@@ -25,6 +27,7 @@ from .security import (
     _rel,
     _require_str,
     _resolve_file,
+    _resolve_inside,
 )
 
 
@@ -45,6 +48,71 @@ def _action_save(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
     except OSError as exc:
         return _error_payload(exc, ctx.root)
     return {"ok": True, "article": article_rel}
+
+
+def _extract_md_title(content: str, fallback: str) -> str:
+    for line in content.splitlines():
+        s = line.strip()
+        if s.startswith("# "):
+            title = s[2:].strip()
+            if title:
+                return title
+    return fallback
+
+
+def _ensure_frontmatter(content: str, title: str) -> str:
+    stripped = content.lstrip("\ufeff")
+    if stripped.startswith("---\n") or stripped.startswith("---\r\n"):
+        return stripped
+    safe_title = title.replace("\\", "\\\\").replace('"', '\\"')
+    header = (
+        "---\n"
+        f'title: "{safe_title}"\n'
+        "status: draft\n"
+        f"created_at: {now_iso()}\n"
+        "---\n\n"
+    )
+    return header + stripped
+
+
+def _action_article_import_local(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/article/import_local {filename, content, overwrite?, confirm:true}（v1.0.1）。
+
+    用于发布中心导入本地 `.md`/`.markdown` 文件：
+    - 校验路径安全（禁止绝对路径与 `..` 越界）且仅接受 `.md`/`.markdown`；
+    - 目标已存在且 `overwrite` 非真时返回 `409 Conflict`；
+    - 若原文缺少 YAML frontmatter，自动注入最小头（title/status/created_at）并原子落盘。
+    """
+    raw_name = data.get("filename") if data.get("filename") is not None else data.get("article")
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        raise _HttpError(400, "缺少必填字段 filename（需 .md 文件名或工作区内相对路径）")
+    content = data.get("content")
+    if not isinstance(content, str):
+        raise _HttpError(400, "缺少必填字段 content（Markdown 文本内容）")
+    overwrite = bool(data.get("overwrite", False))
+
+    rel_raw = raw_name.strip().replace("\\", "/")
+    if rel_raw.lower().endswith(".markdown"):
+        rel_raw = rel_raw[:-9] + ".md"
+    if not rel_raw.lower().endswith(".md"):
+        raise _HttpError(400, "仅支持导入 .md 或 .markdown 文件")
+
+    target = _resolve_inside(ctx.root, rel_raw)
+    existed = target.exists()
+    rel = _rel(ctx.root, target)
+    if existed and not overwrite:
+        raise _HttpError(409, f"文章已存在: {rel}（请重命名或确认覆盖）")
+
+    title = _extract_md_title(content, target.stem)
+    final_text = _ensure_frontmatter(content, title)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if existed:
+            backup_article(target)
+        atomic_write_bytes(target, final_text.encode("utf-8"))
+    except OSError as exc:
+        return _error_payload(exc, ctx.root)
+    return {"ok": True, "article": rel, "created": not existed}
 
 
 def _action_article_apply(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:

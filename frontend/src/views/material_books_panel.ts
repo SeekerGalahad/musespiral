@@ -15,6 +15,7 @@ import { getJSON } from '../core/api';
 import { escHtml, showToast } from '../core/dom';
 import { stagingTray } from '../core/staging_tray';
 import { buildWorkflowHash } from '../core/workflow_context';
+import { formatBookAuthor } from './material/sanitize';
 import { openPipelinePicker } from './material_pipeline_picker';
 import './material_books_panel.css';
 
@@ -121,15 +122,17 @@ export function renderMaterialBookCard(book: MaterialBookSummary): string {
   if (book.bundle_id) badges.push(`<span class="badge">整书聚合包${book.bundle_chapters_count ? ` (${book.bundle_chapters_count}章)` : ''}</span>`);
   if (book.deconstruct_run_id) badges.push(`<span class="badge pass">已拆书</span>`);
 
+  const authorLine = formatBookAuthor(book.author, book.source_name);
+
   return (
     `<article class="mat-book-card" data-book-key="${escHtml(book.book_key)}">` +
     `<div class="mat-book-head">` +
     `<div><h3 class="mat-book-title">📚 ${escHtml(book.name)}</h3>` +
-    `<div class="mat-book-meta">${book.author ? `<span>作者：${escHtml(book.author)}</span>` : ''}${badges.join('')}</div></div>` +
+    `<div class="mat-book-meta">${authorLine ? `<span>${escHtml(authorLine)}</span>` : ''}${badges.join('')}</div></div>` +
     `</div>` +
     `<div class="mat-book-acts">` +
     `<button class="btn" type="button" data-bk-act="expand">📖 展开章节</button>` +
-    `<button class="btn" type="button" data-bk-act="decon">🔬 ${book.deconstruct_run_id ? '查看拆书' : '拆书'}</button>` +
+    `<button class="btn" type="button" data-bk-act="decon">${book.deconstruct_run_id ? '查看拆书' : '拆书'}</button>` +
     `<button class="btn" type="button" data-bk-act="compose">✍ 送入创作工坊</button>` +
     `<button class="btn" type="button" data-bk-act="pipeline">⚡ 送入流水线</button>` +
     `<button class="btn" type="button" data-bk-act="tray">🧺 放入创作篮</button>` +

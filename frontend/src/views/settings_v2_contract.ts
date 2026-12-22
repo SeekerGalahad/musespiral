@@ -192,6 +192,8 @@ export interface SettingsMountDeps {
   loadVoice?: () => Promise<VoiceDistillModule>;
   loadBackup?: () => Promise<BackupBadgeModule>;
   loadLanDrop?: () => Promise<CaptureDrawerModule>;
+  /** 系统健康 / Doctor 面板数据面（默认 GET /api/health?doctor=1；测试可注入）。 */
+  fetchDoctorHealth?: () => Promise<Record<string, unknown>>;
   storage?: StorageLike | null;
 }
 

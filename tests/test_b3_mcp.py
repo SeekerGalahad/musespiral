@@ -184,10 +184,10 @@ def test_protocol_errors_and_cancellation(mcp_env: tuple[Path, Path]) -> None:
     assert srv.handle_message(_rpc("ping", {}, 99)) is None
 
 
-# ── 2. tools/list 与 18 个工具 ───────────────────────────────────────
+# ── 2. tools/list 与 20 个工具 ───────────────────────────────────────
 
 
-def test_tools_list_has_exact_18_tools(mcp_env: tuple[Path, Path]) -> None:
+def test_tools_list_has_exact_20_tools(mcp_env: tuple[Path, Path]) -> None:
     # 8→14（Tier C C4，2026-12-04，正典=TierC-02 §六）：书稿域 6 只读工具
     # （book_list/book_tree/book_read_node/book_context/codex_query/hooks_list）
     # 追加在既有 8 工具之后；全量只读，--read-only 下可用。
@@ -195,6 +195,8 @@ def test_tools_list_has_exact_18_tools(mcp_env: tuple[Path, Path]) -> None:
     # propose_state / stage_draft 追加在末尾（只写 state/patches/ 候选区）。
     # 16→18（P1-3，2026-12-11）：拆书只读树 deconstruct_list /
     # deconstruct_tree_query 追加在末尾（L0 只读，--read-only 下可用）。
+    # 18→20（SB-M3，2026-12-12）：逆向设定集 bible_overview / bible_query
+    # 追加在末尾（L0 只读，--read-only 下可用）。
     root, _ = mcp_env
     srv = McpStdioServer(root=root)
     resp = srv.handle_message(_rpc("tools/list", {}, 1))
@@ -220,6 +222,23 @@ def test_tools_list_has_exact_18_tools(mcp_env: tuple[Path, Path]) -> None:
         "stage_draft",
         "deconstruct_list",
         "deconstruct_tree_query",
+        "bible_overview",
+        "bible_query",
+        "material_highlights",
+        "evidence_matrix_run",
+        "xhs_deck_build",
+        "video_status",
+        "studio_home_summary",
+        "list_style_dna",
+        "bind_style_dna",
+        "list_writing_constraints",
+        "distill_feedback_draft",
+        "preview_video_storyboard",
+        "import_radar_digest",
+        "draft_from_radar",
+        "manage_writing_constraint",
+        "list_radar_dates",
+        "sync_favvault_sparks",
     ]
     for t in tools:
         assert t["inputSchema"]["type"] == "object"
@@ -718,7 +737,72 @@ def test_subprocess_stdio_e2e(mcp_env: tuple[Path, Path]) -> None:
     assert responses[0]["id"] == 1 and responses[0]["result"]["protocolVersion"] == "2024-11-05"
     # Tier C C4（2026-12-04）+6 书稿域只读工具（正典=TierC-02 §六）；
     # D3（2026-12-06）+2 A/B 档候选工具 propose_state/stage_draft（正典=MCP 写入面裁决 §3.1）；
-    # P1-3（2026-12-11）+2 拆书只读树工具
-    assert responses[1]["id"] == 2 and len(responses[1]["result"]["tools"]) == 18
+    # P1-3（2026-12-11）+2 拆书只读树工具；SB-M3（2026-12-12）+2 设定集只读工具；
+    # Wave 1-1A（2026-12-17）+4 高阶媒体与研究工具（material_highlights/evidence_matrix_run/xhs_deck_build/video_status）
+    # v1.2 轨道 D1+D2（2026-12-20）+7 工具（24→31）；v1.3 +2（33）；v1.4 +2（35）
+    assert responses[1]["id"] == 2 and len(responses[1]["result"]["tools"]) == 35
     assert responses[2]["id"] == 3 and len(responses[2]["result"]["resources"]) == 3
     assert responses[3]["id"] == 4 and responses[3]["result"]["isError"] is True
+
+
+def test_v14_mcp_list_radar_dates_and_sync_favvault_sparks(
+    mcp_env: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, _ = mcp_env
+    radar_dir = tmp_path / "radar"
+    radar_dir.mkdir()
+    (radar_dir / "资讯雷达-2026-12-20.md").write_text("# 2026-12-20\n", encoding="utf-8")
+    (radar_dir / "资讯雷达-2026-12-21.md").write_text("# 2026-12-21\n", encoding="utf-8")
+
+    ro_srv = McpStdioServer(root=root, read_only=True)
+    srv = McpStdioServer(root=root, read_only=False)
+
+    # 1. list_radar_dates 只读模式下正常返回日期降序
+    r_dates = ro_srv.handle_message(
+        _rpc("tools/call", {"name": "list_radar_dates", "arguments": {"source": str(radar_dir), "limit": 5}}, 1)
+    )
+    dates_data = _parse_tool_json(r_dates)
+    assert dates_data["ok"] is True
+    assert [d["date"] for d in dates_data["dates"]] == ["2026-12-21", "2026-12-20"]
+
+    # 2. sync_favvault_sparks --read-only 下 confirm=true 被拒绝
+    r_ro = ro_srv.handle_message(
+        _rpc("tools/call", {"name": "sync_favvault_sparks", "arguments": {"confirm": True}}, 2)
+    )
+    assert r_ro["result"]["isError"] is True
+    assert "read-only" in r_ro["result"]["content"][0]["text"]
+
+    # 3. sync_favvault_sparks 非 loopback base 被 SSRF 白名单拦截
+    bad_base = "".join(["ht", "tp://", "8.8.8.8:47615"])
+    r_ssrf = srv.handle_message(
+        _rpc("tools/call", {"name": "sync_favvault_sparks", "arguments": {"base": bad_base}}, 3)
+    )
+    assert r_ssrf["result"]["isError"] is True
+
+    # 4. 未注册 favvault_nexus 源时 dry-run 与 confirm=true 均灰灯降级，零异常零 token 泄漏
+    from musespiral.infra.sources import favvault_nexus
+
+    monkeypatch.setenv("FAVVAULT_NEXUS_TOKEN", "secret_tok_987654")
+    monkeypatch.setattr(
+        favvault_nexus.FavVaultNexusClient,
+        "healthz",
+        lambda self: {"status": "down", "error": "connection refused"},
+    )
+    r_dry = srv.handle_message(
+        _rpc("tools/call", {"name": "sync_favvault_sparks", "arguments": {}}, 4)
+    )
+    dry_data = _parse_tool_json(r_dry)
+    assert dry_data["dry_run"] is True
+    assert dry_data["registered"] is False
+    assert dry_data["status"] == "down"
+    assert "secret_tok_987654" not in json.dumps(dry_data)
+
+    r_unreg = srv.handle_message(
+        _rpc("tools/call", {"name": "sync_favvault_sparks", "arguments": {"confirm": True}}, 5)
+    )
+    unreg_data = _parse_tool_json(r_unreg)
+    assert unreg_data["registered"] is False
+    assert unreg_data["status"] == "down"
+    assert unreg_data["added"] == 0

@@ -134,7 +134,10 @@ export function renderRecipeCard(doc: RecipesDoc, recipe: RecipeView): PlxEl {
   meta.appendChild(
     mk(doc, 'span', `ms-plx-chip ${recipe.uses_ai ? 'is-ai' : 'is-local'}`, recipeCostLabel(recipe)),
   );
-  meta.appendChild(mk(doc, 'span', 'ms-plx-chip is-quiet', recipeAcceptsLabel(recipe)));
+  const acceptsText = recipeAcceptsLabel(recipe);
+  const acceptsChip = mk(doc, 'span', 'ms-plx-chip is-quiet', acceptsText);
+  acceptsChip.setAttribute('title', acceptsText);
+  meta.appendChild(acceptsChip);
   if (recipe.batch_mode === 'single_first') {
     meta.appendChild(mk(doc, 'span', 'ms-plx-chip is-quiet', '单文件处理'));
   }

@@ -94,10 +94,14 @@ export function preflightPath(pipelineId: string, materialIds: string[]): string
   return mids.length ? `${base}&mids=${encodeURIComponent(mids.join(','))}` : base;
 }
 
-/** 输入分桶一行话（「绑定的 10 项素材中 1 项兼容 · 9 项跳过」）。 */
+/** 输入分桶一行话（「绑定的 10 项素材中 1 项兼容 · 9 项跳过」）；can_run=false 且无绑定素材时返回空串，避免与阻断提示自相矛盾。 */
 export function inputCheckLabel(pf: PreflightPayload): string {
   const total = Number(pf.input_check?.total ?? 0);
-  if (!total) return '未绑定上游素材（可直接运行；首节点使用节点配置里的本地文件）';
+  if (!total) {
+    return pf.can_run
+      ? '未绑定上游素材（可直接运行；首节点使用节点配置里的本地文件）'
+      : '';
+  }
   const ok = pf.input_check?.compatible?.length ?? 0;
   return `绑定的 ${total} 项素材中 ${ok} 项兼容 · ${total - ok} 项跳过`;
 }

@@ -83,22 +83,44 @@ def _action_localbook_add(ctx: _StudioContext, data: dict[str, Any]) -> dict[str
     return {"ok": True, "book": meta}
 
 
+def _require_book_id(data: dict[str, Any]) -> str:
+    """请求体必填 id（本地书 book_id；避免误用 _require_str 的路径/平台码文案）。"""
+    raw = data.get("id")
+    if not isinstance(raw, str) or not raw.strip():
+        raise _HttpError(400, "缺少必填字段 id（本地书 book_id）")
+    return raw.strip()
+
+
 def _action_localbook_remove(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
     """POST /api/localbook/remove {id}：下架一本书（原文件零触碰）。"""
-    book_id = _require_str(data, "id")
+    book_id = _require_book_id(data)
     with _http_400_on(localbook_service.LocalBookError):
         result = localbook_service.remove_book(book_id)
     return result
 
 
 def _action_localbook_reparse(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/localbook/reparse {id, rule?}：换章节规则重解析（插件入口）。"""
-    book_id = _require_str(data, "id")
-    rule = data.get("rule")
-    if rule is not None and not isinstance(rule, str):
-        raise _HttpError(400, f"rule 必须是字符串（规则 id）: {rule!r}")
+    """POST /api/localbook/reparse {id, rule?, pattern?, custom_regex?, disambiguate?}：换规则重解析。"""
+    book_id = _require_book_id(data)
+    for key, label in (
+        ("rule", "规则 id"),
+        ("pattern", "正则表达式"),
+        ("custom_regex", "正则表达式"),
+    ):
+        val = data.get(key)
+        if val is not None and not isinstance(val, str):
+            raise _HttpError(400, f"{key} 必须是字符串（{label}）: {val!r}")
+    disambiguate = data.get("disambiguate", True)
+    if not isinstance(disambiguate, bool):
+        raise _HttpError(400, f"disambiguate 必须是布尔值: {disambiguate!r}")
     with _http_400_on(localbook_service.LocalBookError):
-        meta = localbook_service.reparse_book(book_id, rule=rule or "")
+        meta = localbook_service.reparse_book(
+            book_id,
+            rule=data.get("rule") or "",
+            pattern=data.get("pattern") or "",
+            custom_regex=data.get("custom_regex") or "",
+            disambiguate=disambiguate,
+        )
     return {"ok": True, "book": meta}
 
 
@@ -110,7 +132,7 @@ def _action_from_local_chapters(ctx: _StudioContext, data: dict[str, Any]) -> di
     章节 URL，章号是唯一标识）。提交期零落盘（预览纪律），素材全部由 job 写。
     `book` 只用于 job 参数展示（书名以 meta 为准，不信客户端自报）。
     """
-    book_id = _require_str(data, "id")
+    book_id = _require_book_id(data)
     chapters = data.get("chapters")
     book = data.get("book")
     if book is not None and not isinstance(book, dict):
@@ -141,10 +163,24 @@ def _localbook_info_payload(ctx: _StudioContext, query: dict[str, list[str]]) ->
 
 
 def _localbook_toc_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    """GET /api/localbook/toc?id=：目录（bookengine 同形，url=`localbook:<id>#<n>`）。"""
+    """GET /api/localbook/toc?id=&offset=&limit=：目录（可选分页，缺省全量）。"""
     book_id = _book_id_query(query)
+    offset = 0
+    limit: int | None = None
+    raw_offset = _query_str(query, "offset")
+    if raw_offset is not None:
+        try:
+            offset = int(raw_offset)
+        except ValueError:
+            raise _HttpError(400, f"offset 必须是整数: {raw_offset!r}") from None
+    raw_limit = _query_str(query, "limit")
+    if raw_limit is not None:
+        try:
+            limit = int(raw_limit)
+        except ValueError:
+            raise _HttpError(400, f"limit 必须是整数: {raw_limit!r}") from None
     with _http_400_on(localbook_service.LocalBookError):
-        return localbook_service.book_toc(book_id)
+        return localbook_service.book_toc(book_id, offset=offset, limit=limit)
 
 
 def _localbook_chapter_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:

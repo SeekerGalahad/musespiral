@@ -356,19 +356,56 @@ def test_run_recipe_unknown_and_confirm_and_zero_compatible(server, _isolate_hom
 
 
 def test_run_recipe_without_binding_unchanged(server, _isolate_home: Path) -> None:
-    """不带 material_ids 的配方运行：wiring 空、普通 override 照旧落 config。
-    运行失败语义走 runs 读面（meta.status=failed）——job 面收束 done 是
-    既有行为（test_plugin_endpoints 同判例）。"""
+    """OPT-06：不带 material_ids 的配方运行，内层流水线 failed 时外层 job 同步标 failed（附 failed_at/detail）。"""
     status, data = _call(server, "POST", "/api/pipelines/run", {
         "id": "recipe-doc-extract", "confirm": True,
         "config_overrides": {"doc": {"min_chars_per_page": 1}}})
     assert status == 200 and data["run_id"]
-    assert _wait_job_done(server, data["job_id"])["status"] == "done"
+    job = _wait_job_done(server, data["job_id"])
+    assert job["status"] == "failed"
+    assert "doc" in (job.get("error") or "")
+    assert job["result"]["failed_at"] == "doc"
     meta = _run_meta(_isolate_home, data["run_id"])
     assert meta["status"] == "failed" and meta["failed_at"] == "doc"
     assert "doc_path" in meta["steps"][0]["detail"]  # 无输入 → 可读失败
     assert meta["node_specs"][0]["inputs"] == {}  # wiring 恒四键形状——无绑定时为空
     assert meta["node_specs"][0]["config"] == {"min_chars_per_page": 1}
+
+
+def test_preflight_blocks_when_required_file_port_missing(tmp_path: Path, _isolate_home: Path) -> None:
+    """OPT-07：未传 mids 且首节点有必填无默认 file/path 端口时，can_run=false + 中文 block_reason。"""
+    out = _preflight(tmp_path, "recipe-doc-extract")
+    assert out["ok"] is True
+    assert out["can_run"] is False
+    assert out["block_reason"] and "勾选至少 1 份文档" in out["block_reason"]
+    assert ".pdf" in out["block_reason"] and ".docx" in out["block_reason"] and ".md" in out["block_reason"]
+
+    # 已直供首节点 inputs.doc_path 的自定义流水线不阻断
+    (_isolate_home / "pipelines").mkdir(parents=True, exist_ok=True)
+    (_isolate_home / "pipelines" / "wired-doc.json").write_text(json.dumps({
+        "id": "wired-doc", "name": "已直供路径文档链",
+        "nodes": [{"id": "doc", "plugin": "doc-extract", "inputs": {"doc_path": "/tmp/demo.md"}}],
+    }), encoding="utf-8")
+    wired = _preflight(tmp_path, "wired-doc")
+    assert wired["can_run"] is True and wired["block_reason"] is None
+
+
+def test_run_accepts_inputs_and_top_level_material_ids(server, _isolate_home: Path) -> None:
+    """OPT-07：POST /api/pipelines/run 兼容 inputs（file/doc_path/material_ids）与 config_overrides 首节点绑定。"""
+    mid = _add_file_material(_isolate_home, "inp01", "text", "inp01.md", "# 标题\n\n正文通过 inputs 注入。")
+    file_path = str((_isolate_home / "materials" / "files" / "inp01.md").resolve())
+
+    # 1) inputs.file 自动映射到首节点必填端口 doc_path
+    st1, d1 = _call(server, "POST", "/api/pipelines/run", {
+        "id": "recipe-doc-extract", "confirm": True, "inputs": {"file": file_path}})
+    assert st1 == 200 and _wait_job_done(server, d1["job_id"])["status"] == "done"
+    assert _run_meta(_isolate_home, d1["run_id"])["node_specs"][0]["inputs"]["doc_path"] == file_path
+
+    # 2) inputs.material_ids 自动绑定首条兼容素材路径
+    st2, d2 = _call(server, "POST", "/api/pipelines/run", {
+        "id": "recipe-doc-extract", "confirm": True, "inputs": {"material_ids": [mid]}})
+    assert st2 == 200 and _wait_job_done(server, d2["job_id"])["status"] == "done"
+    assert _run_meta(_isolate_home, d2["run_id"])["node_specs"][0]["inputs"]["doc_path"] == file_path
 
 
 # ── ⑦ 素材路径安全边界（C7：local_path 只认素材仓/KB 根内真实文件） ───────────

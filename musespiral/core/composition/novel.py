@@ -276,9 +276,12 @@ def character_from_meta(meta: dict[str, Any] | None) -> dict[str, Any]:
     """素材 payload.meta → 人物卡视图（非人物卡返回空 name 的骨架）。
 
     素材侧字段落位：meta.name/role/appearance/speech_style/key_events/relations
-    （与 schema 同名，零映射——读侧不必记第二套键名）。
+    （与 schema 同名，零映射——读侧不必记第二套键名）；若顶层 name 为空但存在历史
+    嵌套 ``meta.character`` 对象，则宽容回退读取以兼容旧采纳卡片。
     """
     meta = meta or {}
+    if not str(meta.get("name") or "").strip() and isinstance(meta.get("character"), dict):
+        meta = meta["character"]
     events = meta.get("key_events")
     if not isinstance(events, list):
         events = []

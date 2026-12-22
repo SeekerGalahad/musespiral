@@ -374,32 +374,3 @@ def _compose_html() -> str:
     return (base / "ui.views" / "compose.html").read_text(encoding="utf-8")
 
 
-def test_frontend_wizard_three_steps_and_rollback() -> None:
-    src = _ui_js()
-    html = _compose_html()
-    # 入口 + 三步骨架（步骤条 + 三个步骤面板）
-    assert 'id="cm-smart-btn"' in html and "✨ 智能组稿" in html
-    assert html.count('class="sc-pane"') == 3
-    assert 'id="sc-steps"' in html and html.count('<span class="sc-step">') == 3
-    # 可回退：scBack 只在 step>1 且未确认时回退一步；back 按钮接线
-    assert "function scBack(){if(SC.step>1&&!SC.done)scGoto(SC.step-1);}" in src
-    assert "$('sc-back').addEventListener('click',scBack);" in src
-    assert "$('sc-back').hidden=SC.step===1||SC.done;" in src
-    # 三步推进：1 搜索 / 2 确认建会话 / 3 进入工坊
-    assert "$('sc-next').textContent=SC.step===1?'下一步：搜索素材':(SC.done?'进入工坊':'确认并生成');" in src
-    assert "scGoto(2)" in src and "SC.done=true" in src
-    # 步骤 2 数据面：全选/取消全选/相似度排序 + 追加搜索
-    for needle in ("$('sc-all')", "$('sc-none')", "$('sc-sort')", "$('sc-search-btn')"):
-        assert needle in src
-    # 端点消费（契约锁同步面）
-    assert "postJSON('/api/compose/smart-start',{topic:q,limit:10,confirm:true})" in src
-    assert (
-        "postJSON('/api/compose/smart-start',{topic:SC.topic,"
-        "material_ids:ids,generate_outline:true,confirm:true})" in src
-    )
-    # 大纲就地编辑（改标题/删段/调序）+ 进入工坊整表覆写
-    assert "data-sc-title" in src and "data-sc-pts" in src
-    assert "data-sc-up" in src and "data-sc-dn" in src and "data-sc-del" in src
-    assert "action:'replace',sections:secs,confirm:true" in src
-    # 确认后跳转工坊
-    assert "location.hash='#compose?s='+encodeURIComponent(SC.slug);" in src

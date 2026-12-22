@@ -242,3 +242,61 @@ def test_create_book_bundle_idempotent(tmp_path: Path) -> None:
 def test_create_book_bundle_unknown_book(tmp_path: Path) -> None:
     with pytest.raises(svc.LocalBookError):
         svc.create_book_bundle("abcdef123456")
+
+
+# ── OPT-01：pyproject.toml 打包清单回归门禁 ──────────────────────────
+
+
+def test_pyproject_package_data_includes_mobile_html() -> None:
+    """OPT-01：pyproject.toml package-data 必须包含 studio/mobile.html 且文件存在。"""
+    import ast
+    import re
+
+    repo_root = Path(__file__).resolve().parent.parent
+    pyproject_text = (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+    m = re.search(
+        r"\[tool\.setuptools\.package-data\][^\[]*?musespiral\s*=\s*(\[[^\]]*\])",
+        pyproject_text,
+        re.DOTALL,
+    )
+    assert m is not None, "pyproject.toml 缺少 [tool.setuptools.package-data].musespiral"
+    pkg_data = ast.literal_eval(m.group(1))
+    assert "studio/mobile.html" in pkg_data
+    assert (repo_root / "musespiral" / "studio" / "mobile.html").is_file()
+
+
+# ── OPT-11：POST /api/localbook/upload 文件名多通道兼容 ──────────────
+
+
+def test_upload_action_accepts_name_filename_and_x_filename_header(tmp_path: Path) -> None:
+    """OPT-11：upload 端点兼容 name=、filename= 查询参数与 X-Filename 请求头。"""
+    from urllib.parse import quote
+
+    from musespiral.studio import capture_actions
+    from musespiral.studio.security import _StudioContext
+
+    ctx = _StudioContext(root=tmp_path)
+
+    # 1) filename= 查询参数
+    data1 = (BOOK_TEXT + "\n附加一\n").encode("utf-8")
+    res1 = capture_actions.upload_action(
+        ctx,
+        {"confirm": ["1"], "filename": ["通道一.txt"]},
+        {"Content-Length": str(len(data1))},
+        io.BytesIO(data1),
+    )
+    assert res1["ok"] is True and res1["book"]["title"] == "通道一"
+
+    # 2) X-Filename 请求头（支持 URL 编码的中文名）
+    data2 = (BOOK_TEXT + "\n附加二\n").encode("utf-8")
+    res2 = capture_actions.upload_action(
+        ctx,
+        {"confirm": ["1"]},
+        {"Content-Length": str(len(data2)), "X-Filename": quote("通道二.txt")},
+        io.BytesIO(data2),
+    )
+    assert res2["ok"] is True and res2["book"]["title"] == "通道二"
+
+    # 3) preflight 允许 X-Filename
+    hdrs = dict(capture_actions.preflight_headers({}))
+    assert "X-Filename" in hdrs["Access-Control-Allow-Headers"]

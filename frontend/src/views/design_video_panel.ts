@@ -24,12 +24,13 @@ import { loadStyleLock } from './design_style_lock';
 import { mediaUrl } from './multimodal_panel';
 import { VOICE_OPTIONS } from './book_audiobook';
 import {
-  VIDEO_RATIO_OPTIONS, VIDEO_THEMES,
+  VIDEO_RATIO_OPTIONS, VIDEO_RENDER_MODE_OPTIONS, VIDEO_THEMES, VIDEO_TRANSITION_OPTIONS,
   attachVideoToArticle, chapterJumpTarget, formatClock, loadVideoStatus,
-  normalizeVideoRatio, normalizeVideoTheme, parseVideoStatus, sameArticle,
+  normalizeVideoRatio, normalizeVideoTheme, normalizeVideoTransition, parseVideoStatus, sameArticle,
   submitVideoRender, videoExportPath, videoJobSummary, videoStatusSummary,
   type VideoStatusView,
 } from './design_video_model';
+import { mountStoryboardEditor } from './design_video_storyboard';
 import './design_video_panel.css';
 
 export * from './design_video_model';
@@ -39,6 +40,10 @@ export interface VideoPanelHandle { refresh: () => Promise<void>; destroy: () =>
 
 const ratioOptionsHtml = (): string =>
   VIDEO_RATIO_OPTIONS.map((o) => `<option value="${escHtml(o.value)}">${escHtml(o.label)}</option>`).join('');
+const renderModeOptionsHtml = (): string =>
+  VIDEO_RENDER_MODE_OPTIONS.map((o) => `<option value="${escHtml(o.value)}">${escHtml(o.label)}</option>`).join('');
+const transitionOptionsHtml = (): string =>
+  VIDEO_TRANSITION_OPTIONS.map((o) => `<option value="${escHtml(o.value)}">${escHtml(o.label)}</option>`).join('');
 const themeOptionsHtml = (): string =>
   VIDEO_THEMES.map((t) => `<option value="${escHtml(t)}">${escHtml(t)}</option>`).join('');
 const voiceOptionsHtml = (): string =>
@@ -76,11 +81,31 @@ export function mountVideoPanel(host: HTMLElement, opts: VideoPanelOptions): Vid
   host.innerHTML = `<div class="dv-vp">
       <div class="action-row dv-vp-bar">
         <select class="input dv-vp-sel" data-vp="ratio" aria-label="视频画幅">${ratioOptionsHtml()}</select>
+        <select class="input dv-vp-sel" data-vp="mode" aria-label="渲染模式">${renderModeOptionsHtml()}</select>
         <select class="input dv-vp-sel" data-vp="theme" aria-label="视频主题">${themeOptionsHtml()}</select>
         <select class="input dv-vp-sel" data-vp="voice" aria-label="讲解声线">${voiceOptionsHtml()}</select>
         <button class="btn btn-primary" type="button" data-vp="render">🎬 合成讲解视频</button>
         <button class="btn btn-ghost" type="button" data-vp="refresh" style="margin-left:auto">刷新</button>
       </div>
+      <details class="dv-vp-details" style="margin-bottom:8px">
+        <summary>1. 预览并微调分镜（改口播/停留时长，不改原文）</summary>
+        <div data-vp="sb-editor"></div>
+      </details>
+      <details class="dv-vp-details" style="margin-bottom:8px">
+        <summary>2. 转场与 BGM 智能压低（默认继承风格基因）</summary>
+        <div class="action-row" style="padding:8px 0;gap:8px;flex-wrap:wrap">
+          <select class="input dv-vp-sel" data-vp="transition" aria-label="卡间转场">${transitionOptionsHtml()}</select>
+          <input class="input" data-vp="bgm" placeholder="工作区内 BGM 相对路径（如 bgm/lofi.mp3，留空无 BGM）" aria-label="BGM 路径" style="flex:1;min-width:220px">
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px">
+            <span>音量(dB)</span>
+            <input class="input" type="number" step="1" min="-40" max="0" value="-18" data-vp="bgm-db" style="width:68px">
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px">
+            <input type="checkbox" data-vp="bgm-ducking" checked>
+            <span>人声智能压低</span>
+          </label>
+        </div>
+      </details>
       <p class="action-hint dv-vp-status" data-vp="status">读取中…</p>
       <div class="dv-vp-stage" data-vp="stage"></div>
       <div class="action-row dv-vp-acts">
@@ -89,7 +114,7 @@ export function mountVideoPanel(host: HTMLElement, opts: VideoPanelOptions): Vid
         <span class="action-hint dv-vp-note">合成不会改动正文；绑定需先确认。</span>
       </div>
       <details class="dv-vp-details">
-        <summary data-vp="summary">分镜与风险诊断</summary>
+        <summary data-vp="summary">3. 已成片分镜与风险诊断</summary>
         <div data-vp="board"></div>
       </details>
     </div>`;
@@ -97,13 +122,32 @@ export function mountVideoPanel(host: HTMLElement, opts: VideoPanelOptions): Vid
   const el = <T extends Element = HTMLElement>(key: string): T | null =>
     host.querySelector<T>(`[data-vp="${key}"]`);
   const ratioEl = el<HTMLSelectElement>('ratio');
+  const modeEl = el<HTMLSelectElement>('mode');
   const themeEl = el<HTMLSelectElement>('theme');
   const voiceEl = el<HTMLSelectElement>('voice');
+  const transEl = el<HTMLSelectElement>('transition');
+  const bgmEl = el<HTMLInputElement>('bgm');
+  const bgmDbEl = el<HTMLInputElement>('bgm-db');
+  const bgmDuckEl = el<HTMLInputElement>('bgm-ducking');
+  const sbHostEl = el('sb-editor');
   const statusEl = el('status');
   const stageEl = el('stage');
   const boardEl = el('board');
   const summaryEl = el('summary');
   const renderBtn = el<HTMLButtonElement>('render');
+  const sbEditor = sbHostEl ? mountStoryboardEditor(sbHostEl, {
+    getArticle: opts.getArticle,
+    getRatio: () => ratioEl?.value || '16:9',
+    getTheme: () => themeEl?.value || 'lapis',
+    onDefaultsLoaded: (defs) => {
+      if (transEl && defs.transition && transEl.value === 'none') {
+        transEl.value = normalizeVideoTransition(defs.transition);
+      }
+      if (bgmDbEl && typeof defs.bgm_volume_db === 'number') {
+        bgmDbEl.value = String(defs.bgm_volume_db);
+      }
+    },
+  }) : null;
   let view: VideoStatusView = parseVideoStatus({});
   let destroyed = false;
   let busy = false;
@@ -121,6 +165,9 @@ export function mountVideoPanel(host: HTMLElement, opts: VideoPanelOptions): Vid
         `分镜与风险诊断（${next.slides.length} 卡 · ${next.overflowCount} 条溢出 · ${next.unmapped.length} 项未进片）`;
     }
     if (next.ratio && ratioEl) ratioEl.value = normalizeVideoRatio(next.ratio);
+    if (next.renderer && modeEl) {
+      modeEl.value = next.renderer === 'html_motion' ? 'html_motion' : 'pillow';
+    }
     if (!themeTouched && next.theme && themeEl) themeEl.value = normalizeVideoTheme(next.theme);
   };
 
@@ -159,7 +206,14 @@ export function mountVideoPanel(host: HTMLElement, opts: VideoPanelOptions): Vid
     setStatus('正在合成讲解视频（TTS + 烙帧 + 封装，耗时数分钟）…');
     try {
       const jobId = await submitVideoRender(article, {
-        ratio: ratioEl?.value, theme: themeEl?.value, voice: voiceEl?.value,
+        ratio: ratioEl?.value,
+        theme: themeEl?.value,
+        voice: voiceEl?.value,
+        renderMode: modeEl?.value,
+        transition: transEl?.value,
+        bgmPath: bgmEl?.value,
+        bgmVolumeDb: bgmDbEl?.value,
+        bgmDucking: bgmDuckEl?.checked ?? true,
       });
       const job = await waitForJob(jobId);
       const summary = videoJobSummary(job);

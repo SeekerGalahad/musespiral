@@ -1,10 +1,12 @@
-"""Studio 讲解视频动作端点处理器（B6-2 Track B V1，L3 Presentation）。
+"""Studio 讲解视频动作端点处理器（B6-2 + 轨道 C3 视频引擎 v2，L3 Presentation）。
 
 路由映射：
-  - GET  /api/video/status        → _video_status_payload（只读状态与分镜清单）
-  - GET  /api/video/export        → _video_export_response（B3-S1：轻量物料包 ZIP 流）
-  - POST /api/action/video_render → _action_video_render（异步 job kind=video_render）
-  - POST /api/video/attach        → _action_video_attach（同步显式绑定 frontmatter.media）
+  - GET  /api/video/status              → _video_status_payload（只读状态与分镜清单）
+  - GET  /api/video/storyboard          → _video_storyboard_payload（C3：分镜前置预览）
+  - GET  /api/video/export              → _video_export_response（B3-S1：轻量物料包 ZIP 流）
+  - POST /api/video/storyboard/override → _action_video_storyboard_override（C3：分镜逐卡微调落盘）
+  - POST /api/action/video_render       → _action_video_render（异步 job kind=video_render）
+  - POST /api/video/attach              → _action_video_attach（同步显式绑定 frontmatter.media）
 """
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ..core.tts.voice import normalize_rate, validate_voice
+from ..core.video.html_stage import normalize_render_mode
 from ..core.video.storyboard import VIDEO_RATIOS
 from ..services import video_service
 from .security import (
@@ -103,8 +106,43 @@ def _video_export_response(
     return 200, "application/zip", payload, (("Content-Disposition", disp),)
 
 
+def _video_storyboard_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
+    """GET /api/video/storyboard?article=<rel>&ratio=&theme=：前置切卡预览并合并已有微调。"""
+    article_rel = (_first(query, "article") or _first(query, "path") or "").strip()
+    if not article_rel:
+        raise _HttpError(400, "缺少必填查询参数 article")
+    article_path = _resolve_file(ctx.root, article_rel)
+    ratio = (_first(query, "ratio") or "16:9").strip()
+    theme = (_first(query, "theme") or "lapis").strip() or "lapis"
+    try:
+        return video_service.preview_storyboard(
+            article_path,
+            article_rel=_rel(ctx.root, article_path),
+            ratio=ratio,
+            theme=theme,
+        )
+    except ValueError as exc:
+        raise _HttpError(400, str(exc)) from None
+
+
+def _action_video_storyboard_override(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/video/storyboard/override {article, slides, confirm:true}：原子落盘分镜微调。"""
+    article_rel = _require_str(data, "article")
+    article_path = _resolve_file(ctx.root, article_rel)
+    slides = data.get("slides")
+    if slides is None:
+        raise _HttpError(400, "缺少必填字段 slides")
+    try:
+        res = video_service.save_storyboard_override(article_path, slides)
+        res["article"] = _rel(ctx.root, article_path)
+        return res
+    except ValueError as exc:
+        raise _HttpError(400, str(exc)) from None
+
+
 def _action_video_render(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/action/video_render {article, ratio?, theme?, voice?, rate?, external_audio?, external_srt?, keep_frames?}。"""
+    """POST /api/action/video_render {article, ratio?, theme?, voice?, rate?, render_mode?, transition?, transition_sec?, bgm_path?, bgm_volume?, bgm_volume_db?, bgm_ducking?, external_audio?, external_srt?, keep_frames?}。"""
+    from ..infra.video_encode import normalize_transition
     from .actions import _submit
 
     article_rel = _require_str(data, "article")
@@ -115,6 +153,22 @@ def _action_video_render(ctx: _StudioContext, data: dict[str, Any]) -> dict[str,
         raise _HttpError(
             400, f"不支持的视频画幅: {ratio!r}（可选: {', '.join(VIDEO_RATIOS)}）"
         )
+    try:
+        render_mode = normalize_render_mode(data.get("render_mode"))
+    except ValueError as exc:
+        raise _HttpError(400, str(exc)) from None
+    transition: str | None = None
+    if data.get("transition") is not None and str(data.get("transition")).strip():
+        try:
+            transition = normalize_transition(data.get("transition"))
+        except ValueError as exc:
+            raise _HttpError(400, str(exc)) from None
+    transition_sec = 0.35
+    if data.get("transition_sec") is not None:
+        try:
+            transition_sec = max(0.08, min(1.5, float(data["transition_sec"])))
+        except (TypeError, ValueError):
+            raise _HttpError(400, "transition_sec 必须为数值") from None
     theme = str(data.get("theme") or "lapis").strip() or "lapis"
     voice = _optional_voice(data)
     rate = _optional_rate(data)
@@ -122,36 +176,91 @@ def _action_video_render(ctx: _StudioContext, data: dict[str, Any]) -> dict[str,
 
     ext_audio_path: Path | None = None
     ext_srt_path: Path | None = None
+    bgm_path: Path | None = None
     if data.get("external_audio"):
         ext_audio_rel = str(data["external_audio"]).strip()
         ext_audio_path = _resolve_file(ctx.root, ext_audio_rel)
     if data.get("external_srt"):
         ext_srt_rel = str(data["external_srt"]).strip()
         ext_srt_path = _resolve_file(ctx.root, ext_srt_rel)
+    if data.get("bgm_path"):
+        bgm_rel = str(data["bgm_path"]).strip()
+        bgm_path = _resolve_file(ctx.root, bgm_rel)
+    bgm_volume = 0.18
+    if data.get("bgm_volume") is not None:
+        try:
+            bgm_volume = max(0.0, min(1.0, float(data["bgm_volume"])))
+        except (TypeError, ValueError):
+            raise _HttpError(400, "bgm_volume 必须是 0.0 到 1.0 之间的数值") from None
+    bgm_volume_db: float | None = None
+    if data.get("bgm_volume_db") is not None and str(data.get("bgm_volume_db")).strip() != "":
+        try:
+            bgm_volume_db = max(-40.0, min(0.0, float(data["bgm_volume_db"])))
+        except (TypeError, ValueError):
+            raise _HttpError(400, "bgm_volume_db 必须是 -40 到 0 之间的数值") from None
+    bgm_ducking = bool(data.get("bgm_ducking", True))
 
-    # 提交期先检同文章是否正在渲染中 → 409 Conflict（Q5 并发互斥）
-    with video_service._ACTIVE_LOCK:
-        if article_path.resolve() in video_service._ACTIVE_PATHS:
-            raise _HttpError(409, "该文章正在渲染视频中，请稍后再试")
+    # 提交期先检同文章是否正在渲染中（或已有同文章任务排队/运行中）→ 409 Conflict（Q5 并发互斥）。
+    # 仅查 _ACTIVE_PATHS 有竞态：首个 job 提交后 worker 尚未进入 render_video 时集合为空，
+    # 紧接着的第二个请求会漏过（实测 200 双入队）；故同时扫描 job store 的 queued/running 行。
+    def _pending_same_article() -> bool:
+        from .actions import _runner as _studio_runner
 
-    def _body(_job_id: str) -> dict[str, Any]:
-        res = video_service.render_video(
-            article_path,
-            article_rel=article_rel,
-            ratio=ratio,
-            theme=theme,
-            voice=voice,
-            rate=rate,
-            external_audio=ext_audio_path,
-            external_srt=ext_srt_path,
-            keep_frames=keep_frames,
-        )
+        for job in _studio_runner().list(limit=100):
+            if job.get("kind") != "video_render" or job.get("status") not in ("queued", "running"):
+                continue
+            params = job.get("params") if isinstance(job.get("params"), dict) else {}
+            rel = str(params.get("article") or "").strip()
+            if not rel:
+                continue
+            try:
+                if _resolve_file(ctx.root, rel).resolve() == article_path.resolve():
+                    return True
+            except Exception:  # noqa: BLE001 - 历史坏行/越界参数跳过，不阻断新提交
+                continue
+        return False
+
+    def _body(job_id: str) -> dict[str, Any]:
+        from ..infra.video_encode import VideoCancelledError
+        from ..jobs.runner import JobPaused
+        from .actions import _runner as _studio_runner
+
+        cancel_evt = _studio_runner().cancel_event(job_id)
+        try:
+            res = video_service.render_video(
+                article_path,
+                article_rel=article_rel,
+                ratio=ratio,
+                theme=theme,
+                voice=voice,
+                rate=rate,
+                render_mode=render_mode,
+                external_audio=ext_audio_path,
+                external_srt=ext_srt_path,
+                bgm_path=bgm_path,
+                bgm_volume=bgm_volume,
+                bgm_volume_db=bgm_volume_db,
+                bgm_ducking=bgm_ducking,
+                transition=transition,
+                transition_sec=transition_sec,
+                keep_frames=keep_frames,
+                cancel_event=cancel_evt,
+            )
+        except VideoCancelledError as exc:
+            raise JobPaused(str(exc) or "视频渲染已取消", status="cancelled") from None
         return {
             "output": _rel(ctx.root, Path(res["output"])),
             "storyboard": _rel(ctx.root, Path(res["storyboard"])),
             "srt": _rel(ctx.root, Path(res["srt"])),
             "ratio": res["ratio"],
+            "render_mode": res["render_mode"],
             "renderer": res["renderer"],
+            "transition": res.get("transition"),
+            "override_applied": res.get("override_applied", False),
+            "bgm_used": res.get("bgm_used", False),
+            "bgm_ducking": res.get("bgm_ducking", False),
+            "degraded_reason": res.get("degraded_reason"),
+            "fallback_reason": res.get("fallback_reason"),
             "slides_count": res["slides_count"],
             "cues_count": res["cues_count"],
             "unmapped_count": res["unmapped_count"],
@@ -159,12 +268,15 @@ def _action_video_render(ctx: _StudioContext, data: dict[str, Any]) -> dict[str,
             "bytes": res["bytes"],
         }
 
-    return _submit(
-        ctx,
-        "video_render",
-        {"article": article_rel, "ratio": ratio, "theme": theme},
-        _body,
-    )
+    with video_service._ACTIVE_LOCK:
+        if article_path.resolve() in video_service._ACTIVE_PATHS or _pending_same_article():
+            raise _HttpError(409, "该文章正在渲染视频中，请稍后再试")
+        return _submit(
+            ctx,
+            "video_render",
+            {"article": article_rel, "ratio": ratio, "theme": theme, "render_mode": render_mode},
+            _body,
+        )
 
 
 def _action_video_attach(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
@@ -183,6 +295,8 @@ def _action_video_attach(ctx: _StudioContext, data: dict[str, Any]) -> dict[str,
 __all__ = [
     "_action_video_attach",
     "_action_video_render",
+    "_action_video_storyboard_override",
     "_video_export_response",
     "_video_status_payload",
+    "_video_storyboard_payload",
 ]

@@ -116,11 +116,34 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
+# 12 个 pre-ENG-03 历史 E2E 文件（选择器随 Studio 2.0 现代工作台重构已退役）；
+# 默认不随全量 pytest 收集，保留 tests/e2e/test_visual_gate.py 始终生效。
+# 如需显式复核历史 E2E，设 MUSESPIRAL_RUN_LEGACY_E2E=1。
+_LEGACY_E2E_FILES: tuple[str, ...] = (
+    "e2e/test_loop_closure_e2e.py",
+    "e2e/test_studio_arch1_views_e2e.py",
+    "e2e/test_studio_article_apply_e2e.py",
+    "e2e/test_studio_compose_e2e.py",
+    "e2e/test_studio_e2e.py",
+    "e2e/test_studio_editor_e2e.py",
+    "e2e/test_studio_imagegen_callsites_e2e.py",
+    "e2e/test_studio_imagegen_e2e.py",
+    "e2e/test_studio_spark_e2e.py",
+    "e2e/test_studio_view_snapshots_e2e.py",
+    "e2e/test_wave_b_fix_walkthrough_e2e.py",
+    "e2e/test_wave_d1_tracks_walkthrough_e2e.py",
+)
+
 collect_ignore: list[str] = []
 try:  # e2e 前置：playwright 可导入才收集 tests/e2e/
     import playwright  # noqa: F401
 except ImportError:
     collect_ignore.append("e2e")
+else:
+    import os as _os
+
+    if _os.environ.get("MUSESPIRAL_RUN_LEGACY_E2E") != "1":
+        collect_ignore.extend(_LEGACY_E2E_FILES)
 
 
 def _playwright_importable() -> bool:

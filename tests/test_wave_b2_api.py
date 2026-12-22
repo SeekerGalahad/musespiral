@@ -332,9 +332,9 @@ def test_b2_s1_contract_delta_and_no_job_or_task_growth() -> None:
 
     get_exact = consts["CONTRACT_GET_EXACT"]
     post_exact = consts["CONTRACT_POST_EXACT"]
-    assert len(get_exact) == 93  # 89；P2 +1（materials/highlights）；WaveE +3
-    assert len(post_exact) == 163  # 157；P2 +1（materials/highlights）；WaveE +5
-    assert len(KINDS) == 40 and len(TASKS) == 47  # P1-2：KINDS +material_enrich；P2：TASKS +evidence_extract
+    assert len(get_exact) == 104  # 103；v1.4 +1（/api/radar/dates）
+    assert len(post_exact) == 181  # 180；v1.4 +1（/api/sources/favvault/push）
+    assert len(KINDS) == 42 and len(TASKS) == 52  # P1-2：KINDS +material_enrich；P2：TASKS +evidence_extract
     assert {"/api/article/slop-check", "/api/article/bind-sources"} <= set(post_exact)
     assert set(post_exact) == (
         set(_ACTION_ROUTES) | set(_BINARY_POST_ROUTES) | set(POST_DYNAMIC_SURFACE)

@@ -48,7 +48,7 @@ from typing import Any
 from ..core.materials import model
 from ..core.web.canonical import canonical_url
 from ..infra import fetcher
-from ..infra.sources import clipper, crawler, radarhub, rss as rss_feed
+from ..infra.sources import clipper, crawler, favvault_nexus, radarhub, rss as rss_feed
 from ..jobs.store import now_iso as _now_iso
 from ..services import materials_service, sources_service
 
@@ -131,7 +131,9 @@ def refresh_source(source_id: str, *, articles_root: str | Path | None = None) -
             return _refresh_rss(source)
         if stype == "dir":
             return _refresh_dir(source)
-        raise ValueError(f"源类型 {stype!r} 暂不支持刷新（支持 kb / dir / radar_hub / rss）")
+        if stype == "favvault_nexus":
+            return _refresh_favvault_nexus(source)
+        raise ValueError(f"源类型 {stype!r} 暂不支持刷新（支持 kb / dir / radar_hub / rss / favvault_nexus）")
 
 
 def refresh_all(*, articles_root: str | Path | None = None) -> list[dict[str, Any]]:
@@ -680,3 +682,78 @@ def tick(
                 "last_refresh": (source.get("health") or {}).get("last_refresh"),
             })
     return out
+
+
+# ── favvault_nexus 源刷新（Doc 75 §2：3s 灰灯降级，火花入库为 text 素材）──
+
+
+def _refresh_favvault_nexus(source: dict[str, Any]) -> dict[str, Any]:
+    """拉取 FavVault-Nexus 今日火花流 → type=text 素材（宕机灰灯降级 + 防环过滤，零异常）。"""
+    cfg = source.get("config") or {}
+    raw_base = cfg.get("base")
+    base = str(raw_base).strip() if isinstance(raw_base, str) and raw_base.strip() else None
+    try:
+        limit = max(1, min(int(cfg.get("limit") or 20), 100))
+    except (TypeError, ValueError):
+        limit = 20
+    try:
+        client = favvault_nexus.FavVaultNexusClient(base_url=base)
+    except ValueError as exc:
+        sources_service.mark_health(source["id"], "down")
+        return {
+            "source_id": source["id"],
+            "status": "down",
+            "added": 0,
+            "skipped": 0,
+            "skipped_loop": 0,
+            "detail": str(exc),
+        }
+    feed = client.fetch_sparks_feed(limit=limit)
+    if favvault_nexus.is_down(feed):
+        sources_service.mark_health(source["id"], "down")
+        return {
+            "source_id": source["id"],
+            "status": "down",
+            "added": 0,
+            "skipped": 0,
+            "skipped_loop": 0,
+            "detail": str(feed.get("error") or ""),
+        }
+    sources_service.mark_health(source["id"], "ok")
+    fetched_at = _now_iso()
+    rows: list[dict[str, Any]] = []
+    skipped_loop = 0
+    for sp in feed.get("sparks") or []:
+        if not isinstance(sp, dict):
+            continue
+        producer = str(sp.get("producer") or "").strip().lower()
+        meta_raw = sp.get("meta") if isinstance(sp.get("meta"), dict) else {}
+        meta_producer = str(meta_raw.get("producer") or "").strip().lower()
+        if producer == "musespiral" or meta_producer == "musespiral":
+            skipped_loop += 1
+            continue
+        sid = str(sp.get("spark_id") or "").strip()
+        if not sid:
+            continue
+        title = str(sp.get("title") or sid)
+        summary = str(sp.get("insight_summary") or sp.get("summary") or "")
+        rows.append(
+            model.make_material(
+                mtype="text",
+                source_id=source["id"],
+                uri=f"favvault-nexus://spark/{sid}",
+                title=title,
+                payload={"text": summary, "meta": {"spark_id": sid, "source": "favvault_nexus"}},
+                fetched_at=fetched_at,
+            )
+        )
+    existing = {m["id"]: m for m in materials_service.list_materials()}
+    fresh, stale, _drifted = _split_stale(rows, existing, drift_policy="drift")
+    result = materials_service.add_many(fresh)
+    return {
+        "source_id": source["id"],
+        "status": "ok",
+        "added": result["added"],
+        "skipped": result["skipped"] + stale,
+        "skipped_loop": skipped_loop,
+    }

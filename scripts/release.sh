@@ -28,16 +28,34 @@ export NO_PROXY="$no_proxy"
 MS="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$MS"
 PY=".venv/bin/python"
-UPLOAD=0; TESTPYPI=0; TOKEN_FILE=""; SKIP_PY310=0
+UPLOAD=0; TESTPYPI=0; TOKEN_FILE=""; SKIP_PY310=0; FROM_HEAD=0; FROM_HEAD_SET=0
 for arg in "$@"; do
   case "$arg" in
     --upload) UPLOAD=1 ;;
     --test) TESTPYPI=1 ;;
     --skip-py310) SKIP_PY310=1 ;;
+    --from-head) FROM_HEAD=1; FROM_HEAD_SET=1 ;;
+    --from-worktree) FROM_HEAD=0; FROM_HEAD_SET=1 ;;
     --token-file) shift_next=1 ;;
     *) [ "${shift_next:-0}" = 1 ] && { TOKEN_FILE="$arg"; shift_next=0; } ;;
   esac
 done
+if [ "$UPLOAD" = "1" ] && [ "$FROM_HEAD_SET" = "0" ]; then
+  FROM_HEAD=1
+fi
+
+echo "── [0/7] 元数据与构建环境预检（防止 stale dist-info 假红）"
+VERSION=$($PY -c "import re; print(re.search(r'version\s*=\s*\"([^\"]+)\"', open('pyproject.toml').read()).group(1))")
+INIT_VER=$($PY -c "import re; print(re.search(r'__version__\s*=\s*\"([^\"]+)\"', open('musespiral/__init__.py').read()).group(1))")
+[ "$VERSION" = "$INIT_VER" ] || { echo "✗ 版本不一致：pyproject.toml=${VERSION} vs __init__.py=${INIT_VER}"; exit 1; }
+META_313=$($PY -c "import importlib.metadata as m; print(m.version('musespiral'))" 2>/dev/null || echo "")
+[ "$META_313" = "$VERSION" ] || { echo "✗ .venv 元数据陈旧（当前=${META_313:-缺失}，期望=${VERSION}），请先执行：VIRTUAL_ENV=.venv uv pip install --no-deps -e ."; exit 1; }
+$PY -m build --version >/dev/null 2>&1 || { echo "✗ .venv 缺少 build 模块，请先执行：VIRTUAL_ENV=.venv uv pip install build"; exit 1; }
+if [ -x ".venv310/bin/python" ] && [ "$SKIP_PY310" = "0" ]; then
+  META_310=$(.venv310/bin/python -c "import importlib.metadata as m; print(m.version('musespiral'))" 2>/dev/null || echo "")
+  [ "$META_310" = "$VERSION" ] || { echo "✗ .venv310 元数据陈旧（当前=${META_310:-缺失}，期望=${VERSION}），请先执行：VIRTUAL_ENV=.venv310 uv pip install --no-deps -e ."; exit 1; }
+fi
+echo "✓ 预检通过：version=${VERSION}（from_head=${FROM_HEAD}）"
 
 echo "── [1/7] 清 __pycache__（0.5.0 缺陷防线）"
 find musespiral -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
@@ -68,12 +86,51 @@ echo "── [5/7] 构建产物"
 # 本轮首次带全量的上传即在此处被拦（wheel 22 条 / sdist 33 条）——**构建前必须再清一次**。
 find musespiral -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 rm -rf dist/
-$PY -m build 2>&1 | tail -1
+if [ "$FROM_HEAD" = "1" ]; then
+  ARCH_TMP=$(mktemp -d)
+  PREFIX="$(git rev-parse --show-prefix)"
+  GIT_TOP="$(git rev-parse --show-toplevel)"
+  (
+    cd "$GIT_TOP"
+    if [ -n "$PREFIX" ]; then
+      git archive HEAD "$PREFIX" | tar -x -C "$ARCH_TMP"
+    else
+      git archive HEAD | tar -x -C "$ARCH_TMP"
+    fi
+  )
+  BUILD_SRC="$ARCH_TMP/${PREFIX%/}"
+  "$MS/$PY" -m build --outdir "$MS/dist" "$BUILD_SRC" 2>&1 | tail -1
+  rm -rf "$ARCH_TMP"
+else
+  $PY -m build 2>&1 | tail -1
+fi
 WHL=$(ls dist/*.whl); SDIST=$(ls dist/*.tar.gz)
-PYC=$($PY -c "import zipfile,sys; z=zipfile.ZipFile('$WHL'); print(sum(1 for n in z.namelist() if '__pycache__' in n))")
-PYC_SD=$($PY -c "import tarfile,sys; t=tarfile.open('$SDIST'); print(sum(1 for n in t.getnames() if '__pycache__' in n))")
+PYC=$($PY -c "import zipfile; z=zipfile.ZipFile('$WHL'); print(sum(1 for n in z.namelist() if '__pycache__' in n))")
+PYC_SD=$($PY -c "import tarfile; t=tarfile.open('$SDIST'); print(sum(1 for n in t.getnames() if '__pycache__' in n))")
 [ "$PYC" = "0" ] || { echo "✗ wheel 含 $PYC 个 __pycache__ 条目——回查构建环境"; exit 1; }
 [ "$PYC_SD" = "0" ] || { echo "✗ sdist 含 $PYC_SD 个 __pycache__ 条目——回查构建环境"; exit 1; }
+if [ "$FROM_HEAD" = "1" ]; then
+  $PY - "$WHL" "$SDIST" <<'PYEOF'
+import subprocess, sys, tarfile, zipfile
+whl_path, sdist_path = sys.argv[1], sys.argv[2]
+tracked = set(
+    subprocess.check_output(["git", "ls-files", "musespiral/"], text=True).splitlines()
+)
+with zipfile.ZipFile(whl_path) as zf:
+    whl_py = {n for n in zf.namelist() if n.startswith("musespiral/") and n.endswith(".py")}
+extra_whl = sorted(whl_py - tracked)
+assert not extra_whl, f"wheel 含未跟踪 .py 文件: {extra_whl}"
+with tarfile.open(sdist_path) as tf:
+    sdist_py = set()
+    for name in tf.getnames():
+        parts = name.split("/", 1)
+        if len(parts) == 2 and parts[1].startswith("musespiral/") and parts[1].endswith(".py"):
+            sdist_py.add(parts[1])
+extra_sd = sorted(sdist_py - tracked)
+assert not extra_sd, f"sdist 含未跟踪 .py 文件: {extra_sd}"
+print(f"✓ --from-head .py 子集校验通过（wheel={len(whl_py)}, sdist={len(sdist_py)}）")
+PYEOF
+fi
 echo "✓ ${WHL} + ${SDIST}（pycache=0/0）"
 
 echo "── [6/7] 干净 venv 安装冒烟"

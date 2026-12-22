@@ -600,3 +600,14 @@ def test_drop_bad_reply_skips_reroll_and_refine(ai_on: Path) -> None:
     assert __import__("musespiral.infra.ai.cache", fromlist=["x"]).stats()["entries"] == 1
     copilot._drop_bad_reply(reroll, messages, template)          # 不删别人的条目
     assert __import__("musespiral.infra.ai.cache", fromlist=["x"]).stats()["entries"] == 1
+
+
+def test_opt09_cover_target_injects_cover_guard_note() -> None:
+    """OPT-09：封面类目标自动附加满幅无边框、无立体书封样机、无文字水印指引。"""
+    req_cover = schema.normalize_request(mode="compose", idea="写一本赛博朋克小说的封面")
+    content_cover = copilot.build_messages(req_cover)[0][0]["content"]
+    assert "满幅无边框" in content_cover and "立体书封样机" in content_cover and "水印" in content_cover
+
+    req_plain = schema.normalize_request(mode="compose", idea="清晨咖啡馆窗边的橘猫")
+    content_plain = copilot.build_messages(req_plain)[0][0]["content"]
+    assert "【封面构图护栏】" not in content_plain

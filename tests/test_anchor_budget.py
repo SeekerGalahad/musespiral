@@ -45,14 +45,9 @@ BUDGET = {
     "test_tts.py": 2,
     "test_version_diff.py": 1,
     "test_writing_stats.py": 3,
-    # W8 批量接线门：这些锚是**行为契约类**（API 路径 + DOM id），不是实现文本
-    # ——校验「前端确实消费了这两个端点」，改实现不改接口时不应红。
-    "test_batch_ui.py": 5,
-    # B3 多媒体批（2026-11-26）：2 处同属**行为契约类**——editor.js 不在 ui.js
-    # 字面量锁（test_frontend_api_literals_covered_by_backend_surface）的扫描域，
-    # 而「编辑器调用的端点后端必须接住」不能靠行为断言表达（要起浏览器点工具栏）。
-    # 故显式登记：`'/api/action/insert_media'`（前端字面量）+ `"/api/action/
-    # insert_media" in _ACTION_ROUTES`（后端路由面）成对锁。改实现不改接口不应红。
+    # Phase 5A S1（2026-12-17）：test_build_ui.py 保留 1 处 core.js 行为契约断言，
+    # 纯退役旧壳测试文件已随 Phase 4/5A 清理。
+    "test_build_ui.py": 1,
     "test_media_route.py": 2,
 }
 

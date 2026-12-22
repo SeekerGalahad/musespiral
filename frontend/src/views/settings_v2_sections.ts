@@ -88,7 +88,7 @@ export function mountSettingsSection(
     row.append(save);
     body.append(row);
 
-    head('从改稿历史蒸馏文风（Wave D-1 无损承接）',
+    head('从改稿历史蒸馏文风',
       '样本不足时不会生成提案；蒸馏产出的禁用词/修辞/节奏条目需人工勾选后才写入。');
     const voiceHost = adopt('voice-distill-host');
     body.append(voiceHost);
@@ -250,7 +250,7 @@ export function mountSettingsSection(
     }
     if (id === 'publish') {
       try {
-        health = await ctx.api.getJSON<HealthView>('/api/health');
+        health = await ctx.api.getJSON<HealthView>('/api/health?doctor=1');
       } catch {
         health = null;
       }

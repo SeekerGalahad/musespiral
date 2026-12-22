@@ -1,6 +1,6 @@
 [project]
 name = "musespiral"
-version = "0.12.0"
+version = "1.4.0"
 license = "MIT"
 license-files = ["LICENSE"]
 description = "Open content pipeline: media in, publishable drafts out — every AI judgement stays a suggestion you can accept, regenerate or discard"
@@ -119,6 +119,11 @@ check_untyped_defs = true
 module = ["musespiral.infra.*", "musespiral.studio.*"]
 ignore_errors = true
 
+[tool.pytest.ini_options]
+markers = [
+    "visual: Playwright 只读视觉与反 AI 廉价感机器门（需本机安装 playwright + chromium）",
+]
+
 [tool.setuptools.packages.find]
 include = ["musespiral*"]
 
@@ -131,4 +136,4 @@ include = ["musespiral*"]
 # `core/prompts/seed_data/*.json`（W4 提示词中心 2026-11-30）：起步模板——一个
 # 文件一条记录（§4.4），infra/media_prompt_store 经 importlib.resources 读取，
 # 与 themes_data 同款单层 glob（目录下只有文件，没有子目录）
-musespiral = ["core/content/themes_data/*.yaml", "studio/ui.html", "studio/assets/**", "browser/selectors/*.yaml", "plugins_builtin/**", "core/prompts/seed_data/*.json", "services/book_compile/templates/*.typ"]
+musespiral = ["core/content/themes_data/*.yaml", "studio/ui.html", "studio/mobile.html", "studio/assets/**", "browser/selectors/*.yaml", "plugins_builtin/**", "core/prompts/seed_data/*.json", "services/book_compile/templates/*.typ"]

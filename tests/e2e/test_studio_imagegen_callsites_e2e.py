@@ -562,8 +562,8 @@ def test_article_cover_buttons_and_cover_flow(page, e2e_server, fake_media, medi
     design = panel.locator("#art-design-btn")
     expect(design).to_have_text("在视觉编辑器打开")
     expect(design).to_have_attribute("href", "#design?article=01_quick_start.md")
-    html_js = (Path(__file__).resolve().parents[2] / "musespiral" / "studio" / "assets" / "views" / "article.html.js").read_text("utf-8")
-    assert "art-cover-btn" not in html_js and "art-design-btn" not in html_js, "两按钮不进 article.html.js（共享产物注入）"
+    art_tpl = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "article" / "template.ts").read_text("utf-8")
+    assert "art-cover-btn" not in art_tpl and "art-design-btn" not in art_tpl, "两按钮不进 article 模板（artChrome 动态注入）"
     # 头部封面缩略图（frontmatter cover: cover.png）
     thumb = page.locator("#detail-cover")
     expect(thumb).to_be_visible()

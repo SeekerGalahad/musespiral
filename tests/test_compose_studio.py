@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from musespiral import studio
-from musespiral.jobs.store import JobStore, jobs_path
+from musespiral.jobs.store import JobStore, jobs_db_path
 from musespiral.services import compose_service
 
 REPLY_R1 = (
@@ -299,7 +299,7 @@ def test_compose_generate_job_kind_and_orphan_recovery(
 
     store = JobStore()
     job = store.create("compose_generate", {"slug": "x"})
-    assert job["kind"] == "compose_generate" and jobs_path().is_file()
+    assert job["kind"] == "compose_generate" and jobs_db_path().is_file()
     runner = JobRunner()
     try:
         assert runner.startup() == 1  # 遗留 queued → failed(interrupted)

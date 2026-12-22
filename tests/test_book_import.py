@@ -220,8 +220,9 @@ def test_submit_import_runs_via_job_runner(root: Path) -> None:
         assert job is not None and job["status"] == "done", job
         assert job["result"]["chapters"] == 3
         assert (root / "jobbook.book" / "book.yaml").is_file()
-        log = Path(__import__("os").environ["MUSESPIRAL_HOME"]) / "jobs.jsonl"
-        rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        from musespiral.jobs.store import JobStore
+
+        rows = JobStore().list(limit=None)
         assert any(r["kind"] == "book_import" and r["status"] == "done" for r in rows)
     finally:
         runner.shutdown(wait=True)

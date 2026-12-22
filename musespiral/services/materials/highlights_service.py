@@ -139,16 +139,61 @@ def count_highlights(material_id: Any) -> int:
     return len(_rows(str(material_id)))
 
 
-def _material_text_or_raise(material_id: str) -> tuple[dict[str, Any], str]:
+def _resolve_material_text(material: dict[str, Any]) -> str:
+    """正文解析回退链（OPT-08）：file_path → payload.text/local_path → payload.body →
+    payload.excerpt → (local_book_id, chapter_n) 按需读原文。"""
     from .. import material_body
 
+    payload = material.get("payload") or {}
+    file_path = payload.get("file_path")
+    if isinstance(file_path, str) and file_path.strip():
+        fp = Path(file_path.strip())
+        if fp.is_file():
+            try:
+                content = fp.read_text(encoding="utf-8", errors="replace").strip()
+                if content:
+                    return content
+            except OSError:
+                pass
+    last_err: Exception | None = None
+    try:
+        content = material_body.material_text(material)
+        if content:
+            return content
+    except material_body.MaterialTextError as exc:
+        last_err = exc
+    for key in ("body", "excerpt"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    local_meta = (payload.get("meta") or {}).get("local_book")
+    local_meta = local_meta if isinstance(local_meta, dict) else {}
+    book_id = payload.get("local_book_id") or local_meta.get("id")
+    chapter_n = payload.get("chapter_n") if payload.get("chapter_n") is not None else local_meta.get("chapter_n")
+    if (
+        isinstance(book_id, str)
+        and book_id.strip()
+        and isinstance(chapter_n, int)
+        and not isinstance(chapter_n, bool)
+        and chapter_n >= 1
+    ):
+        try:
+            from .. import localbook_service
+
+            ch = localbook_service.book_chapter(book_id.strip(), chapter_n)
+            content = str(ch.get("content") or "").strip()
+            if content:
+                return content
+        except Exception:
+            pass
+    raise ValueError(str(last_err) if last_err is not None else "素材无可摘正文")
+
+
+def _material_text_or_raise(material_id: str) -> tuple[dict[str, Any], str]:
     material = get_material(material_id)
     if material is None:
         raise ValueError(f"素材不存在: {material_id!r}")
-    try:
-        text = material_body.material_text(material)
-    except material_body.MaterialTextError as exc:
-        raise ValueError(str(exc)) from None
+    text = _resolve_material_text(material)
     return material, hl_core.normalize_source_text(text)
 
 
@@ -165,16 +210,29 @@ def add_highlight(
 ) -> dict[str, Any]:
     """新增一条高亮：父素材须有正文面；落 sidecar（materials.jsonl 零触碰）。"""
     mid = require_safe_material_id(material_id)
-    _material, _text = _material_text_or_raise(mid)
+    _material, norm_text = _material_text_or_raise(mid)
     fields = hl_core.validate_highlight_fields(quote=quote, note=note, color=color, start=start, end=end)
+    ctx_pre = hl_core.normalize_source_text(str(context_prefix or ""))[: hl_core.MAX_CONTEXT_CHARS]
+    ctx_suf = hl_core.normalize_source_text(str(context_suffix or ""))[: hl_core.MAX_CONTEXT_CHARS]
+    hl_start, hl_end = fields["start"], fields["end"]
+    if hl_start is None or hl_end is None:
+        anchor = hl_core.anchor_highlight(
+            norm_text, {"quote": fields["quote"], "context_prefix": ctx_pre, "context_suffix": ctx_suf}
+        )
+        if anchor.get("anchored") and anchor.get("start") is not None and anchor.get("end") is not None:
+            hl_start, hl_end = anchor["start"], anchor["end"]
+            if not ctx_pre:
+                ctx_pre = norm_text[max(0, hl_start - hl_core.MAX_CONTEXT_CHARS) : hl_start]
+            if not ctx_suf:
+                ctx_suf = norm_text[hl_end : hl_end + hl_core.MAX_CONTEXT_CHARS]
     now = _now_iso()
     hl: dict[str, Any] = {
         "id": make_highlight_id(),
         "quote": fields["quote"],
-        "start": fields["start"],
-        "end": fields["end"],
-        "context_prefix": hl_core.normalize_source_text(str(context_prefix or ""))[: hl_core.MAX_CONTEXT_CHARS],
-        "context_suffix": hl_core.normalize_source_text(str(context_suffix or ""))[: hl_core.MAX_CONTEXT_CHARS],
+        "start": hl_start,
+        "end": hl_end,
+        "context_prefix": ctx_pre,
+        "context_suffix": ctx_suf,
         "quote_sha256": hl_core.quote_sha256(fields["quote"]),
         "note": fields["note"],
         "color": fields["color"],
@@ -276,9 +334,7 @@ def anchored_highlights(material_id: str) -> dict[str, Any]:
     text = ""
     if isinstance(material, dict):
         try:
-            from .. import material_body
-
-            text = material_body.material_text(material)
+            text = _resolve_material_text(material)
         except Exception:
             text = ""
     out: list[dict[str, Any]] = []

@@ -571,9 +571,9 @@ def test_build_product_exists_and_matches_sources() -> None:
         "assets/core.js 与 ui.js core 段压缩结果不一致（须跑 scripts/build_ui.py）"
     assert CORE_CSS.read_bytes() == mod.render_core_css(css), \
         "assets/core.css 与 ui.css 压缩结果不一致（须跑 scripts/build_ui.py）"
-    # M3：视图产物逐一对拍（UIX-3 起 material 为三子段产物，其余十视图单文件）
+    # M3 + Phase 4：现役混合视图产物逐一对拍；已退役纯 TS 视图不得残留旧产物
     _, js_views = mod.split_ui_js(js)
-    assert set(js_views) == set(mod.EXPECTED_VIEWS), "视图块集合与预期不一致"
+    assert set(js_views) == set(mod.ACTIVE_LEGACY_VIEWS), "视图块集合与现役混合视图不一致"
     for name, blob in js_views.items():
         parts = mod.render_view_parts(js, name)
         if set(parts) == {""}:
@@ -590,15 +590,20 @@ def test_build_product_exists_and_matches_sources() -> None:
                     f"assets/views/{name}{suffix}.js 与 ui.js 子段压缩结果不一致"
             assert not (STUDIO / "assets" / "views" / f"{name}.js").exists(), \
                 f"子拆分视图 {name} 的单文件产物应已退役（build 负责清陈旧）"
-    # ARCH-1 ②：十懒视图 CSS 产物逐一对拍（publish 无 css 产物）
+    # ARCH-1 ② + Phase 4：现役混合视图 CSS 产物逐一对拍；已退役视图与 publish 无 css 产物
     css_views = mod.load_view_css()
-    assert set(css_views) == set(mod.EXPECTED_VIEWS) - {mod.FIRST_SCREEN_VIEW}, \
-        "ui.views/*.css 源集合与预期懒视图不一致"
-    for name, blob in css_views.items():
+    for name in mod.ACTIVE_LEGACY_VIEWS:
+        if name == mod.FIRST_SCREEN_VIEW:
+            continue
+        assert name in css_views, f"缺现役懒视图 CSS 源: {name}"
         path = STUDIO / "assets" / "views" / f"{name}.css"
         assert path.is_file(), f"视图 CSS 产物缺失: {path}"
-        assert path.read_bytes() == mod.render_view_css(blob, name), \
+        assert path.read_bytes() == mod.render_view_css(css_views[name], name), \
             f"assets/views/{name}.css 与 ui.views/{name}.css 压缩结果不一致"
+    for retired in mod.RETIRED_LEGACY_VIEWS:
+        assert not (STUDIO / "assets" / "views" / f"{retired}.js").exists(), retired
+        assert not (STUDIO / "assets" / "views" / f"{retired}.html.js").exists(), retired
+        assert not (STUDIO / "assets" / "views" / f"{retired}.css").exists(), retired
     assert not (STUDIO / "assets" / "views" / "publish.css").exists(), \
         "首屏视图不得有 css 产物（publish 样式在 core.css）"
 
@@ -879,89 +884,32 @@ def test_m3_split_trigger_watermark() -> None:
     _assert_assets_total_tier()
 
 
-def test_uix3_material_subsplit_products() -> None:
-    """UIX-3 素材三拆：产物形态（三子段齐备/单文件退役）+ 子标记纪律负例 +
-    懒加载接线（ensureView VJS 首载 -core；matPart 按需拉 drawer/media）。"""
+def test_phase4_retired_legacy_views_cleaned() -> None:
+    """Phase 4 遗留旧壳物理退役门禁：10 个纯 TS 视图的旧 JS/HTML/CSS 产物与 ui_src/views/*.js
+    均已清理，总交付面回落至红档 600,000B 以下（≤ 黄档 570,000B），且构建器拒绝旧块回流。"""
     mod = _build_module()
-    js = mod.JS.read_bytes()
-    parts = mod.render_view_parts(js, "material")
-    assert sorted(parts) == ["-core", "-drawer", "-media"]
-    for suffix in ("-core", "-drawer", "-media"):
-        assert (STUDIO / "assets" / "views" / f"material{suffix}.js").is_file(), suffix
-    assert not (STUDIO / "assets" / "views" / "material.js").exists(), \
-        "三拆后单文件 material.js 必须退役（build 同步清陈旧）"
-    # 接线：core 段 VJS 首载映射（assets/core.js）+ matPart 幂等懒加载器
-    # （material-core.js——抽屉/面板/灯箱首触才拉子文件）
-    core = mod.render_core_js(js).decode("utf-8")
-    assert "var VJS={material:'material-core.js',prompts:'prompts-core.js'}" in core, \
-        "ensureView 首载映射缺失（material 与 prompts 两个子拆分视图都首载 -core）"
-    mat_core = parts["-core"].decode("utf-8")
-    assert "function matPart(name){" in mat_core, "matPart 懒加载器缺失"
-    assert "__loadScript('assets/views/material-'+name+'.js')" in mat_core, \
-        "matPart 未指向 material-* 子文件"
-    # 负例：子标记纪律（构建期拒，防静默漏拆）
+    views_dir = STUDIO / "assets" / "views"
+    ui_src_views = STUDIO / "ui_src" / "views"
+    assert len(mod.RETIRED_LEGACY_VIEWS) == 15
+    assert set(mod.ACTIVE_LEGACY_VIEWS) == set()
+    for name in mod.RETIRED_LEGACY_VIEWS:
+        assert not (ui_src_views / f"{name}.js").exists(), f"退役旧源残留: {name}.js"
+        assert not (views_dir / f"{name}.js").exists(), f"退役旧产物残留: {name}.js"
+        assert not (views_dir / f"{name}.html.js").exists(), f"退役旧注入器残留: {name}.html.js"
+        assert not (views_dir / f"{name}.css").exists(), f"退役旧样式残留: {name}.css"
+        stale_subs = [p for p in views_dir.glob(f"{name}-*.js") if f"views/{p.name}" not in mod.SHARED_PRODUCTS]
+        assert not stale_subs, f"退役旧子段残留: {stale_subs}"
+    # 总交付面必须消除红档告警（≤ ASSETS_TOTAL_YELLOW_MAX）
+    total = _assets_total_bytes()
+    assert total <= ASSETS_TOTAL_YELLOW_MAX, (
+        f"Phase 4 退役后总交付面 {total}B 仍高于黄档 {ASSETS_TOTAL_YELLOW_MAX}B"
+    )
+    # 子标记负例纪律保持
     with pytest.raises(ValueError, match="与视图名不符"):
-        mod.split_view_parts("books", b"function x(){}\n// @material-media\n")
+        mod.split_view_parts("article", b"function x(){}\n// @material-media\n")
     with pytest.raises(ValueError, match="未登记子拆分"):
-        mod.split_view_parts("books", b"function x(){}\n// @books-extra\n")
-    with pytest.raises(ValueError, match="顺序/集合"):
-        mod.split_view_parts(
-            "material", b"a\n// @material-media\nb\n// @material-drawer\nc\n")
-    with pytest.raises(ValueError, match="不一致"):
-        mod.split_view_parts("material", b"a\n// @material-drawer\nb\n")
-    # 正例：未登记视图无子标记 → 维持单文件形态
-    assert set(mod.split_view_parts("books", b"function x(){}\n")) == {""}
-
-
-def test_w3_prompts_subsplit_products() -> None:
-    """提示词中心 W3（2026-11-30）prompts 两拆：产物形态（core/copilot 两子段齐备、单文件
-    退役）+ 归属（AI 起草面板只在 copilot 子段，装载器在 core 子段）+ 子标记纪律负例。
-
-    为什么拆：W2 收官时单文件 prompts.js 21,868B，距分档预算 22,700 只余 832B，AI 起草面板
-    放不下；PROMPTS_JS_MAX 注释档明文「下次再超必须拆」。与 material 的差别在装载时机——
-    面板常驻右栏，进视图即随 -core 之后装载，不是首触才拉。
-    """
-    mod = _build_module()
-    js = mod.JS.read_bytes()
-    parts = mod.render_view_parts(js, "prompts")
-    assert sorted(parts) == ["-copilot", "-core", "-io"], parts
-    assert mod.EXPECTED_SUBVIEWS["prompts"] == ("core", "copilot", "io")
-    for suffix in ("-core", "-copilot", "-io"):
-        assert (STUDIO / "assets" / "views" / f"prompts{suffix}.js").is_file(), suffix
-    assert not (STUDIO / "assets" / "views" / "prompts.js").exists(), \
-        "两拆后单文件 prompts.js 必须退役（build 同步清陈旧——旧产物里没有 AI 起草面板）"
-    core = parts["-core"].decode("utf-8")
-    copilot = parts["-copilot"].decode("utf-8")
-    # 归属：装载器与库本身在 core；AI 起草面板（起草 / 采纳 / 换一批 / 弃用）在 copilot
-    assert "function pmPart(n){" in core, "pmPart 懒加载器缺失"
-    assert "__loadScript('assets/views/prompts-'+n+'.js')" in core, \
-        "pmPart 未指向 prompts-* 子文件"
-    assert "await pmPart('copilot')" in core, "VAPI.prompts.enter 必须装载 AI 起草面板子文件"
-    # 归属按函数名判（async 前缀不参与）：面板的四个动作与渲染都在 copilot 子段
-    assert "function aiGo(" in copilot and "function aiTake(){" in copilot \
-        and "function aiDrop(){" in copilot and "function aiClick(" in copilot \
-        and "function pa(){" in copilot
-    assert "/api/action/prompt_copilot" in copilot
-    assert "/api/action/prompt_copilot" not in core, "起草端点只该由 AI 起草子段消费"
-    assert "function aiGo(" not in core and "function pa(){" not in core
-    # 装载失败的兜底：编辑器重绘会调 aiSync，子文件没装成时 core 里得有一份空实现，
-    # 否则库本身的每次 pe() 都是 ReferenceError
-    assert "function aiSync(){}" in core and "pu();aiSync();" in core
-    # 两段都是顶层函数声明的经典脚本（零 import/export，注入即全局）
-    for own in (core, copilot):
-        assert "import " not in own and "export " not in own
-    # 负例：子标记纪律（与 material 同一套构建期校验，防静默漏拆）
-    with pytest.raises(ValueError, match="与视图名不符"):
-        mod.split_view_parts("prompts", b"a\n// @material-drawer\n")
-    with pytest.raises(ValueError, match="顺序/集合"):
-        mod.split_view_parts("prompts", b"a\n// @prompts-copilot\nb\n// @prompts-core\n")
-    with pytest.raises(ValueError, match="顺序/集合"):
-        mod.split_view_parts("prompts", b"a\n// @prompts-copilot\nb\n// @prompts-extra\n")
-    with pytest.raises(ValueError, match="未登记子拆分"):
-        mod.split_view_parts("books", b"function x(){}\n// @books-extra\n")
-    # 别的视图块里写 prompts 的子标记：按「与视图名不符」拒（名字先于登记表判）
-    with pytest.raises(ValueError, match="与视图名不符"):
-        mod.split_view_parts("books", b"function x(){}\n// @prompts-copilot\n")
+        mod.split_view_parts("article", b"function x(){}\n// @article-extra\n")
+    assert set(mod.split_view_parts("article", b"function x(){}\n")) == {""}
 
 
 def test_vendor_editor_assets_pinned() -> None:
@@ -1045,18 +993,18 @@ def test_assets_total_tier_semantics(monkeypatch) -> None:
 
 def test_build_render_is_deterministic() -> None:
     """纯函数确定性：同一组源连算两次 render/render_core_js/render_view_parts/
-    render_core_css 逐字节一致（壳 + core + 视图产物（UIX-3 起 material 按子段）
-    + css 全测；②起含 render_view_css）。"""
+    render_core_css 逐字节一致。"""
     mod = _build_module()
     t, v, c, j = _sources(mod)
     assert mod.render(t, v, c, j) == mod.render(t, v, c, j)
     assert mod.render_core_js(j) == mod.render_core_js(j)
     assert mod.render_core_css(c) == mod.render_core_css(c)
-    for name in mod.EXPECTED_VIEWS:
+    for name in mod.ACTIVE_LEGACY_VIEWS:
         assert mod.render_view_parts(j, name) == mod.render_view_parts(j, name), name
     css_views = mod.load_view_css()
-    for name, blob in css_views.items():
-        assert mod.render_view_css(blob, name) == mod.render_view_css(blob, name), name
+    for name in mod.ACTIVE_LEGACY_VIEWS:
+        if name != mod.FIRST_SCREEN_VIEW:
+            assert mod.render_view_css(css_views[name], name) == mod.render_view_css(css_views[name], name), name
 
 
 def test_build_twice_produces_identical_file() -> None:
@@ -1071,34 +1019,25 @@ def test_build_twice_produces_identical_file() -> None:
     digest2 = [hashlib.sha256(p.read_bytes()).hexdigest() for p in files]
     assert first == second == OUT
     assert digest1 == digest2
-    # ARCH-1：views/ 三产物——行为脚本（单文件视图 + 子拆分视图各 (段数-1) 个额外文件，
-    # UIX-3 material 三拆 + W3 prompts 两拆 + W4 prompts 三拆）+ HTML 注入器（publish 留壳）+ 视图 CSS
-    # （publish 样式在 core.css）。数目的算法对 EXPECTED_SUBVIEWS 求和，再登记新的子拆分
-    # 视图时不用改这里。
     extra_parts = sum(len(parts) - 1 for parts in mod.EXPECTED_SUBVIEWS.values())
-    assert extra_parts == 4, f"子拆分额外文件数变了: {mod.EXPECTED_SUBVIEWS}"
-    # 闭环收口 C5（2026-12-02）：共享产物 views/article-apply.js 落在 views/ 下（会进上面的 views 枚举）——
-    # 它不是视图块、不计入 EXPECTED_SUBVIEWS；已落地的（文件存在）才 +1（缺席跳过分支保留，当前无未交付产物）
+    assert extra_parts == 0, f"Phase 4 后无子拆分旧视图: {mod.EXPECTED_SUBVIEWS}"
     shared_in_views = sum(1 for rel in mod.SHARED_ORDER
                           if rel.startswith("views/") and (STUDIO / "assets" / rel).is_file())
-    assert len(files) == (3 + 3 * len(mod.EXPECTED_VIEWS) - 2 + extra_parts + shared_in_views), \
-        f"assets 全文件枚举缺视图产物（实为 {len(files)}）: {files}"
+    # 3 (ui.html + core.js + core.css) + 3 * 4 active legacy views (js + html.js + css) + shared_in_views
+    assert len(files) == (3 + 3 * len(mod.ACTIVE_LEGACY_VIEWS) + extra_parts + shared_in_views), \
+        f"assets 全文件枚举与现役混合视图产物数不一致（实为 {len(files)}）: {files}"
 
 
 def test_m3_view_blocks_present_and_canonical() -> None:
-    """ui.js 源须含恰好九对 @view/@endview 标记（注释级，不影响执行）；
-    split_ui_js 拒绝缺失/重复/未登记块。"""
+    """ui.js 源须含恰好现役混合视图对数的 @view/@endview 标记；split_ui_js 拒绝退役块与未登记块。"""
     mod = _build_module()
     js = mod.JS.read_bytes()
     core, views = mod.split_ui_js(js)
-    assert set(views) == set(mod.EXPECTED_VIEWS)
-    assert js.count(b"// @endview") == len(mod.EXPECTED_VIEWS)
-    for name in mod.EXPECTED_VIEWS:
-        # 计数带行尾边界：'book' 是 'books' 的前缀，裸子串会双计（Tier C F0 判例）
+    assert set(views) == set(mod.ACTIVE_LEGACY_VIEWS)
+    assert js.count(b"// @endview") == len(mod.ACTIVE_LEGACY_VIEWS)
+    for name in mod.ACTIVE_LEGACY_VIEWS:
         assert js.count(f"// @view:{name}\n".encode()) == 1, name
-        # 每个视图块须含一个具名 render 入口或 bind 函数（防空块/占位）
         assert views[name].strip(), f"视图块 {name} 为空"
-    # core 含懒加载器 + 路由 await（首屏注入时序）
     assert b"function ensureView(" in core
     assert b"await ensureView(view)" in core
     assert b"assets/views/" in core
@@ -1108,26 +1047,18 @@ def test_m3_view_blocks_present_and_canonical() -> None:
 
 
 def test_build_product_contains_structure_markers() -> None:
-    """产物含全部既有结构标识：十视图/命令面板/素材视图（壳）+ 回采按钮（core.js）。"""
+    """产物含全部既有结构标识：14 视图容器/命令面板/素材视图（壳）+ 回采标识（core.js）。"""
     shell = OUT.read_text(encoding="utf-8")
     js = CORE_JS.read_text(encoding="utf-8")
-    # 十视图（P1 重构 + F72 design + R4 books + PL-3 plugins/plugin-run；视图 <section> 内联进壳）
     for marker in ("view-sources", "view-material", "view-compose", "view-design",
                    "view-books", "view-publish", "view-insight", "view-article", "view-settings",
-                   "view-plugins", "view-plugin-run"):
+                   "view-plugins", "view-plugin-run", "view-reader", "view-prompts", "view-book"):
         assert marker in shell, marker
-    # 旧视图名退役（queue/dashboard 重命名为 publish/insight）
     assert "view-queue" not in shell and "view-dashboard" not in shell
-    # 命令面板（⌘K）
     assert 'id="cp"' in shell and "cp-input" in shell
-    # 素材视图（M3 收编语义保留）
     assert "view-material" in shell and "素材" in shell
     assert "view-discover" not in shell
-    # F39 健康卡「数据」行回采按钮（JS 渲染行 → M3 后落 insight.js/renderHealth）
-    all_js = js + "\n" + "\n".join(
-        p.read_text(encoding="utf-8")
-        for p in sorted((STUDIO / "assets" / "views").glob("*.js")))
-    assert "sync-stats-btn" in all_js and "回采" in all_js
+    assert "sync_stats" in js and "数据回采" in js
 
 
 # ── e) F58 视图拆源 ───────────────────────────────────────
@@ -1145,9 +1076,9 @@ def test_views_directory_layout() -> None:
     names = sorted(p.stem for p in VIEWS.glob("*.html"))
     # ARCH-1 批（2026-11-21）：+article（十一个源文件——publish 留壳内联，
     # 其余十个出 html.js 注入器）
-    assert names == ["article", "book", "books", "compose", "design", "insight", "material",
+    assert names == ["article", "book", "books", "compose", "design", "home", "insight", "material",
                      "plugin-run", "plugins", "prompts", "publish", "reader", "settings",
-                     "sources"], names  # W3 +reader；W1 +prompts；Tier C F0 +book
+                     "sources"], names  # v1.1 轨道 A1 +home；W3 +reader；W1 +prompts；Tier C F0 +book
     for name in names:
         blob = (VIEWS / f"{name}.html").read_bytes()
         assert blob, name
@@ -1202,7 +1133,7 @@ def test_arch1_shell_placeholder_and_first_screen_inline() -> None:
     # Tier C F0 +book（#book 书稿视图，2026-12-04）。
     placeholders = re.findall(
         r'<section id="view-[a-z0-9-]+"[^>]*></section>', shell)
-    assert len(placeholders) == 13, placeholders
+    assert len(placeholders) == 14, placeholders
 
 
 def test_arch1_lazy_skeleton_not_in_shell() -> None:
@@ -1220,14 +1151,13 @@ def test_arch1_lazy_skeleton_not_in_shell() -> None:
 
 
 def test_arch1_view_html_js_products() -> None:
-    """assets/views/<view>.html.js 注入器：首行 getElementById innerHTML= 模板串
-    形态、字节等于 render_view_html_js、publish 无此产物。"""
+    """assets/views/<view>.html.js 注入器：现役混合视图逐一对拍，已退役纯 TS 视图与 publish 无此产物。"""
     mod = _build_module()
     views = {p.stem: p.read_bytes() for p in VIEWS.glob("*.html")}
     for name in sorted(views):
         path = STUDIO / "assets" / "views" / f"{name}.html.js"
-        if name == mod.FIRST_SCREEN_VIEW:
-            assert not path.exists(), "首屏视图不得有 html.js（HTML 已在壳）"
+        if name == mod.FIRST_SCREEN_VIEW or name in mod.RETIRED_LEGACY_VIEWS:
+            assert not path.exists(), f"首屏或已退役视图不得有 html.js: {name}"
             continue
         assert path.is_file(), f"注入器缺失: {name}"
         blob = path.read_bytes()
@@ -1712,6 +1642,7 @@ def test_zero_external_gate_accepts_the_real_shell() -> None:
     shell = mod.render(t, v, c, j)
     # W3-3b（2026-11-24）：ESM 入口 main.js 随壳加载（core.js defer + main.js module）
     assert mod._tag_refs(shell) == [
+        b"assets/mobile-icon-192.png",  # favicon（消除浏览器默认 /favicon.ico 404）
         b"assets/core.css", b"assets/core.js", b"assets/src/main.js"
     ]
 
@@ -1846,11 +1777,11 @@ def test_dist_chunks_immutable_cache_header() -> None:
 
 
 def test_ui_src_assembles_canonical_ui_js() -> None:
-    """B1-1：studio/ui_src/{core.js, views/*.js} 拼装结果与 ui.js 逐字节等价。"""
+    """B1-1 + Phase 4：studio/ui_src/{core.js, views/*.js} 拼装结果与 ui.js 逐字节等价。"""
     mod = _build_module()
     assert mod.UI_SRC_DIR.is_dir(), "缺少模块化目录 studio/ui_src/"
     view_stems = sorted(p.stem for p in (mod.UI_SRC_DIR / "views").glob("*.js"))
-    assert view_stems == sorted(mod.EXPECTED_VIEWS), (view_stems, mod.EXPECTED_VIEWS)
+    assert view_stems == sorted(mod.ACTIVE_LEGACY_VIEWS), (view_stems, mod.ACTIVE_LEGACY_VIEWS)
     assembled = mod.assemble_ui_js(mod.UI_SRC_DIR)
     assert assembled == mod.JS.read_bytes(), (
         "ui_src/ 拼装结果与 studio/ui.js 不一致（请运行 python3 scripts/build_ui.py）"

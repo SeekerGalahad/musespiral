@@ -144,11 +144,12 @@ export function paintBookTree(host: HTMLElement, opts: BookTreeOpts): void {
   host.setAttribute('aria-label', '书稿结构');
 
   // ── 树头：书名 / 进度 / 字数 ──
-  const pct = opts.totalTarget ? Math.min(100, Math.round((opts.totalChars / opts.totalTarget) * 100)) : 100;
+  const hasTarget = opts.totalTarget > 0;
+  const pct = hasTarget ? Math.min(100, Math.round((opts.totalChars / opts.totalTarget) * 100)) : 0;
   const head = el('div', { className: 'bk-tree-head' });
   const row1 = el('div', { className: 'bk-tree-headrow' });
   row1.appendChild(el('h2', {}, opts.bookTitle));
-  row1.appendChild(el('span', { className: 'num bk-tree-pct' }, `${pct}%`));
+  row1.appendChild(el('span', { className: 'num bk-tree-pct' }, hasTarget ? `${pct}%` : '未设目标'));
   head.appendChild(row1);
   const bar = el('div', {
     className: 'bar',
@@ -156,13 +157,21 @@ export function paintBookTree(host: HTMLElement, opts: BookTreeOpts): void {
     'aria-valuenow': String(pct),
     'aria-valuemin': '0',
     'aria-valuemax': '100',
-    'aria-label': `全书进度 ${fmtInt(opts.totalChars)} / ${fmtInt(opts.totalTarget)} 字`,
+    'aria-label': hasTarget
+      ? `全书进度 ${fmtInt(opts.totalChars)} / ${fmtInt(opts.totalTarget)} 字`
+      : `当前已写 ${fmtInt(opts.totalChars)} 字（未设目标字数）`,
   });
   const barFill = el('span');
   barFill.style.width = `${pct}%`;
   bar.appendChild(barFill);
   head.appendChild(bar);
-  head.appendChild(el('p', { className: 'hint num' }, `${fmtInt(opts.totalChars)} / ${fmtInt(opts.totalTarget)} 字`));
+  head.appendChild(
+    el(
+      'p',
+      { className: 'hint num' },
+      hasTarget ? `${fmtInt(opts.totalChars)} / ${fmtInt(opts.totalTarget)} 字` : `${fmtInt(opts.totalChars)} 字 · 未设目标`,
+    ),
+  );
   host.appendChild(head);
 
   // ── B1-S3 快捷过滤 chips（纯前端过滤，不改 tree.yaml） ──
@@ -223,7 +232,7 @@ export function paintBookTree(host: HTMLElement, opts: BookTreeOpts): void {
       className: 'bk-tree-row',
       'data-id': vol.id,
       'data-kind': 'volume',
-      tabindex: '0',
+      tabindex: vol.id === currentNodeId ? '0' : '-1',
     });
     volRow.setAttribute('aria-selected', vol.id === currentNodeId ? 'true' : 'false');
     volRow.appendChild(dotFor(vol.status));
@@ -239,6 +248,10 @@ export function paintBookTree(host: HTMLElement, opts: BookTreeOpts): void {
     tree.appendChild(volLi);
   });
   scroll.appendChild(tree);
+  if (!qs('.bk-tree-row[tabindex="0"]', tree)) {
+    const firstRow = qs('.bk-tree-row', tree);
+    if (firstRow) firstRow.setAttribute('tabindex', '0');
+  }
   host.appendChild(scroll);
 
   // ── 树脚：新建章 + B1-S3 双出口 ──

@@ -29,6 +29,13 @@ import {
   withStylePrefix,
 } from '../design_workbench';
 import { deckBuildParams } from '../design_style_lock';
+import {
+  BRAND_KIT_THEMES,
+  buildDeleteBrandKitPayload,
+  buildSaveBrandKitPayload,
+  buildSetDefaultBrandKitPayload,
+  slugifyBrandKitId,
+} from '../design_brand_kit';
 import { deckOutlineParams } from '../design_deck_grid';
 import {
   RATIO_PRESETS,
@@ -60,29 +67,31 @@ const callsOf = (f: FetchFn): Calls => (f as unknown as { mock: { calls: Calls }
 const sentBody = (f: FetchFn, i = 0): Record<string, unknown> =>
   JSON.parse(String(callsOf(f)[i]?.[1]?.body ?? '{}')) as Record<string, unknown>;
 
-describe('B3-S2 五模式切换（DESIGN_MODES / resolveDesignMode）', () => {
-  it('五模式齐全且 single 在首位（默认模式，原编辑器零回归）', () => {
-    expect(DESIGN_MODES.map((m) => m.id)).toEqual(['single', 'crop', 'deck', 'video', 'compare']);
+describe('B3-S2 + C1 六模式切换（DESIGN_MODES / resolveDesignMode）', () => {
+  it('六模式齐全且 single 在首位（默认模式，原编辑器零回归）', () => {
+    expect(DESIGN_MODES.map((m) => m.id)).toEqual(['single', 'crop', 'deck', 'video', 'compare', 'dna']);
     expect(DESIGN_MODES[0].id).toBe('single');
   });
 
   it('未知/空/非字符串一律回落 single', () => {
     expect(resolveDesignMode('crop')).toBe('crop');
     expect(resolveDesignMode('compare')).toBe('compare');
+    expect(resolveDesignMode('dna')).toBe('dna');
     expect(resolveDesignMode('nope')).toBe('single');
     expect(resolveDesignMode('')).toBe('single');
     expect(resolveDesignMode(null)).toBe('single');
     expect(resolveDesignMode(42)).toBe('single');
   });
 
-  it('B3-S3/S4：crop / deck / video / compare 面板已注册（各自独立懒加载 chunk）', () => {
-    // 壳装载时登记四家工厂：crop（B3-S2）+ deck / compare（B3-S3）+ video（B3-S4）。
+  it('B3-S3/S4/C1：crop / deck / video / compare / dna 面板已注册（各自独立懒加载 chunk）', () => {
+    // 壳装载时登记五家工厂：crop（B3-S2）+ deck / compare（B3-S3）+ video（B3-S4）+ dna（C1）。
     // 真挂载走动态 import()，不在本测试域内（node 环境无 DOM）。
     const modes = registeredPanelModes();
     expect(modes).toContain('crop');
     expect(modes).toContain('deck');
     expect(modes).toContain('compare');
     expect(modes).toContain('video'); // B3-S4 讲解视频试片
+    expect(modes).toContain('dna'); // C1 风格基因库
     expect(modes).not.toContain('single'); // single 是原编辑器，无面板工厂
   });
 });
@@ -165,7 +174,7 @@ describe('B3-S2 系列视觉锚点（style_lock 纯函数）', () => {
     const res = await loadStyleLock('2026-12/demo.md', { fetchImpl: f });
     expect(res.source).toBe('design');
     expect(res.lock?.theme).toBe('ember');
-    expect(String(callsOf(f)[0][0])).toBe('/api/visual/design?article=2026-12%2Fdemo.md');
+    expect(String(callsOf(f)[0][0])).toBe('/api/visual/design?article=2026-12%2Fdemo.md&optional=1');
     expect(String(callsOf(f)[1][0])).toBe('/api/xhs_deck?article=2026-12%2Fdemo.md');
 
     const empty = mockFetchSeq([{ ok: true, style_lock: null }]);
@@ -368,5 +377,37 @@ describe('previewRefOf：当前会话预览根提取（#25）', () => {
     expect(previewRefOf({})).toBe('');
     expect(previewRefOf(null)).toBe('');
     expect(previewRefOf('nope')).toBe('');
+  });
+});
+
+describe('DEF-02 Brand Kit CRUD 载荷构造（design_brand_kit）', () => {
+  it('主题枚举完整且 save/set_default/delete 载荷均携带 confirm:true', () => {
+    expect(BRAND_KIT_THEMES.map((t) => t.id)).toEqual(['lapis', 'vermilion', 'jade', 'amber', 'slate', 'ink']);
+    expect(slugifyBrandKitId(' My-Kit ', 'Ignored')).toBe('my-kit');
+    expect(slugifyBrandKitId('', 'Deep Sea 01')).toBe('deep-sea-01');
+    expect(buildSaveBrandKitPayload({
+      id: 'deep-sea',
+      name: '深海暖橙',
+      theme: 'vermilion',
+      bg: '#1B263B',
+      surface: '#24344D',
+      ink: '#F4F1DE',
+      accent: '#E07A5F',
+      watermark: 'WM',
+      isDefault: true,
+    })).toEqual({
+      confirm: true,
+      action: 'save',
+      kit: {
+        id: 'deep-sea',
+        name: '深海暖橙',
+        theme: 'vermilion',
+        palette: { bg: '#1B263B', surface: '#24344D', ink: '#F4F1DE', accent: '#E07A5F' },
+        watermark: 'WM',
+        is_default: true,
+      },
+    });
+    expect(buildSetDefaultBrandKitPayload('Deep-Sea')).toEqual({ confirm: true, action: 'set_default', id: 'deep-sea' });
+    expect(buildDeleteBrandKitPayload('Deep-Sea')).toEqual({ confirm: true, action: 'delete', id: 'deep-sea' });
   });
 });

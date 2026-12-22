@@ -34,7 +34,7 @@ import {
   type SettingsV2Handle,
   type VoiceDistillModule,
 } from './settings_v2_contract';
-import { btn, el, msgOf, openModal } from './settings_v2_dom';
+import { btn, closeActiveModal, el, msgOf, openModal } from './settings_v2_dom';
 import './settings_v2.css';
 
 export * from './settings_v2_contract';
@@ -93,19 +93,42 @@ export function mountSettingsV2(
   const loadBackup = deps.loadBackup ?? defaultLoadBackup;
   const loadLanDrop = deps.loadLanDrop ?? defaultLoadLanDrop;
 
-  const grid = sceneHost && typeof sceneHost.querySelector === 'function'
-    ? sceneHost.querySelector<HTMLElement>('.set-grid')
-    : null;
-  grid?.classList.add('ms-set2-hidden');
+  const legacyNodes: HTMLElement[] = [];
+  const hideLegacy = (sel: string): HTMLElement | null => {
+    const node = sceneHost && typeof sceneHost.querySelector === 'function'
+      ? sceneHost.querySelector<HTMLElement>(sel)
+      : null;
+    if (node) {
+      node.classList.add('ms-set2-hidden');
+      legacyNodes.push(node);
+    }
+    return node;
+  };
+  hideLegacy('.amb-settings');
+  hideLegacy('.view-head');
+  const grid = hideLegacy('.set-grid');
 
   const root = el('div', 'ms-set2');
   root.setAttribute('data-ms-set2', '1');
+
+  const head = el('header', 'ms-set2-head');
+  const headLeft = el('div', 'ms-set2-head-left');
+  headLeft.append(
+    el('h1', 'ms-set2-title', '设置'),
+    el('p', 'ms-set2-sub', 'AI 路由、文风资产、知识库与灾备控制台'),
+  );
+  const verifyBtn = btn('btn ms-set2-verify-btn', '验证状态');
+  verifyBtn.setAttribute('title', '重新探测凭证、AI、图床与磁盘状态');
+  head.append(headLeft, verifyBtn);
+
+  const body = el('div', 'ms-set2-body');
   const nav = el('nav', 'ms-set2-nav');
   nav.setAttribute('role', 'tablist');
   const panel = el('div', 'ms-set2-panel');
   const canvas = el('div', 'ms-set2-canvas');
   canvas.append(panel);
-  root.append(nav, canvas);
+  body.append(nav, canvas);
+  root.append(head, body);
 
   const target = sceneHost ?? el('div', 'ms-set2-detached');
   const anchor = grid?.parentElement ?? target;
@@ -130,6 +153,145 @@ export function mountSettingsV2(
     adoptLegacy: makeLease,
     loaders: { voiceDistill: loadVoice, backupBadge: loadBackup, lanDropDrawer: loadLanDrop },
   };
+
+  verifyBtn.addEventListener('click', () => {
+    verifyBtn.disabled = true;
+    void getJSON<{
+      credentials?: { error?: string; configured?: boolean; accounts?: number };
+      ai?: { configured?: boolean; model?: string };
+      imagehost?: { default?: string };
+      disk_free_gb?: number;
+    }>('/api/health')
+      .then(async (h) => {
+        if (closed) return;
+        const c = h.credentials ?? {};
+        const a = h.ai ?? {};
+        const im = h.imagehost ?? {};
+        const credTxt = c.error ? '不可读' : c.configured ? `${c.accounts ?? 0} 账号` : '未配置';
+        const aiTxt = a.configured ? (a.model || '已配置') : '未配置';
+        const diskTxt = h.disk_free_gb ?? '—';
+        await show(active);
+        if (closed) return;
+        showToast(`验证完成：凭证 ${credTxt} · AI ${aiTxt} · 图床 ${im.default || 'local'} · 磁盘 ${diskTxt} GB`, 'ok');
+      })
+      .catch((err) => {
+        if (closed) return;
+        showToast(`验证失败：${msgOf(err)}`, 'err');
+      })
+      .finally(() => {
+        if (!closed) verifyBtn.disabled = false;
+      });
+  });
+
+  // ── 系统健康 / Doctor 折叠面板（ENG-04：展开即检，可点「重新检查」）──
+  interface DoctorHealth {
+    version?: string;
+    jobs_backend?: string;
+    dependencies?: Record<string, boolean>;
+    credentials?: { configured?: boolean; accounts?: number; error?: string };
+    ai?: { configured?: boolean; model?: string; error?: string };
+    imagehost?: { default?: string; hosts?: string[]; error?: string };
+    cookies?: Record<string, boolean>;
+    disk_free_gb?: number;
+    jobs?: { queued?: number; running?: number };
+  }
+  const DOCTOR_DEPS: ReadonlyArray<readonly [string, string]> = [
+    ['ffmpeg', 'FFmpeg'], ['playwright', 'Playwright'], ['edge_tts', 'edge_tts'], ['pillow', 'Pillow'],
+  ];
+  const DOCTOR_COOKIES: ReadonlyArray<readonly [string, string]> = [
+    ['channels', '视频号'], ['douyin', '抖音'], ['xhs', '小红书'], ['kuaishou', '快手'],
+  ];
+  const fetchDoctorHealth = deps.fetchDoctorHealth
+    ?? (() => getJSON<Record<string, unknown>>('/api/health?doctor=1'));
+
+  const doctor = el('details', 'ms-set2-doctor');
+  doctor.setAttribute('data-ms-set2-doctor', '1');
+  const doctorSummary = el('summary', 'ms-set2-doctor-summary');
+  doctorSummary.append(
+    el('span', 'ms-set2-doctor-title', '系统健康 / Doctor'),
+    el('span', 'ms-set2-doctor-hint', 'jobs_backend · 依赖灯 · 状态灯'),
+  );
+  const doctorBody = el('div', 'ms-set2-doctor-body');
+  const doctorRow = el('div', 'ms-set2-row');
+  const doctorCheck = btn('btn ms-set2-doctor-check', '重新检查');
+  const doctorStatus = el('span', 'ms-set2-note ms-set2-doctor-status', '展开后自动检查，也可点「重新检查」');
+  doctorRow.append(doctorCheck, doctorStatus);
+  const doctorTable = el('div', 'ms-set2-doctor-table');
+  doctorBody.append(doctorRow, doctorTable);
+  doctor.append(doctorSummary, doctorBody);
+  canvas.insertBefore(doctor, panel);
+
+  let doctorLoaded = false;
+  const doctorDot = (state: 'ok' | 'miss' | 'warn' | 'err'): HTMLElement => {
+    const cls = state === 'ok' ? 'ok' : state === 'err' ? 'down' : 'unknown';
+    return el('span', `health-dot ${cls}`);
+  };
+  const renderDoctor = (h: DoctorHealth): void => {
+    const table = el('table', 'ms-set2-table');
+    const trh = el('tr');
+    for (const title of ['检查项', '状态', '说明']) trh.append(el('th', 'nowrap', title));
+    table.append(trh);
+    const addRow = (label: string, state: 'ok' | 'miss' | 'warn' | 'err', detail: string): void => {
+      const tr = el('tr');
+      const stateCell = el('td', 'nowrap');
+      const wrap = el('span', 'ms-set2-status');
+      wrap.append(doctorDot(state), el('span', 'nowrap', state));
+      stateCell.append(wrap);
+      tr.append(el('td', 'nowrap', label), stateCell, el('td', 'nowrap ms-set2-url', detail));
+      table.append(tr);
+    };
+    addRow('版本', 'ok', String(h.version ?? '—'));
+    addRow('jobs_backend', 'ok', String(h.jobs_backend ?? 'sqlite'));
+    const depsMap = h.dependencies ?? {};
+    for (const [id, label] of DOCTOR_DEPS) {
+      const ok = depsMap[id] === true;
+      addRow(`依赖 · ${label}`, ok ? 'ok' : 'miss', ok ? '已就绪' : '未安装');
+    }
+    const c = h.credentials ?? {};
+    addRow('凭证', c.error ? 'err' : c.configured ? 'ok' : 'miss',
+      c.error ? '不可读' : c.configured ? `${Number(c.accounts ?? 0)} 个账号` : '未配置');
+    const a = h.ai ?? {};
+    addRow('AI 配置', a.error ? 'err' : a.configured ? 'ok' : 'miss',
+      a.error ? '不可读' : a.configured ? String(a.model ?? '已配置') : '未配置');
+    const ih = h.imagehost ?? {};
+    addRow('图床', ih.error ? 'err' : 'ok', ih.error ? '不可读' : String(ih.default ?? 'local'));
+    const ck = h.cookies ?? {};
+    for (const [id, label] of DOCTOR_COOKIES) {
+      const on = ck[id] === true;
+      addRow(`登录态 · ${label}`, on ? 'ok' : 'miss', on ? '已登录' : '未登录');
+    }
+    const free = Number(h.disk_free_gb ?? NaN);
+    addRow('磁盘', Number.isFinite(free) ? (free < 5 ? 'warn' : 'ok') : 'warn',
+      Number.isFinite(free) ? `${free} GB` : '未知');
+    const jobs = h.jobs ?? {};
+    addRow('任务队列', 'ok', `queued ${Number(jobs.queued ?? 0)} / running ${Number(jobs.running ?? 0)}`);
+    doctorTable.replaceChildren(table);
+  };
+  const loadDoctor = (): void => {
+    doctorCheck.disabled = true;
+    doctorStatus.textContent = '检查中…';
+    void fetchDoctorHealth()
+      .then((raw) => {
+        if (closed) return;
+        const h = raw as DoctorHealth;
+        doctorLoaded = true;
+        renderDoctor(h);
+        doctorStatus.textContent =
+          `HTTP 200 · 检查完成 · jobs_backend: ${String(h.jobs_backend ?? 'sqlite')}`;
+      })
+      .catch((err: unknown) => {
+        if (closed) return;
+        doctorStatus.textContent = `检查失败：${msgOf(err)}`;
+        showToast(`系统健康检查失败：${msgOf(err)}`, 'err');
+      })
+      .finally(() => {
+        if (!closed) doctorCheck.disabled = false;
+      });
+  };
+  doctorCheck.addEventListener('click', () => { loadDoctor(); });
+  doctor.addEventListener('toggle', () => {
+    if (doctor.open && !doctorLoaded) loadDoctor();
+  });
 
   async function show(id: SettingsSectionId): Promise<void> {
     const nextId = normalizeSectionId(id);
@@ -180,10 +342,11 @@ export function mountSettingsV2(
     destroy: () => {
       if (closed) return;
       closed = true;
+      closeActiveModal(panel);
       panelHandle?.destroy();
       panelHandle = null;
       root.remove();
-      grid?.classList.remove('ms-set2-hidden');
+      for (const node of legacyNodes) node.classList.remove('ms-set2-hidden');
       if (liveHandle === handle) {
         liveHandle = null;
         liveHost = null;
@@ -194,4 +357,11 @@ export function mountSettingsV2(
   liveHandle = handle;
   void show(readStoredSection(storage));
   return handle;
+}
+
+/** 卸载当前挂载的设置控制台 2.0，恢复经典 .set-grid 可见（用于 ?legacy_settings=1 运行时切回）。 */
+export function unmountSettingsV2(): void {
+  liveHandle?.destroy();
+  liveHandle = null;
+  liveHost = null;
 }

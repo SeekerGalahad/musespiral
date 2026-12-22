@@ -205,6 +205,14 @@ def build_prompt(session: CompositionSession, *, template: str | None = None) ->
         # Wave B-2 B2-S1（§3.3.4）：会话绑定的 voice_persona（空串→档案 active_persona）
         voice_directives=load_voice_directives(session.voice_persona or None),
     )
+    # 轨道 C2：读者反馈已确认约束自动注入（最多 Top 8 条，防 Prompt 膨胀）
+    from .. import feedback_loop_service
+
+    constraints_section, _applied_cids = feedback_loop_service.active_constraints_for_prompt(
+        scope=f"persona:{session.voice_persona}" if session.voice_persona else None
+    )
+    if constraints_section:
+        style_text = f"{style_text}\n\n{constraints_section}".strip() if style_text else constraints_section
     values = {
         "style": style_text,
         "sources": sources_text,

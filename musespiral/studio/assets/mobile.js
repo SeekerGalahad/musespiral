@@ -131,12 +131,27 @@ async function init() {
     } catch { /* 离线：保留上次列表 */ }
   };
 
+  let captureTimer = null;
+  const setCaptureMsg = (text, ok) => {
+    const el = $('m-capture-msg');
+    if (!el) return;
+    if (captureTimer) { clearTimeout(captureTimer); captureTimer = null; }
+    el.textContent = text || '';
+    el.className = ok ? 'm-hint m-capture-ok' : 'm-hint';
+    if (text && ok) {
+      captureTimer = setTimeout(() => {
+        if (el.textContent === text) { el.textContent = ''; el.className = 'm-hint'; }
+      }, 2800);
+    }
+  };
+
   const syncOutboxInfo = async () => {
     const el = $('m-outbox-info');
     if (!el || !state.db) return;
     const records = await allRecords(state.db).catch(() => []);
     el.textContent = records.length ? `离线待发 ${records.length} 条（点击重试）` : '';
     el.title = records.length ? '重发离线队列' : '';
+    el.className = records.length ? 'm-hint m-outbox-retry' : 'm-hint';
   };
 
   const pairFlow = async (code) => {
@@ -192,8 +207,8 @@ async function init() {
     const files = [...(ev.target.files || [])];
     const queue = $('m-queue');
     ev.target.value = '';
-    const autoBundle = $('m-auto-bundle')?.checked;
-    const autoDecon = $('m-auto-deconstruct')?.checked;
+    const autoBundle = Boolean($('m-auto-bundle')?.checked);
+    const autoDeconstruct = Boolean($('m-auto-decon')?.checked);
     for (const file of files) {
       const pick = classifyPick(file);
       const li = document.createElement('li');
@@ -215,7 +230,7 @@ async function init() {
       }
       meta.textContent = pick.kind === 'book' ? '上传中…' : '图片入素材库…';
       queue?.append(li);
-      sendUpload(state.token, { name: file.name, blob: file, kind: pick.kind, opts: { autoBundle, autoDecon } }, {
+      sendUpload(state.token, { name: file.name, blob: file, kind: pick.kind, opts: { autoBundle, autoDeconstruct } }, {
         onProgress: (p) => { fill.style.width = `${Math.round(p * 100)}%`; },
       }).then((out) => {
         li.className = 'm-q-ok';
@@ -228,7 +243,7 @@ async function init() {
         if (!state.db) { li.className = 'm-q-fail'; meta.textContent = '失败（无离线队列）'; return; }
         enqueue(state.db, pick.kind === 'media'
           ? { kind: 'upload', media: true, name: file.name, blob: file }
-          : { kind: 'upload', name: file.name, blob: file, opts: { autoBundle, autoDecon } })
+          : { kind: 'upload', name: file.name, blob: file, opts: { autoBundle, autoDeconstruct } })
           .then(() => { meta.textContent = '弱网 · 已入离线队列'; void syncOutboxInfo(); });
       });
     }
@@ -240,16 +255,25 @@ async function init() {
     const text = textEl?.value || '';
     if (!text.trim()) return;
     const btn = $('m-capture-send');
-    if (btn) btn.disabled = true;
+    if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+    setCaptureMsg('', false);
     sendItem(state.token, { text, tags })
       .then(() => {
         if (textEl) textEl.value = '';
         if ($('m-capture-tags')) $('m-capture-tags').value = '';
+        setCaptureMsg('已存 · 刚入库', true);
         void refreshRecent();
       })
-      .catch(() => state.db && enqueue(state.db, { kind: 'item', item: { text, tags } })
-        .then(() => { if ($('m-outbox-info')) $('m-outbox-info').textContent = '弱网 · 已入离线队列'; void syncOutboxInfo(); }))
-      .finally(() => { if (btn) btn.disabled = false; });
+      .catch(() => {
+        if (!state.db) { setCaptureMsg('保存失败（无离线队列）', false); return; }
+        return enqueue(state.db, { kind: 'item', item: { text, tags } }).then(() => {
+          if (textEl) textEl.value = '';
+          if ($('m-capture-tags')) $('m-capture-tags').value = '';
+          setCaptureMsg('弱网 · 已入离线队列', false);
+          void syncOutboxInfo();
+        });
+      })
+      .finally(() => { if (btn) { btn.disabled = false; btn.textContent = '存一条'; } });
   });
 
   $('m-outbox-info')?.addEventListener('click', () => {

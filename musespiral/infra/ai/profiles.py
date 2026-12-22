@@ -23,10 +23,24 @@ set_route 抛出它，client 又须从本模块 import load_ai_config，放在 c
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+_ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _expand_profile_env(cfg: dict[str, Any]) -> dict[str, Any]:
+    """在运行时展开档案字符串字段中的 `${ENV_VAR}`（不回写 ai.json）。"""
+    out: dict[str, Any] = {}
+    for k, v in cfg.items():
+        if isinstance(v, str) and "${" in v:
+            out[k] = _ENV_VAR_RE.sub(lambda m: os.environ.get(m.group(1), ""), v)
+        else:
+            out[k] = v
+    return out
 
 from ... import config
 from ..storage.filesystem import atomic_write_bytes
@@ -239,6 +253,20 @@ TASKS: tuple[str, ...] = (
     # 机制（routing / prompts.d 覆盖 / ai check / F45 方言守门——模板落
     # core/agent 扫描域 / F79 per_task 预算）。
     "evidence_extract",
+    # ── SB-M0 百万级长篇逆向设定集（2026-12-12，正典=《musespiral-百万级长篇
+    # 逆向设定集详细设计-2026-12-12》§0.1-C4/§5.1）：47 键 → 50 键——三键均为
+    # chat 键（走 gateway.chat_policed），自动继承 ai.json 按任务路由、
+    # prompts.d/<task>.txt 覆盖级联、ai check 逐任务探测、F45 方言守门与 F79 预算治理：
+    #   bible_extract_ledger   Phase 1 全文无损精细账本抽取（建议路由至本地小模型档案）
+    #   bible_resolve_global   Phase 2 全局实体消歧与支线聚类（建议路由至高推理档案）
+    #   bible_synthesize_axis  Phase 3 单轴专题深度合成（建议路由至高推理档案）
+    "bible_extract_ledger",
+    "bible_resolve_global",
+    "bible_synthesize_axis",
+    # ── Wave 2-2A（2026-12-17）：文章 → 双人对话播客脚本（50 → 51）──
+    "podcast_script",
+    # ── Wave 3 / 轨道 C2（2026-12-20）：读者反馈提炼写作约束与选题（51 → 52）──
+    "feedback_distill",
     # G1 评审修正（2026-11-17，组合批评审点 1）：media 生成（image_generate）
     # **不进 TASKS**——media 走 /images/generations 不经 chat()，进 TASKS 会导致
     # ai check 用 chat 端点探测图像任务（check.run_check 逐 TASKS 键发 chat 请求）
@@ -348,9 +376,10 @@ def resolve_profile_name(task: str | None = None) -> str | None:
 
 
 def load_profile(name: str) -> dict[str, Any]:
-    """按名取档案原文；不存在返回 {}（不抛错——ai check 的未配置分型走通用口径）。"""
+    """按名取档案并在运行时展开 `${ENV_VAR}`；不存在返回 {}。"""
     state = _load_state()
-    return dict(state["profiles"].get(name) or {})
+    raw = state["profiles"].get(name)
+    return _expand_profile_env(raw) if isinstance(raw, dict) else {}
 
 
 def load_ai_config(task: str | None = None) -> dict[str, Any]:
@@ -538,8 +567,9 @@ def resolve_media_profile_name() -> str | None:
 
 
 def load_media_profile(name: str) -> dict[str, Any]:
-    """按名取 media 档案原文；不存在返回 {}。"""
-    return dict(_load_media_state()["profiles"].get(name) or {})
+    """按名取 media 档案并在运行时展开 `${ENV_VAR}`；不存在返回 {}。"""
+    raw = _load_media_state()["profiles"].get(name)
+    return _expand_profile_env(raw) if isinstance(raw, dict) else {}
 
 
 def load_media_config() -> dict[str, Any]:

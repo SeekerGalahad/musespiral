@@ -389,30 +389,8 @@ _STUDIO = Path(__file__).resolve().parent.parent / "musespiral" / "studio"
 _VIEWS = _STUDIO / "assets" / "views"
 
 
-def test_material_view_video_thumbnail_and_duration_badge() -> None:
-    """素材列表（material-core.js）：video 卡有 poster 时首帧缩略（/media/ 素材仓
-    域）+ 失败回退类型图标；类型徽章有 duration 时出 ⏱ 时长（fmtDur）；
-    抽屉（material-drawer.js）内嵌 <video controls> + poster + /media/ src。"""
-    core = (_VIEWS / "material-core.js").read_text(encoding="utf-8")
-    assert "meta.poster" in core and "'/media/'+meta.poster" in core
-    assert "fmtDur(meta.duration)" in core and "⏱" in core
-    assert "function fmtDur(s){" in core
-    drawer = (_VIEWS / "material-drawer.js").read_text(encoding="utf-8")
-    assert '<video class="drawer-media" controls preload="metadata"' in drawer
-    assert "esc('/media/'+p.local_path)" in drawer
-    assert 'poster="' in drawer  # poster 属性（本地登记视频带首帧时）
 
 
-def test_publish_card_media_badges_and_pack_media_list() -> None:
-    """发布中心（publish.js）：文章卡媒体徽章（🎬 视频文章 / 🖼 含图 N 张，数据面
-    = /api/articles 的 media 键）；article 视图（article.js）打包预览列媒体清单
-    与体积（sbsMedia）。"""
-    pub = (_VIEWS / "publish.js").read_text(encoding="utf-8")
-    assert "md.video" in pub and "qArt('video','视频文章')" in pub
-    assert "md.images" in pub and "qArt('image','含图 '" in pub
-    art = (_VIEWS / "article.js").read_text(encoding="utf-8")
-    assert "function sbsMedia(media){" in art and "sbsBytes(x.bytes)" in art
-    assert "媒体清单：" in art and "d.media" in art
 
 
 def test_articles_payload_media_key(server, studio_root: Path) -> None:

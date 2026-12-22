@@ -121,6 +121,19 @@ def _settings_payload(ctx: _StudioContext) -> dict[str, Any]:
             for name, p in (media_st.get("profiles") or {}).items()
         },
     }
+    extra = settings_ext.settings_extra_payload()
+    # OPT-12：静态设置面使用中性引导文案，避免本机 Ollama 在线时误提示「未运行」
+    emb = extra.get("embedding")
+    if isinstance(emb, dict):
+        host = str(emb.get("host") or "http://127.0.0.1:11434")
+        model = str(emb.get("model") or "bge-m3")
+        extra["embedding"] = {
+            **emb,
+            "install_hint": (
+                f"本机默认地址 {host}（未安装或未拉取模型时可执行："
+                f"brew install ollama && ollama pull {model}）"
+            ),
+        }
     return {
         "kb": kb_payload,
         "sources": _sources_domain(),
@@ -139,7 +152,7 @@ def _settings_payload(ctx: _StudioContext) -> dict[str, Any]:
         },
         # Studio 2.0（§2.3）：tts / embedding / mcp_snippet 三段纯静态配置读，
         # 零网络探测（embedding 只读常量与环境覆写，不探本机端口）
-        **settings_ext.settings_extra_payload(),
+        **extra,
     }
 
 

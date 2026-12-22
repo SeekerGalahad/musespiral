@@ -17,21 +17,38 @@ import { getJSON, postJSON, type RequestOptions } from '../core/api';
 import { DEFAULT_VOICE, VOICE_OPTIONS } from './book_audiobook';
 
 export type VideoRatio = '16:9' | '9:16';
+export type VideoRenderMode = 'pillow' | 'html_motion';
+export type VideoTransition = 'none' | 'fade' | 'crossfade';
 
 export const VIDEO_RATIO_OPTIONS: ReadonlyArray<{ value: VideoRatio; label: string }> = Object.freeze([
   { value: '16:9', label: '16:9 横屏' },
   { value: '9:16', label: '9:16 竖屏' },
 ]);
 
+export const VIDEO_RENDER_MODE_OPTIONS: ReadonlyArray<{ value: VideoRenderMode; label: string }> = Object.freeze([
+  { value: 'pillow', label: '静态快渲 (Pillow)' },
+  { value: 'html_motion', label: 'HTML 动效 (Beta)' },
+]);
+
+export const VIDEO_TRANSITION_OPTIONS: ReadonlyArray<{ value: VideoTransition; label: string }> = Object.freeze([
+  { value: 'none', label: '无转场 (直切)' },
+  { value: 'fade', label: '淡入淡出 (fade)' },
+  { value: 'crossfade', label: '叠化转场 (crossfade)' },
+]);
+
 /** 内置主题五套（`core/content/themes_data/*.yaml` 实测；`load_theme` 缺席即抛，故不收任意串）。 */
 export const VIDEO_THEMES: readonly string[] = Object.freeze(['lapis', 'mint', 'ember', 'phycat', 'default']);
 export const DEFAULT_VIDEO_THEME = 'lapis';
 export const DEFAULT_VIDEO_RATIO: VideoRatio = '16:9';
+export const DEFAULT_VIDEO_RENDER_MODE: VideoRenderMode = 'pillow';
 /** 轻量包默认不含成品 MP4（服务端 include_mp4=1 时还要 ≤150MB 才收）。 */
 export const DEFAULT_INCLUDE_MP4 = false;
 export const SPEECH_PREVIEW_MAX = 80;
 
 export const normalizeVideoRatio = (v: unknown): VideoRatio => (v === '9:16' ? '9:16' : DEFAULT_VIDEO_RATIO);
+
+export const normalizeVideoRenderMode = (v: unknown): VideoRenderMode =>
+  (v === 'html_motion' ? 'html_motion' : DEFAULT_VIDEO_RENDER_MODE);
 
 export const normalizeVideoTheme = (v: unknown): string => {
   const t = String(v ?? '').trim();
@@ -126,6 +143,13 @@ export function parseVideoStatus(payload: unknown): VideoStatusView {
   };
 }
 
+const RENDERER_LABELS: Record<string, string> = {
+  pillow_fallback: 'Pillow 静态渲染',
+  pillow: 'Pillow 静态渲染',
+  playwright: 'Playwright 静态渲染',
+  html_motion: 'HTML 动效渲染',
+};
+
 /** 状态条一句话（空态 / 仅有分镜 / 已出 MP4 × 是否已绑定）。 */
 export function videoStatusSummary(v: VideoStatusView): string {
   if (!v.mp4Exists && !v.exists) {
@@ -136,7 +160,8 @@ export function videoStatusSummary(v: VideoStatusView): string {
   if (!v.mp4Exists) {
     return `已生成分镜（${n} 卡${dur}），尚未合成 MP4：点「🎬 合成讲解视频」。`;
   }
-  const head = `MP4 已生成（${n} 卡${dur}${v.renderer ? ` · ${v.renderer}` : ''}）`;
+  const rLabel = v.renderer ? (RENDERER_LABELS[v.renderer] || v.renderer) : '';
+  const head = `MP4 已生成（${n} 卡${dur}${rLabel ? ` · ${rLabel}` : ''}）`;
   return v.attached ? `${head} · 已绑定至 frontmatter.media` : `${head} · 尚未绑定（点「📌 设为文章视频」）`;
 }
 
@@ -148,25 +173,65 @@ export function chapterJumpTarget(ch: { t?: unknown } | null | undefined, durati
   return max > 0 ? Math.min(t, max) : Math.floor(t);
 }
 
-export interface VideoRenderParams { ratio?: unknown; theme?: unknown; voice?: unknown }
+export interface VideoRenderParams {
+  ratio?: unknown;
+  theme?: unknown;
+  voice?: unknown;
+  renderMode?: unknown;
+  transition?: unknown;
+  bgmPath?: unknown;
+  bgmVolumeDb?: unknown;
+  bgmDucking?: unknown;
+}
+
+export interface VideoRenderRequestPayload {
+  confirm: true;
+  article: string;
+  ratio: VideoRatio;
+  theme: string;
+  voice: string;
+  render_mode?: VideoRenderMode;
+  transition?: VideoTransition;
+  bgm_path?: string;
+  bgm_volume_db?: number;
+  bgm_ducking?: boolean;
+}
+
+export const normalizeVideoTransition = (v: unknown): VideoTransition => {
+  const t = String(v ?? '').trim().toLowerCase();
+  if (t === 'fade' || t === 'crossfade') return t;
+  return 'none';
+};
 
 /**
- * 合成请求载荷：**只有**合成所需五键——不含 `attach`/`write_back`/`media`，
- * 合成完成绝不动正文（Done Criteria 1 前半句）。
+ * 合成请求载荷：默认五键（兼容旧契约，不含 `attach`/`write_back`/`media`）；
+ * 选用 `html_motion`、转场或 BGM 参数时按需附带。
  */
 export function buildRenderRequest(
   article: string,
   params: VideoRenderParams = {},
-): { confirm: true; article: string; ratio: VideoRatio; theme: string; voice: string } {
+): VideoRenderRequestPayload {
   const rel = asStr(article);
   if (!rel) throw new Error('先选择文章');
-  return {
+  const mode = normalizeVideoRenderMode(params.renderMode);
+  const req: VideoRenderRequestPayload = {
     confirm: true,
     article: rel,
     ratio: normalizeVideoRatio(params.ratio),
     theme: normalizeVideoTheme(params.theme),
     voice: normalizeVideoVoice(params.voice),
   };
+  if (mode === 'html_motion') req.render_mode = mode;
+  const trans = normalizeVideoTransition(params.transition);
+  if (trans !== 'none') req.transition = trans;
+  const bgm = asStr(params.bgmPath);
+  if (bgm) {
+    req.bgm_path = bgm;
+    const db = Number(params.bgmVolumeDb);
+    if (Number.isFinite(db)) req.bgm_volume_db = Math.max(-40, Math.min(0, db));
+    if (params.bgmDucking !== undefined) req.bgm_ducking = Boolean(params.bgmDucking);
+  }
+  return req;
 }
 
 /** 绑定请求（用户确认后才会发出；`add_chapters` 写回章节时间点锚）。 */

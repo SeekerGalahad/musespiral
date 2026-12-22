@@ -132,6 +132,7 @@ def _action_xhs_deck_build(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
     style_lock = data.get("style_lock")
     if style_lock is not None and not isinstance(style_lock, dict):
         raise _HttpError(400, "style_lock 必须是 JSON 对象或 null")
+    brand_kit_id = str(data.get("brand_kit_id") or "").strip() or None
 
     try:
         res = xhs_deck_service.build_deck(
@@ -143,6 +144,7 @@ def _action_xhs_deck_build(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
             slides=slides,
             article_rel=_rel(ctx.root, article_path),
             style_lock=style_lock,
+            brand_kit_id=brand_kit_id,
         )
     except ValueError as exc:
         raise _HttpError(400, str(exc)) from None

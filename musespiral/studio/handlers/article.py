@@ -14,11 +14,12 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from ..edit_actions import (  # R7：编辑保存/批注增删/按批注 AI 改写 + C3 应用改写稿
+from ..edit_actions import (  # R7：编辑保存/批注增删/按批注 AI 改写 + C3 应用改写稿 + v1.0.1 本地导入
     _action_annotate_rewrite,
     _action_annotation_add,
     _action_annotation_delete,
     _action_article_apply,
+    _action_article_import_local,
     _action_save,
 )
 from ..editor_actions import (  # E-3 编辑器 AI 微操作（§3.11）+ G-T1 Ghost Text 续写 + B3 插入媒体
@@ -36,9 +37,10 @@ from ..quality_actions import (  # P1 双件（契约 §3.26）+ B5 编审委员
     _action_title_ab,
 )
 from ..version_actions import _action_article_restore  # E-6 版本恢复（2026-11-19，契约 §3.17）
-from ..video_actions import (  # Wave 5 B6-2：讲解视频合成与显式绑定
+from ..video_actions import (  # Wave 5 B6-2 + C3：讲解视频合成、分镜微调与显式绑定
     _action_video_attach,
     _action_video_render,
+    _action_video_storyboard_override,
 )
 from ..visual_actions import (  # Phase C F70-F74：/api/visual 族四动作
     _action_visual_export,
@@ -57,6 +59,7 @@ from ..security import _StudioContext
 
 ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = {
     "/api/article/save": _action_save,  # R7：编辑保存（frontmatter 不动；edit_actions）
+    "/api/article/import_local": _action_article_import_local,  # v1.0.1：导入本地 .md 文件（支持新建/409 冲突）
     "/api/article/apply": _action_article_apply,  # 闭环收口 C3 §6.1：应用 AI 改写/修复稿（同步，不建 job）
     "/api/article/restore": _action_article_restore,  # E-6 2026-11-19：版本池恢复（§3.17；当前版先入池）
     # Wave B-2 B2-S1（2026-12-08，正典=WaveB2 详细设计 §3.4.2）：零 LLM 实时 AI 味
@@ -82,7 +85,8 @@ ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = 
     "/api/xhs_deck/build": _action_xhs_deck_build,  # Wave 5 B6-1：小红书 3:4 图卡大纲生成/保存
     "/api/xhs_deck/render": _action_xhs_deck_render,  # Wave 5 B6-1：小红书 3:4 全套图卡批量渲染（job xhs_deck_render）
     "/api/xhs_deck/render_slide": _action_xhs_deck_render_slide,  # Wave 5 B6-1：小红书单卡重绘（同步）
-    "/api/action/video_render": _action_video_render,  # Wave 5 B6-2：确定性讲解视频合成（job video_render）
+    "/api/action/video_render": _action_video_render,  # Wave 5 B6-2 + C3：确定性讲解视频合成（job video_render）
+    "/api/video/storyboard/override": _action_video_storyboard_override,  # v1.1 Wave 4 C3：分镜前置逐卡微调落盘
     "/api/video/attach": _action_video_attach,  # Wave 5 B6-2：显式确认绑定文章视频（frontmatter.media）
     "/api/feedback/import": _action_feedback_import,  # Wave 5 B6-3：受众评论/弹幕导入反哺 #insight
 }

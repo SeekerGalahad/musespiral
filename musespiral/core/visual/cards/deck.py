@@ -52,13 +52,25 @@ def _normalize_tags(raw: Any) -> list[str]:
     return []
 
 
+_HEX_BRAND_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+
 def _default_brand(palette: dict[str, str], brand: dict[str, Any] | None = None) -> dict[str, Any]:
     src = brand if isinstance(brand, dict) else {}
-    return {
+    out: dict[str, Any] = {
         "accent": str(src.get("accent") or palette.get("primary") or "#2563eb"),
         "footer_text": str(src.get("footer_text") or ""),
         "show_page_number": bool(src.get("show_page_number", True)),
     }
+    for key in ("bg", "ink"):
+        val = str(src.get(key) or "").strip()
+        if val and _HEX_BRAND_RE.fullmatch(val):
+            out[key] = val
+    for key in ("font_heading", "font_body"):
+        val = str(src.get(key) or "").strip()[:120]
+        if val:
+            out[key] = val
+    return out
 
 
 def _split_long_paragraph(text: str, limit: int = MAX_BODY_CHARS) -> list[str]:
@@ -152,9 +164,13 @@ def _paginate_section(
 
     if len(pages) > 1:
         for i, page in enumerate(pages, start=1):
-            if i > 1:
-                page["title"] = f"{title}（{i}/{len(pages)}）"
+            page["title"] = f"{title}（{i}/{len(pages)}）"
     return pages
+
+
+def _clean_text(value: Any) -> str:
+    """还原上游 Markdown/HTML 解析残留的实体（如 &quot; / &amp;），保证图卡渲染整洁。"""
+    return _html.unescape(str(value or ""))
 
 
 def _make_slide(
@@ -176,10 +192,10 @@ def _make_slide(
         "slide_id": slide_id or f"s{index:02d}",
         "index": index,
         "kind": kind if kind in VALID_SLIDE_KINDS else "content",
-        "title": str(title),
-        "subtitle": str(subtitle),
-        "bullets": [str(b) for b in (bullets or []) if str(b).strip()],
-        "body": [str(p) for p in (body or []) if str(p).strip()],
+        "title": _clean_text(title),
+        "subtitle": _clean_text(subtitle),
+        "bullets": [_clean_text(b) for b in (bullets or []) if str(b).strip()],
+        "body": [_clean_text(p) for p in (body or []) if str(p).strip()],
         "code": str(code or ""),
         "image_ref": str(image_ref) if image_ref else None,
         "style_override": dict(style_override) if isinstance(style_override, dict) else {},
@@ -263,16 +279,29 @@ def build_deck_outline(
                 (cur_code if cur_title is not None else lead_code).append(code_text)
     close_section()
 
-    # 封面卡：标题 + 首段导语作副标
+    # 封面卡：长标题按标点拆分主副标，避免封面字多溢出
     subtitle = lead_paras[0] if lead_paras else str(article.metadata.get("digest") or "")
     lead_rest = lead_paras[1:]
+    cover_title = title
+    cover_width = sum(2 if ord(ch) > 127 else 1 for ch in cover_title)
+    if cover_width > 32:
+        for sep in ("：", ":", "——", " — ", " | ", "｜"):
+            if sep in cover_title:
+                head_t, tail_t = cover_title.split(sep, 1)
+                head_s, tail_s = head_t.strip(), tail_t.strip()
+                head_w = sum(2 if ord(ch) > 127 else 1 for ch in head_s)
+                if 6 <= head_w <= 40:
+                    cover_title = head_s
+                    if tail_s and tail_s not in subtitle:
+                        subtitle = f"{tail_s} · {subtitle}" if subtitle else tail_s
+                    break
 
     slides: list[dict[str, Any]] = []
     slides.append(
         _make_slide(
             index=1,
             kind="cover",
-            title=title,
+            title=cover_title,
             subtitle=subtitle[:120],
         )
     )
@@ -391,7 +420,7 @@ def validate_and_normalize_deck(raw: dict[str, Any]) -> dict[str, Any]:
             )
         )
 
-    return {
+    out: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "article": str(raw.get("article") or ""),
         "ratio": ratio,
@@ -402,6 +431,10 @@ def validate_and_normalize_deck(raw: dict[str, Any]) -> dict[str, Any]:
         "style_lock": normalize_style_lock(raw.get("style_lock")),
         "slides": slides,
     }
+    sha = str(raw.get("source_sha256") or "").strip()
+    if sha:
+        out["source_sha256"] = sha
+    return out
 
 
 def merge_ai_outline(
@@ -434,6 +467,17 @@ def _esc(text: str) -> str:
     return _html.escape(text, quote=False)
 
 
+_UNSAFE_CSS_FONT_RE = re.compile(r"[;<>\r\n\t]+")
+
+
+def _safe_css_font(raw: Any, fallback: str) -> str:
+    """将字体栈安全归一为可嵌入双引号 HTML style 属性的 CSS font-family 值。"""
+    cleaned = _UNSAFE_CSS_FONT_RE.sub("", str(raw or "").replace('"', "'")).strip()
+    if not cleaned:
+        cleaned = fallback.replace('"', "'")
+    return _esc(cleaned)
+
+
 def render_slide_html(
     slide: dict[str, Any],
     deck: dict[str, Any],
@@ -450,10 +494,12 @@ def render_slide_html(
     override = slide.get("style_override") or {}
 
     accent = str(override.get("accent") or brand["accent"])
-    bg = str(override.get("background") or palette["background"])
-    text_color = str(override.get("text") or palette["text"])
+    bg = str(override.get("background") or brand.get("bg") or palette["background"])
+    text_color = str(override.get("text") or brand.get("ink") or palette["text"])
     muted = palette["muted"]
     code_bg = palette["code_bg"]
+    font_heading = _safe_css_font(brand.get("font_heading"), templates.FONT_STACK)
+    font_body = _safe_css_font(brand.get("font_body"), templates.FONT_STACK)
 
     kind = str(slide.get("kind") or "content")
     title = str(slide.get("title") or "")
@@ -483,7 +529,7 @@ def render_slide_html(
         )
         inner_parts.append(
             f'<h1 style="margin:0;font-size:60px;line-height:1.35;font-weight:700;'
-            f'color:{text_color};">{_esc(title)}</h1>'
+            f'color:{text_color};font-family:{font_heading};">{_esc(title)}</h1>'
         )
         if subtitle:
             inner_parts.append(
@@ -497,7 +543,7 @@ def render_slide_html(
         )
         inner_parts.append(
             f'<h2 style="margin:0;font-size:50px;line-height:1.4;font-weight:700;'
-            f'color:{text_color};">{_esc(title or "觉得有用就点个赞，关注不迷路")}</h2>'
+            f'color:{text_color};font-family:{font_heading};">{_esc(title or "觉得有用就点个赞，关注不迷路")}</h2>'
         )
         if subtitle:
             inner_parts.append(
@@ -518,7 +564,7 @@ def render_slide_html(
             f'<span style="display:inline-block;width:12px;height:44px;'
             f'background:{accent};border-radius:6px;flex-shrink:0;"></span>'
             f'<h2 style="margin:0;font-size:44px;line-height:1.35;font-weight:700;'
-            f'color:{accent};">{_esc(title)}</h2></div>'
+            f'color:{accent};font-family:{font_heading};">{_esc(title)}</h2></div>'
         )
         for para in body:
             inner_parts.append(
@@ -556,7 +602,7 @@ def render_slide_html(
         f'data-slide-id="{sid}" data-w="{w}" data-h="{h}" '
         f'style="box-sizing:border-box;width:{w}px;height:{h}px;'
         f"padding:{templates.SAFE_MARGIN}px;margin:0 auto 24px;background:{bg};"
-        f"overflow:hidden;font-family:{templates.FONT_STACK};"
+        f"overflow:hidden;font-family:{font_body};"
         f'display:flex;flex-direction:column;">'
         + body_wrap
         + footer_html
@@ -605,9 +651,9 @@ def _draw_slide_pillow_once(
     brand = _default_brand(palette, deck.get("brand"))
     override = slide.get("style_override") or {}
 
-    bg = _hex_rgb(override.get("background") or palette["background"], (255, 255, 255))
+    bg = _hex_rgb(override.get("background") or brand.get("bg") or palette["background"], (255, 255, 255))
     accent = _hex_rgb(override.get("accent") or brand["accent"], (37, 99, 235))
-    text_rgb = _hex_rgb(override.get("text") or palette["text"], (31, 41, 55))
+    text_rgb = _hex_rgb(override.get("text") or brand.get("ink") or palette["text"], (31, 41, 55))
     muted_rgb = _hex_rgb(palette["muted"], (107, 114, 128))
     code_bg = _hex_rgb(palette["code_bg"], (243, 244, 246))
 

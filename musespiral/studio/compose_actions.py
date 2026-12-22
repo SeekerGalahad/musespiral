@@ -180,11 +180,25 @@ def _action_compose_generate(ctx: _StudioContext, data: dict[str, Any]) -> dict[
 
     svc = _service()
     slug = _require_str(data, "slug")
+    feedback_raw = data.get("feedback")
+    if feedback_raw is not None and not isinstance(feedback_raw, str):
+        raise _HttpError(400, "feedback 必须是字符串或 null")
+    feedback = feedback_raw.strip() if isinstance(feedback_raw, str) and feedback_raw.strip() else None
+    target_chars_raw = data.get("target_chars")
+    target_chars: int | None = None
+    if target_chars_raw is not None and target_chars_raw != "":
+        if isinstance(target_chars_raw, bool) or not isinstance(target_chars_raw, int) or target_chars_raw <= 0:
+            raise _HttpError(400, "target_chars 必须是正整数或 null")
+        target_chars = target_chars_raw
 
     def _body(job_id: str) -> dict[str, Any]:
+        from ..infra.ai import AICancelledError
+        from ..jobs.runner import JobPaused
+
         buf: list[str] = []
         last_n = -1
         last_ts = 0.0
+        cancel_event = _runner().cancel_event(job_id)
 
         def _on_delta(delta: str) -> None:
             nonlocal last_n, last_ts
@@ -200,8 +214,18 @@ def _action_compose_generate(ctx: _StudioContext, data: dict[str, Any]) -> dict[
                 partial=partial,
             )
 
-        result = svc.generate(
-            slug, root=ctx.root, job_id=job_id, on_delta=_on_delta)
+        try:
+            result = svc.generate(
+                slug,
+                root=ctx.root,
+                job_id=job_id,
+                on_delta=_on_delta,
+                cancel_event=cancel_event,
+                feedback=feedback,
+                target_chars=target_chars,
+            )
+        except AICancelledError:
+            raise JobPaused("任务已取消", status="cancelled") from None
         # raw 落盘路径不进 job.result（绝对路径不透出；UI 经会话详情读取）
         # E-5（N-1）：conflicts 随 job.result 回传——前端 cnGenerate 读
         # j.result.conflicts 渲染⚠️提示条（只提示不拦截）。snippet 是截断行
@@ -209,7 +233,8 @@ def _action_compose_generate(ctx: _StudioContext, data: dict[str, Any]) -> dict[
         # FEAT-4：foreshadowing=未回收伏笔清单同口径回传（提示不拦截）。
         return {"round": result["round"], "blocks": result["blocks"],
                 "conflicts": result.get("conflicts") or [],
-                "foreshadowing": result.get("foreshadowing") or []}
+                "foreshadowing": result.get("foreshadowing") or [],
+                "applied_constraint_ids": result.get("applied_constraint_ids") or []}
 
     return _submit(ctx, "compose_generate", {"slug": slug}, _body)
 

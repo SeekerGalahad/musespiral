@@ -486,7 +486,8 @@ def test_from_chapters_submit_writes_zero_bytes(
         # 提交期零落盘：home 下文件集与内容零变化（job 运行期才写）
         after_files = {p for p in _isolate_home.rglob("*") if p.is_file()}
         new_files = after_files - set(before)
-        assert all("jobs.jsonl" in p.name for p in new_files), f"提交期新增文件: {new_files}"
+        # ENG-04 Slice 3：任务存储默认 SQLite WAL（jobs.db，可伴 -wal/-shm）；jsonl 回退仍兼容
+        assert all(("jobs.db" in p.name or "jobs.jsonl" in p.name) for p in new_files), f"提交期新增文件: {new_files}"
         for path, content in before.items():
             if path.is_file():
                 assert path.read_bytes() == content, f"提交期改写了 {path}"
@@ -672,7 +673,7 @@ def test_jobs_kinds_include_book_kinds() -> None:
     # tests/test_keyframe_service.py 与 tests/test_audiobook.py）
     # 34→35：Tier C F3（2026-12-05）新增 fiction_animatic（动态分镜预览，
     # 具名锚在 tests/test_animatic.py）
-    assert {"book_search", "book_fetch", "book_export_txt", "plugin_pipeline"} <= KINDS and len(KINDS) == 40  # Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic；拆书 +fiction_deconstruct；跨菜单 +book_export_txt；P1-2 +material_enrich
+    assert {"book_search", "book_fetch", "book_export_txt", "plugin_pipeline"} <= KINDS and len(KINDS) == 42  # Wave4 B5 +editorial_review；Wave5 B6 +xhs_deck_render/video_render；TierC C0 +book_import；C1 +book_compile；C3 +fiction_beats/fiction_expand；C4 +fiction_extract/fiction_pov_audit；C5 +fiction_storyboard/fiction_keyframe/fiction_speaker/fiction_audiobook；F3 +fiction_animatic；拆书 +fiction_deconstruct；跨菜单 +book_export_txt；P1-2 +material_enrich
 
 
 def test_tasks_include_book_digest_keys() -> None:

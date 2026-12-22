@@ -130,7 +130,9 @@ describe('fenceLineWithPov（一键设防围栏回写纯变换，#7-①）', () 
 });
 
 describe('Wave B-1 回归锁（P1-1 / P1-2 / P1-3 / P2-1..4）', () => {
-  const deskSrc = readFileSync(resolve(__dirname, '../src/views/book_desk.ts'), 'utf8');
+  const deskSrc = ['book_desk.ts', 'book_desk_panel_io.ts', 'book_desk_sse.ts']
+    .map((f) => readFileSync(resolve(__dirname, `../src/views/${f}`), 'utf8'))
+    .join('\n');
 
   it('P1-1: quickSetPov awaits saveNow() before loadContext() without scheduleSave() race', () => {
     const m = deskSrc.match(/async function quickSetPov[\s\S]*?\n  \}/);

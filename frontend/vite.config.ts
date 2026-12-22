@@ -32,11 +32,13 @@ function cm6BenignProtocolLiteralPlugin(): Plugin {
 
 export default defineConfig({
   base: './',
+  esbuild: { legalComments: 'none' },
   plugins: [cm6BenignProtocolLiteralPlugin()],
   build: {
     outDir: path.resolve(__dirname, '../musespiral/studio/assets/dist'),
     emptyOutDir: true,
     manifest: 'manifest.json',
+    modulePreload: false,
     sourcemap: false,
     target: 'es2022',
     minify: 'esbuild',

@@ -1,22 +1,106 @@
 /**
- * B3-S2 `#design` 多模工作台 + 多比例裁切样式（懒加载 chunk，随 design_workbench 块走）。
+ * B3-S2 + Phase 1 `#design` 多模工作台 + 暖纸全视口对齐样式（懒加载 chunk，随 design_workbench 块走）。
  *
- * 只加 `.dv-wb-*` / `.dv-cc*` 前缀的新类：不覆写 design.css 任何既有选择器，
- * 单图 SVG 编辑器（`.dv-layout`）在 `single` 模式下零回归。
+ * - 现代态由 `#view-design[data-dv-wb-v2="1"]` 激活：隐藏 `.amb-design`，合并 48px 单行 Command Header，
+ *   按 `data-dv-active-mode` 隐藏非 single 模式下的无效单图按钮，统一 `--vermilion` 激活高亮与独立滚动。
+ * - `?legacy_design=1` 回退时不加 `data-dv-wb-v2`，保持原行为零回归。
  */
+
+/* ── 全视口暖纸工作台锁定（仅现代态激活）───────────────────────────── */
+.container:has(#view-design:not([hidden])[data-dv-wb-v2="1"]) {
+  max-width: none;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+#view-design[data-dv-wb-v2="1"]:not([hidden]) {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--paper-0);
+  color: var(--ink-1);
+}
+
+#view-design[data-dv-wb-v2="1"] > .amb-design {
+  display: none;
+}
+
+/* ── 48px 单行 Command Header（标题 + 五模式胶囊 + 上下文动作）────── */
+#view-design[data-dv-wb-v2="1"] > .view-head {
+  flex: none;
+  min-height: 48px;
+  margin: 0;
+  padding: 0 16px;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line-1);
+  background: var(--paper-0);
+}
+
+#view-design[data-dv-wb-v2="1"] > .view-head .view-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#view-design[data-dv-wb-v2="1"] > .view-head .action-row {
+  gap: 6px;
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
+}
+
+#view-design[data-dv-wb-v2="1"] #dv-art-filter {
+  width: 112px !important;
+  height: 30px;
+  padding: 0 8px;
+  font-size: var(--fs-caption);
+}
+
+#view-design[data-dv-wb-v2="1"] #dv-art {
+  max-width: 200px;
+  height: 30px;
+  padding: 0 8px;
+  font-size: var(--fs-caption);
+}
+
+#view-design[data-dv-wb-v2="1"] > .view-head .btn {
+  height: 30px;
+  padding: 0 10px;
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+}
+
+/* 非 single 模式隐藏单图专属按钮，消除顶栏死按钮 */
+#view-design[data-dv-wb-v2="1"]:not([data-dv-active-mode="single"]) #dv-load-btn,
+#view-design[data-dv-wb-v2="1"]:not([data-dv-active-mode="single"]) #dv-dirty,
+#view-design[data-dv-wb-v2="1"]:not([data-dv-active-mode="single"]) #dv-save-btn,
+#view-design[data-dv-wb-v2="1"]:not([data-dv-active-mode="single"]) #dv-export-btn {
+  display: none !important;
+}
 
 /* ── 五模式切换条 ─────────────────────────────────────────────────── */
 .dv-wb-tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  flex-wrap: nowrap;
+  gap: 3px;
   align-items: center;
-  padding: 4px;
-  margin-bottom: var(--space-sm);
+  padding: 3px;
+  margin: 0;
   border: 1px solid var(--line-1);
   border-radius: var(--radius-pill);
   background: var(--paper-2);
   width: fit-content;
+  flex: none;
 }
 .dv-wb-tab {
   border: 0;
@@ -24,17 +108,20 @@
   background: transparent;
   color: var(--ink-2);
   font-size: var(--fs-caption);
-  font-weight: 600;
-  padding: 4px 14px;
+  font-weight: 500;
+  padding: 4px 12px;
+  cursor: pointer;
+  white-space: nowrap;
 }
 .dv-wb-tab:hover { color: var(--ink-1); background: var(--paper-1); }
 .dv-wb-tab.is-active {
-  background: var(--paper-0);
-  color: var(--ink-1);
-  box-shadow: 0 0 0 1px var(--line-2);
+  background: var(--paper-1);
+  color: var(--vermilion);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--vermilion) 32%, var(--line-1));
 }
 
-/* ── 系列视觉锚点条 ──────────────────────────────────────────────── */
+/* ── 系列视觉锚点条（紧凑 36px 副栏）─────────────────────────────── */
 .dv-wb-lock {
   display: flex;
   flex-direction: column;
@@ -45,9 +132,21 @@
   background: var(--paper-1);
   padding: 8px 12px;
 }
+
+#view-design[data-dv-wb-v2="1"] .dv-wb-lock {
+  flex: none;
+  margin: 0;
+  padding: 6px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--line-1);
+  border-radius: 0;
+  background: var(--paper-1);
+}
+
 .dv-wb-lock-toggle {
   display: flex;
   align-items: center;
+  min-height: 24px;
   gap: 8px;
   border: 0;
   background: transparent;
@@ -56,6 +155,7 @@
   font-weight: 600;
   padding: 0;
   text-align: left;
+  cursor: pointer;
 }
 .dv-wb-lock-state {
   font-weight: 400;
@@ -67,6 +167,7 @@
   flex-wrap: wrap;
   gap: 10px;
   align-items: flex-end;
+  padding-top: 4px;
 }
 .dv-wb-field {
   display: flex;
@@ -81,8 +182,93 @@
 .dv-wb-lock-acts { align-items: center; gap: 8px; }
 .dv-wb-lock-note { font-size: var(--fs-micro); }
 
-/* ── 面板宿主 ─────────────────────────────────────────────────────── */
+/* ── Single 模式三栏全视口独立滚动 & Token 统一（--vermilion）────── */
+#view-design[data-dv-wb-v2="1"] > .dv-layout:not([hidden]) {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr) 264px;
+  gap: 0;
+  align-items: stretch;
+  overflow: hidden;
+  background: var(--paper-0);
+}
+
+#view-design[data-dv-wb-v2="1"] .dv-side {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border: 0;
+  border-right: 1px solid var(--line-1);
+  border-radius: 0;
+  background: var(--paper-0);
+  padding: 12px 14px;
+}
+
+#view-design[data-dv-wb-v2="1"] .dv-stage-wrap {
+  min-height: 0;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: var(--paper-2);
+  overflow: auto;
+  padding: 20px;
+}
+
+#view-design[data-dv-wb-v2="1"] .dv-props {
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border: 0;
+  border-left: 1px solid var(--line-1);
+  border-radius: 0;
+  background: var(--paper-0);
+  padding: 12px 14px;
+}
+
+/* 统一朱砂红激活态（覆盖旧版 design.css 的 --indigo 高亮） */
+#view-design[data-dv-wb-v2="1"] .dv-tpl.is-active,
+#view-design[data-dv-wb-v2="1"] .dv-colors .chip.is-active,
+#view-design[data-dv-wb-v2="1"] .dv-pick-cell:hover {
+  border-color: var(--vermilion);
+  box-shadow: 0 0 0 1px var(--vermilion);
+}
+
+#view-design[data-dv-wb-v2="1"] .dv-lrow.is-active {
+  border-color: var(--vermilion);
+  background: color-mix(in srgb, var(--vermilion) 8%, var(--paper-1));
+}
+
+#view-design[data-dv-wb-v2="1"] .dv-hd rect {
+  stroke: var(--vermilion);
+}
+
+#view-design[data-dv-wb-v2="1"] .dv-hd .h {
+  fill: var(--vermilion);
+}
+
+#view-design[data-dv-wb-v2="1"] .dv-tin {
+  border-color: var(--vermilion);
+  color: var(--ink-1);
+}
+
+#view-design[data-dv-wb-v2="1"] .modal-overlay {
+  background: rgba(0, 0, 0, 0.48);
+}
+
+/* ── 面板宿主（crop / deck / video / compare 独立滚动）─────────────── */
 .dv-wb-panels { display: block; }
+
+#view-design[data-dv-wb-v2="1"] .dv-wb-panels:not([hidden]) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px 20px 32px;
+  background: var(--paper-0);
+}
+
 .dv-wb-panel { display: block; }
 .dv-wb-cap {
   font-size: var(--fs-micro);
@@ -111,6 +297,7 @@
   padding: var(--space-sm);
   max-height: 62vh;
   overflow: auto;
+  background: var(--paper-1);
 }
 .dv-cc-src-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .dv-cc-src {
@@ -124,10 +311,11 @@
   color: var(--ink-2);
   font-size: var(--fs-micro);
   overflow: hidden;
+  cursor: pointer;
 }
 .dv-cc-src img { width: 100%; height: 56px; object-fit: cover; border-radius: 4px; display: block; }
 .dv-cc-src span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.dv-cc-src.is-active { border-color: var(--indigo); box-shadow: 0 0 0 1px var(--indigo); }
+.dv-cc-src.is-active { border-color: var(--vermilion); box-shadow: 0 0 0 1px var(--vermilion); }
 .dv-cc-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .dv-cc-ratios { flex-wrap: wrap; gap: 4px; }
 .dv-cc-stage { min-height: 200px; }
@@ -136,6 +324,7 @@
   border: 1px solid var(--line-1);
   border-radius: var(--radius-card);
   padding: var(--space-sm);
+  background: var(--paper-1);
 }
 .dv-cc-preview-grid { display: flex; flex-direction: column; gap: 8px; }
 .dv-cc-preview { margin: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -148,7 +337,7 @@
   border: 1px solid var(--line-1);
   background-color: var(--paper-2);
 }
-.dv-cc-preview.is-active .dv-cc-preview-box { border-color: var(--indigo); box-shadow: 0 0 0 1px var(--indigo); }
+.dv-cc-preview.is-active .dv-cc-preview-box { border-color: var(--vermilion); box-shadow: 0 0 0 1px var(--vermilion); }
 
 @media (max-width: 1180px) {
   .dv-cc { grid-template-columns: 148px minmax(0, 1fr); }
@@ -200,15 +389,16 @@
 }
 .dv-dg-nopng { font-size: var(--fs-micro); color: var(--ink-3); padding: 0 8px; text-align: center; }
 .dv-dg-ver,
-.dv-dg-warn { position: absolute; top: 6px; font-size: var(--fs-micro); font-weight: 700; }
+.dv-dg-warn { position: absolute; font-size: var(--fs-micro); font-weight: 700; }
 .dv-dg-ver {
-  left: 6px;
+  bottom: 6px;
+  right: 6px;
   padding: 1px 6px;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--ink-1) 62%, transparent);
-  color: #fff;
+  background: rgba(15, 23, 42, 0.72);
+  color: var(--paper-0);
 }
-.dv-dg-warn { right: 6px; }
+.dv-dg-warn { top: 6px; right: 6px; }
 .dv-dg-body { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; }
 .dv-dg-title {
   font-size: var(--fs-caption);
@@ -264,7 +454,7 @@
   background: var(--paper-1);
   overflow: hidden;
 }
-.dv-cg-cell.is-pinned { box-shadow: 0 0 0 1px var(--indigo); }
+.dv-cg-cell.is-pinned { box-shadow: 0 0 0 1px var(--vermilion); border-color: var(--vermilion); }
 .dv-cg-cell.is-starred .dv-cg-thumb::after {
   content: "★";
   position: absolute;
@@ -282,6 +472,29 @@
 .dv-cg-acts .btn { padding: 3px 7px; font-size: var(--fs-micro); }
 .dv-cg-editrow { display: flex; gap: 6px; align-items: center; }
 .dv-cg-editrow .input { flex: 1; min-width: 0; padding: 4px 8px; font-size: var(--fs-micro); }
+
+/* ── 窄屏降级（< 900px 退出全视口锁，恢复自然纵向滚动）─────────────── */
+@media (max-width: 900px) {
+  .container:has(#view-design:not([hidden])[data-dv-wb-v2="1"]) { overflow: auto; }
+  #view-design[data-dv-wb-v2="1"]:not([hidden]) { height: auto; overflow: visible; }
+  #view-design[data-dv-wb-v2="1"] > .view-head { flex-wrap: wrap; padding: 8px 12px; gap: 8px; }
+  #view-design[data-dv-wb-v2="1"] > .view-head .action-row { flex-wrap: wrap; }
+  #view-design[data-dv-wb-v2="1"] .dv-wb-tabs { overflow-x: auto; max-width: 100%; }
+  #view-design[data-dv-wb-v2="1"] > .dv-layout:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: visible;
+  }
+  #view-design[data-dv-wb-v2="1"] .dv-side,
+  #view-design[data-dv-wb-v2="1"] .dv-props {
+    border: 0;
+    border-bottom: 1px solid var(--line-1);
+    overflow: visible;
+  }
+  #view-design[data-dv-wb-v2="1"] .dv-wb-panels:not([hidden]) {
+    overflow: visible;
+    padding: 12px;
+  }
+}
 
 @media (max-width: 720px) {
   .dv-cg-pin-grid { grid-template-columns: minmax(0, 1fr); }

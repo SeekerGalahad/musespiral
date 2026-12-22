@@ -56,6 +56,7 @@ DEFAULT_PROMPTS: dict[str, str] = {
 - 每个候选都是一段完整、具体的画面描述：主体、动作、环境、构图、光线、风格都要写到，不堆砌形容词
 - 只写画面里要出现的内容；需要排除的东西按「目标模型说明」处理，正文离开负向提示也要成立
 - 忠于用户的想法，不添加用户没有提到的人物、品牌或文字
+- 若目标是封面/书封/头图，必须满幅无边框、无立体书封样机、无文字水印
 - 标题不超过 30 个字，概括画面
 - 候选之间在构图或风格上要有明显区别
 - 按要求的数量输出，按要求的语言书写
@@ -134,6 +135,11 @@ def _block(request: schema.CopilotRequest, negative_policy: Any) -> str:
     note = target_note(negative_policy)
     if note:
         parts.append(f"【目标模型说明】{note}")
+    guide = schema.cover_guidance(
+        f"{request.idea if composing else request.prompt}\n{request.feedback}"
+    )
+    if guide:
+        parts.append(guide)
     return "\n\n".join(parts)
 
 

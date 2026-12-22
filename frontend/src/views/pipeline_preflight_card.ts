@@ -105,7 +105,8 @@ export function renderPreflightCard(
   if (!pf.can_run && pf.block_reason) {
     card.appendChild(mk(doc, 'p', 'ms-plx-pf-block', String(pf.block_reason)));
   }
-  card.appendChild(mk(doc, 'p', 'ms-plx-pf-label', inputCheckLabel(pf)));
+  const checkLabel = inputCheckLabel(pf);
+  if (checkLabel) card.appendChild(mk(doc, 'p', 'ms-plx-pf-label', checkLabel));
   card.appendChild(mk(doc, 'p', 'ms-plx-pf-facts', computeLabel(pf)));
   const targets = routingTargetsLabel(pf);
   if (targets) card.appendChild(mk(doc, 'p', 'ms-plx-pf-facts', targets));

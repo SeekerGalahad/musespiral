@@ -652,3 +652,34 @@ def test_search_exclude_ids_and_ollama_absent_degrade(
     )
     assert status == 200 and data["ok"] is True and data["semantic_ready"] is False
     assert [i["id"] for i in data["items"]] == [b["id"]]
+
+
+def test_opt10_clean_snippet_strips_internal_local_book_tags() -> None:
+    """OPT-10：matched_snippet 剥离 local_book:* 等内部系统标签前缀，剥空时回退正文/摘录。"""
+    mat = {
+        "id": "abc123456789",
+        "type": "text",
+        "origin": {"title": "《测试书》第 1 章", "uri": "localbook:b1#1", "source_id": "localbook"},
+        "payload": {"excerpt": "第一章正文摘录内容，讲述主角踏入荒原。"},
+        "triage": {"tags": []},
+    }
+    item = svc._item(
+        mat,
+        score=0.9,
+        similarity=0.9,
+        lanes=["semantic"],
+        matched_snippet="local_book:author:扑街天线 local_book:chapter_n:1 真实命中片段",
+        matched_chunk_index=0,
+    )
+    assert item["matched_snippet"] == "真实命中片段"
+    assert "local_book:" not in item["matched_snippet"]
+
+    item_only_tags = svc._item(
+        mat,
+        score=0.8,
+        similarity=0.8,
+        lanes=["semantic"],
+        matched_snippet="local_book:author:扑街天线 local_book:id:b1 case:category:玄幻",
+        matched_chunk_index=0,
+    )
+    assert item_only_tags["matched_snippet"] == "第一章正文摘录内容，讲述主角踏入荒原。"

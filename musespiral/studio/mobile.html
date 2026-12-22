@@ -6,7 +6,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#14161c">
+<meta name="theme-color" content="#FAF7F2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#171513" media="(prefers-color-scheme: dark)">
 <title>musespiral · 传书与剪藏</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/assets/mobile.css">
@@ -56,6 +57,7 @@
       <input id="m-capture-tags" class="m-input" placeholder="标签（逗号分隔，选填）">
       <div class="m-row">
         <button type="button" id="m-capture-send" class="m-btn">存一条</button>
+        <span id="m-capture-msg" class="m-hint" role="status" aria-live="polite"></span>
         <span id="m-outbox-info" class="m-hint"></span>
       </div>
     </section>

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..browser.session import BrowserNotInstalled, _sync_playwright
-from ..core.content.parser import parse_article
+from ..core.content.parser import article_body_sha256, parse_article
 from ..core.visual.cards import deck as deck_core
 from ..core.visual.cards import templates as card_templates
 from ..core.visual.poster import _offline_route
@@ -177,6 +177,7 @@ def build_deck(
     article_rel: str = "",
     chat_fn: ChatFn | None = None,
     style_lock: dict[str, Any] | None = None,
+    brand_kit_id: str | None = None,
 ) -> dict[str, Any]:
     """生成或保存可编辑 Deck 大纲至 `<stem>.xhs_deck/deck.json`。
 
@@ -192,8 +193,37 @@ def build_deck(
         raise FileNotFoundError(f"文章不存在: {art}")
     rel = article_rel or art.name
 
+    from ..core.visual import brand_kit as bk_core
+    from . import brand_kit_service, style_dna_service
+
+    # 轨道 C1：未显式指定 brand_kit_id 时，优先从文章 frontmatter 的 style_dna_id 解析
+    resolved_dna = style_dna_service.resolve_style_dna_for_article(art)
+    if not brand_kit_id and resolved_dna:
+        dna_bk = str(resolved_dna.get("brand_kit_id") or "").strip()
+        if dna_bk and brand_kit_service.get_brand_kit(dna_bk) is not None:
+            brand_kit_id = dna_bk
+
+    if brand_kit_id:
+        kit = brand_kit_service.get_brand_kit(brand_kit_id)
+        if kit is None:
+            raise ValueError(f"Brand Kit 不存在: {brand_kit_id}")
+        if brand is None:
+            brand = bk_core.brand_kit_to_deck_brand(kit)
+        if style_lock is None:
+            style_lock = bk_core.brand_kit_to_style_lock(kit)
+    elif brand is None and brand_kit_service.brand_kits_path().is_file():
+        # Wave 1B 联动：调用方未显式指定品牌包/自定义 brand 时，自动套用当前默认 Brand Kit
+        # （仅在用户已持久化 brand_kits.json 时生效——零文件保持历史默认观感不变）。
+        default_kit = brand_kit_service.get_brand_kit()
+        if default_kit is not None:
+            brand = bk_core.brand_kit_to_deck_brand(default_kit)
+
     with _article_lock(art):
         effective_theme, lock_norm = _resolve_style_lock(art, theme=theme, style_lock=style_lock)
+        try:
+            source_sha = article_body_sha256(parse_article(art).raw_body)
+        except Exception:
+            source_sha = ""
         if slides is not None:
             deck_data = deck_core.validate_and_normalize_deck({
                 "schema_version": deck_core.SCHEMA_VERSION,
@@ -202,6 +232,7 @@ def build_deck(
                 "theme": effective_theme,
                 "brand": brand or {},
                 "style_lock": lock_norm,
+                "source_sha256": source_sha,
                 "slides": slides,
             })
             _write_json_atomic(deck_json_path(art), deck_data)
@@ -253,6 +284,8 @@ def build_deck(
                 style_lock=lock_norm,
             )
 
+        if source_sha:
+            deck_data["source_sha256"] = source_sha
         _write_json_atomic(deck_json_path(art), deck_data)
         out: dict[str, Any] = {
             "ok": True,

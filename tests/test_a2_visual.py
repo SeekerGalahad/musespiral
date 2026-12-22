@@ -231,9 +231,7 @@ def test_canvas_specs_bili16x10_and_vertical9x16(studio_env) -> None:
     "rel_js",
     [
         "cover-cropper.js",
-        "views/design.js",
-        "views/material-core.js",
-        "views/material-drawer.js",
+        # ENG-03 Slice 2：views/design.js 已迁 TS（frontend/src/views/design/，由 tsc/vite 门覆盖）
     ],
 )
 def test_js_syntax_node_check(rel_js: str) -> None:
@@ -269,14 +267,15 @@ def test_cover_cropper_math_via_node() -> None:
     assert c["x"] + c["w"] <= 1.0005 and c["y"] + c["h"] <= 1.0005
 
 
-def test_frontend_a2_wiring_present() -> None:
-    design_js = (STUDIO_ASSETS / "views" / "design.js").read_text(encoding="utf-8")
-    for token in ("MG.mountDrawer", "DV.loadGen", "dvSpecToMgSize", "bili16x10", "vertical9x16", "data-dvgen"):
-        assert token in design_js, f"design.js 缺少 {token}"
+def _design_ts() -> str:
+    """读 frontend/src/views/design/ 全部 TS 模块（ENG-03 Slice 2 迁移后，旧 views/design.js 退役）。"""
+    d = Path(__file__).resolve().parent.parent / "frontend" / "src" / "views" / "design"
+    files = sorted(d.glob("*.ts"))
+    assert files, f"缺少 design TS 模块: {d}"
+    return "\n".join(p.read_text(encoding="utf-8") for p in files)
 
-    mat_drawer = (STUDIO_ASSETS / "views" / "material-drawer.js").read_text(encoding="utf-8")
-    mat_media = (STUDIO_ASSETS / "views" / "material-media.js").read_text(encoding="utf-8")
-    for token in ("data-minsert-art", "data-mcover-art"):
-        assert token in mat_drawer, f"material-drawer.js 缺少 {token}"
-    for token in ("CoverCropper.open", "/api/action/insert_media", "/api/action/cover"):
-        assert token in mat_media, f"material-media.js 缺少 {token}"
+
+def test_frontend_a2_wiring_present() -> None:
+    design_ts = _design_ts()
+    for token in ("mountDrawer", "openGenDrawer", "specToMgSize", "bili16x10", "vertical9x16", "data-dvgen"):
+        assert token in design_ts, f"design TS 缺少 {token}"

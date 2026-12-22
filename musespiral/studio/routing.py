@@ -14,7 +14,14 @@ from typing import Iterator
 
 from .actions import _discover_star_payload
 from .agent_payload import _agent_runs_payload  # Phase D F75.4：/api/agent/runs 读面
-from .ai_payload import _ai_budget_payload, _ai_usage_payload  # G1 批 F1：AI 治理两读面
+from .ai_payload import _ai_budget_payload, _ai_usage_payload, _ai_usage_summary_payload  # G1 批 F1 + v1.1 成本托盘
+from .home_payload import _home_payload  # v1.1 Wave 2：今日工作台 #home 聚合读面
+from .handlers.style_dna import _style_dna_list_payload  # v1.1 Wave 3 C1：风格基因库读面
+from .handlers.feedback_loop import _feedback_constraints_payload  # v1.1 Wave 3 C2：读者反馈约束读面
+from .handlers.radar import (  # v1.3 E1 + v1.4 F2：资讯雷达可视化预览与历史日期读面
+    _radar_dates_payload,
+    _radar_preview_payload,
+)
 from .assets import _asset_response, _meta_payload
 from .book_actions import (  # R3 书源接驳+R3.5 提炼（契约 §3.10）：三读面
     _book_chapter_payload,
@@ -55,10 +62,13 @@ from .booksource_actions import (  # R0 书源功能（契约 §3.9）：四读�
 from .deconstruct_actions import (  # 拆书实验室（2026-12-06，契约 §3.32）：一读面
     deconstruct_payload as _deconstruct_payload,
 )
+from .bible_actions import bible_payload as _bible_payload  # SB-M3：逆向设定集读面
 from .enrich_actions import enrich_batch_payload as _materials_enrich_payload  # P1-2：预加工候选批量读
 from .highlights_actions import (  # P2-1（素材架构 P2）：文内 Highlight 单素材锚定读面
     highlights_payload as _materials_highlights_payload,
 )
+from .brand_kit_actions import brand_kits_payload as _brand_kits_payload  # Wave 1-1B：Brand Kit 读面
+from .podcast_actions import podcast_status_payload as _podcast_status_payload  # Wave 2-2A：双人播客状态读面
 from .voice_actions import voice_payload as _voice_payload  # Wave D-1 M1：文风读面
 from .insight_actions import attribution_payload as _attribution_payload  # Wave D-1 M2
 from .backup_actions import backup_status_payload as _backup_status_payload  # Wave D-1 M2
@@ -101,6 +111,7 @@ from .payload import (
     _material_iterations_diff_payload,
     _material_iterations_payload,
     _material_search_payload,
+    _material_facets_payload,
     _material_tags_payload,
     _materials_payload,
     _plan_payload,
@@ -145,9 +156,10 @@ from .topic_radar_payload import (
 )
 from .tts_actions import _tts_file_response  # G-T5 朗读：MP3 字节流（内嵌 <audio> 播放面）
 from .version_actions import _article_diff_payload  # E-6 §3.7：版本池清单 + 两版 diff（纯读）
-from .video_actions import (  # Wave 5 B6-2：讲解视频状态与分镜读面；B3-S1：轻量包导出流
+from .video_actions import (  # Wave 5 B6-2 + C3：讲解视频状态、分镜预览与轻量包导出流
     _video_export_response,
     _video_status_payload,
+    _video_storyboard_payload,
 )
 from .visual_payload import (  # Phase C F70-F74：/api/visual 族 GET 载荷
     _visual_design_payload,
@@ -234,6 +246,7 @@ _GET_ROUTES = _RouteSet(
             "/api/discover",  # 第十二期 F30：知识库选题候选（KB 根内只读扫描；收编过渡期形状不变）
             "/api/discover/star",  # 档A M0：收藏星标 triage.starred（GET 读集合+最近记录）
             "/api/materials",  # 第二十期 F56：素材查询+评分现算（发现页收编后端，M2；UI 归 M3）
+            "/api/materials/facets",  # Phase 1（2026-12-15）：左轨全库聚合读面（零截断误差）
             "/api/materials/detail",  # M3：素材详情（血统引用状态）+ 删除连坐预览
             "/api/materials/render",  # 素材查看器批（2026-11-26）：md→HTML 沙箱渲染数据面
             "/api/materials/file",  # 第二十一期 F60：素材文件字节流（三道门；与 /asset 同构不同域）
@@ -267,7 +280,13 @@ _GET_ROUTES = _RouteSet(
             "/api/agent/runs",  # Phase D F75.4：编排运行清单/详情（只读，?id= 双模式）
             "/api/topic_radar",  # Phase D F78.4：选题雷达快照读面（只读 latest；空态 snapshot:null）
             "/api/ai/usage",  # G1 批 F1：AI 用量日汇总（ai_usage.jsonl 现算；与 CLI ai usage 同数）
+            "/api/ai/usage/summary",  # v1.1 Wave 2：全局任务与 AI 成本托盘汇总读面
             "/api/ai/budget",  # G1 批 F1：三层预算读（全局两键+per_task 覆盖）
+            "/api/studio/home",  # v1.1 Wave 2：今日工作台 #home 聚合读面
+            "/api/style-dna",  # v1.1 Wave 3 C1：跨作品风格基因库读面
+            "/api/feedback/constraints",  # v1.1 Wave 3 C2：已确认读者反馈约束读面
+            "/api/radar/dates",  # v1.4 Wave 2 F2：资讯雷达历史日报日期清单读面
+            "/api/radar/preview",  # v1.3 Wave 1 E1：资讯雷达日报可视化预览读面
             "/api/media/preview",  # G1 文生图：预览字节流（A-2 服务端临时文件的消费面）
     # 闭环收口 C2（2026-12-01，正典=《musespiral-闭环收口-功能与后端设计-2026-12-01》
     # §7.3/§10.1）：预览版本树——按根汇总未过期节点（纯读；版本树随预览 24h GC 消失）。
@@ -358,6 +377,7 @@ _GET_ROUTES = _RouteSet(
             # 与确定性讲解视频状态读面（纯读，article 走 query）。GET 63→65。
             "/api/xhs_deck",
             "/api/video/status",
+            "/api/video/storyboard",  # v1.1 Wave 4 C3：分镜前置切卡预览读面
             # Wave B-3 B3-S1（2026-12-08，正典=musespiral-WaveB3-视觉多页图卡与媒体工作台-
             # 详细设计-2026-12-07 §3.4.1）：讲解视频轻量物料包导出流（剪映/Premiere/
             # DaVinci 通用 ZIP：图卡 PNG + 音频 + SRT + 分镜脚本 + 清单；默认不打包
@@ -368,8 +388,15 @@ _GET_ROUTES = _RouteSet(
             # 纯读零 LLM；拆解产物在 `<root>/_deconstruct/`，不属于任何书目录）。
             # GET 78→79。
             "/api/deconstruct",
+            # SB-M3 百万级长篇逆向设定集读面（2026-12-12，正典=《musespiral-百万级长篇逆向
+            # 设定集详细设计-2026-12-12》§4.2/§5.2）：六栏总览 / 消歧表原文 / 单卡 / 2D 情节矩阵
+            # （实测同构 ``PlotMatrixInput``），纯读零 LLM。GET 93→94。
+            "/api/deconstruct/bible",
             # Wave D-1 M1（2026-12-10）：文风读面与原创度台账。GET 82→84。
             "/api/voice",
+            # Wave 1-1B（2026-12-17）：持久化 Brand Kit 视觉资产包读面
+            "/api/brand_kits",
+            "/api/podcast/status",
             "/api/provenance/report",
             # Wave D-1 M2（2026-12-10）：归因与 Git 灾备状态。GET 84→86。
             "/api/insight/attribution",
@@ -430,6 +457,8 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_xhs_deck_payload(ctx, query))
     if path == "/api/video/status":  # Wave 5 B6-2：确定性讲解视频状态与分镜读面（纯读）
         return 200, _JSON_CTYPE, _json_bytes(_video_status_payload(ctx, query))
+    if path == "/api/video/storyboard":  # v1.1 Wave 4 C3：分镜前置切卡预览读面（纯读）
+        return 200, _JSON_CTYPE, _json_bytes(_video_storyboard_payload(ctx, query))
     if path == "/api/video/export":  # Wave B-3 B3-S1：轻量物料包 ZIP 字节流（三道门）
         return _video_export_response(ctx, query)
     if path == "/api/annotations":
@@ -441,7 +470,8 @@ def _get_response(
     if path == "/api/meta":
         return 200, _JSON_CTYPE, _json_bytes(_meta_payload(ctx))
     if path == "/api/health":
-        return 200, _JSON_CTYPE, _json_bytes(_health_payload(ctx))
+        include_doctor = (query.get("doctor") or [""])[0] == "1"
+        return 200, _JSON_CTYPE, _json_bytes(_health_payload(ctx, include_doctor=include_doctor))
     if path == "/api/healthz":  # W1-B1：轻量探针五键（jobs/materials 同源复用）
         return 200, _JSON_CTYPE, _json_bytes(_healthz_payload())
     if path == "/api/jobs":
@@ -450,6 +480,8 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_discover_payload(ctx, query))
     if path == "/api/materials":
         return 200, _JSON_CTYPE, _json_bytes(_materials_payload(ctx, query))
+    if path == "/api/materials/facets":
+        return 200, _JSON_CTYPE, _json_bytes(_material_facets_payload(ctx))
     if path == "/api/materials/search":  # ARCH-5：统一搜索（关键词/语义/三路合并）
         return 200, _JSON_CTYPE, _json_bytes(_material_search_payload(ctx, query))
     if path == "/api/materials/detail":
@@ -508,8 +540,20 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_topic_radar_payload(ctx, query))
     if path == "/api/ai/usage":
         return 200, _JSON_CTYPE, _json_bytes(_ai_usage_payload(ctx, query))
+    if path == "/api/ai/usage/summary":
+        return 200, _JSON_CTYPE, _json_bytes(_ai_usage_summary_payload(ctx, query))
     if path == "/api/ai/budget":
         return 200, _JSON_CTYPE, _json_bytes(_ai_budget_payload(ctx))
+    if path == "/api/studio/home":
+        return 200, _JSON_CTYPE, _json_bytes(_home_payload(ctx))
+    if path == "/api/style-dna":
+        return 200, _JSON_CTYPE, _json_bytes(_style_dna_list_payload(ctx, query))
+    if path == "/api/feedback/constraints":
+        return 200, _JSON_CTYPE, _json_bytes(_feedback_constraints_payload(ctx, query))
+    if path == "/api/radar/dates":
+        return 200, _JSON_CTYPE, _json_bytes(_radar_dates_payload(ctx, query))
+    if path == "/api/radar/preview":
+        return 200, _JSON_CTYPE, _json_bytes(_radar_preview_payload(ctx, query))
     if path == "/api/media/preview":
         return _media_preview_response(ctx, query)
     if path == "/api/media/preview/tree":  # 闭环收口 C2 §7.3：预览版本树（纯读）
@@ -533,8 +577,15 @@ def _get_response(
     # 拆书实验室（契约 §3.32）：run 列表 + 模板列表（?run= 回单 run 详情，纯读）
     if path == "/api/deconstruct":
         return 200, _JSON_CTYPE, _json_bytes(_deconstruct_payload(ctx, query))
+    # SB-M3 逆向设定集读面：?section=overview|resolution|card|matrix（纯读零 LLM）
+    if path == "/api/deconstruct/bible":
+        return 200, _JSON_CTYPE, _json_bytes(_bible_payload(ctx, query))
     if path == "/api/voice":
         return 200, _JSON_CTYPE, _json_bytes(_voice_payload(ctx, query))
+    if path == "/api/brand_kits":
+        return 200, _JSON_CTYPE, _json_bytes(_brand_kits_payload(ctx, query))
+    if path == "/api/podcast/status":
+        return 200, _JSON_CTYPE, _json_bytes(_podcast_status_payload(ctx, query))
     if path == "/api/provenance/report":
         return 200, _JSON_CTYPE, _json_bytes(_provenance_payload(ctx, query))
     if path == "/api/insight/attribution":

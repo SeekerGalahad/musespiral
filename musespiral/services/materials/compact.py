@@ -30,7 +30,7 @@ from ... import config
 from ...core.materials import model
 from ...infra.storage.filesystem import atomic_write_bytes
 from ...infra.storage.jsonl import read_rows as _jsonl_rows
-from .crud import MATERIALS_DIR, MATERIALS_FILE, _WRITE_LOCK
+from .crud import MATERIALS_DIR, MATERIALS_FILE, _WRITE_LOCK, invalidate_index_cache
 
 __all__ = ["MAX_COMPACT_BACKUPS", "compact_materials"]
 
@@ -116,6 +116,7 @@ def compact_materials(
         bak_path = _make_backup(path)
         _rotate_backups(path.parent)
         atomic_write_bytes(path, payload)
+        invalidate_index_cache()
         return {
             "ok": True,
             "compacted": True,

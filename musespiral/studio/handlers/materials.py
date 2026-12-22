@@ -27,6 +27,7 @@ from ..security import (
     _HttpError,
     _require_confirm,
     _require_str,
+    _resolve_file,
     _StudioContext,
 )
 from .platform import _runner
@@ -419,6 +420,28 @@ def _action_materials_reindex(ctx: _StudioContext, data: dict[str, Any]) -> dict
     return {"ok": True, **result}
 
 
+def _action_sources_favvault_push(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/sources/favvault/push {confirm:true, article_path, source_id?, tags?}（v1.4 F1）。"""
+    _require_confirm(data)
+    article_path = _require_str(data, "article_path")
+    resolved = _resolve_file(ctx.root, article_path)
+    raw_sid = data.get("source_id")
+    source_id = raw_sid.strip() if isinstance(raw_sid, str) and raw_sid.strip() else None
+    raw_tags = data.get("tags")
+    if raw_tags is not None and (not isinstance(raw_tags, list) or not all(isinstance(t, str) for t in raw_tags)):
+        raise _HttpError(400, "tags 必须是字符串列表")
+    from ...services import favvault_bridge_service
+
+    with _http_400_on(ValueError):
+        return favvault_bridge_service.push_article_to_favvault(
+            ctx.root,
+            resolved,
+            article_rel=article_path,
+            source_id=source_id,
+            tags=raw_tags,
+        )
+
+
 # ---- 域内路由片段（actions._ACTION_ROUTES 合并面之一）----
 
 ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = {
@@ -451,4 +474,6 @@ ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = 
     # 幂等重嵌 + 清理残留行；embedding 缺位 200 ok:false 安装引导）。
     # 契约锁 POST 73→74。
     "/api/materials/reindex": _action_materials_reindex,
+    # v1.4 F1：文章显式反哺 FavVault-Nexus（confirm:true + producer=musespiral）
+    "/api/sources/favvault/push": _action_sources_favvault_push,
 }

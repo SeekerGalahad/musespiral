@@ -21,6 +21,7 @@ import {
   kbRows,
   mcpSnippet,
   pickProfile,
+  isPlaceholderEndpoint,
   profileRows,
   profileState,
   usageBars,
@@ -124,6 +125,8 @@ describe('settings_v2_model：用量 / KB / MCP / 健康灯', () => {
     expect(lights.find((l) => l.label === '视频号登录态')?.state).toBe('miss');
     expect(lights.find((l) => l.label === '磁盘')?.state).toBe('warn');
     expect(healthLights(null)[0].state).toBe('err');
+    const withBackend = healthLights({ jobs_backend: 'sqlite' });
+    expect(withBackend.find((l) => l.label === '任务后端')).toMatchObject({ state: 'ok', detail: 'sqlite' });
   });
 });
 
@@ -146,6 +149,15 @@ describe('settings_v2_contract：六分区与 ms:set2: 记忆', () => {
     expect(storage.dump()[SECTION_STORAGE_KEY]).toBe('maintain');
     expect(readStoredSection(storage)).toBe('maintain');
     expect(readStoredSection(null)).toBe('ai');
+  });
+
+  it('识别 127.0.0.1:9 等占位/不可达端点（OPT-12）', () => {
+    expect(isPlaceholderEndpoint('http://127.0.0.1:9/v1')).toBe(true);
+    expect(isPlaceholderEndpoint('http://localhost:9')).toBe(true);
+    expect(isPlaceholderEndpoint('http://0.0.0.0:8080/v1')).toBe(true);
+    expect(isPlaceholderEndpoint('https://stub.invalid/v1')).toBe(true);
+    expect(isPlaceholderEndpoint('http://127.0.0.1:11434/v1')).toBe(false);
+    expect(isPlaceholderEndpoint('https://api.example.com/v1')).toBe(false);
   });
 
   it('存储抛错时静默回落（隐私模式不炸设置页）', () => {

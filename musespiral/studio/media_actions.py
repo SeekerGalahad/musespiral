@@ -62,11 +62,38 @@ NEGATIVE_PROMPT_MAX_CHARS = 2000
 TITLE_MAX_CHARS = 80
 
 
+# 画幅比例别名表（OPT-09：兼容 ratio / aspect 别名；表外比例 400 明确提示而非静默回落）
+_RATIO_SIZES: dict[str, str] = {
+    "1:1": "1024x1024",
+    "3:2": "1536x1024",
+    "2:3": "1024x1536",
+    "3:4": "768x1024",
+    "4:3": "1024x768",
+    "16:9": "1536x864",
+    "9:16": "864x1536",
+}
+
+
+def _resolve_size_input(data: dict[str, Any]) -> tuple[str, bool]:
+    """解析画幅入参 → (像素串 WxH, 是否显式提供)。兼容 size / ratio / aspect 别名。"""
+    if data.get("size") is not None:
+        size = data["size"]
+        if not isinstance(size, str) or not _SIZE_RE.match(size.strip()):
+            raise _HttpError(400, f"size 必须是 WxH 形态（如 1024x1024）: {size!r}")
+        return size.strip(), True
+    for alias in ("ratio", "aspect"):
+        if data.get(alias) is not None:
+            raw = data[alias]
+            if not isinstance(raw, str) or raw.strip() not in _RATIO_SIZES:
+                supported = "/".join(_RATIO_SIZES)
+                raise _HttpError(400, f"{alias} 不支持: {raw!r}（支持: {supported}）")
+            return _RATIO_SIZES[raw.strip()], True
+    return "1024x1024", False
+
+
 def _optional_size(data: dict[str, Any]) -> str:
-    size = data.get("size", "1024x1024")
-    if not isinstance(size, str) or not _SIZE_RE.match(size.strip()):
-        raise _HttpError(400, f"size 必须是 WxH 形态（如 1024x1024）: {size!r}")
-    return size.strip()
+    size, _explicit = _resolve_size_input(data)
+    return size
 
 
 def _require_positive_size(size: str) -> str:
@@ -250,7 +277,7 @@ def _action_generate_image(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
     if values is not None and not isinstance(values, dict):
         raise _HttpError(400, "values 必须是对象（变量名 → 文本，可省略）")
 
-    size = _optional_size(data)
+    size, explicit_size = _resolve_size_input(data)
     seed = _optional_seed(data)
     params = _optional_params(data)
     profile = _optional_profile(data)
@@ -260,7 +287,7 @@ def _action_generate_image(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
     plan = None
     if prompt_id:
         plan = _prompt_plan(
-            prompt_id, values=values, size=data.get("size"), profile=profile,
+            prompt_id, values=values, size=size if explicit_size else None, profile=profile,
             negative_prompt=negative_prompt,
         )
         # 计划里的 size 已换算成像素串；显式 profile 已在 `_optional_profile` 验过，
@@ -293,6 +320,49 @@ def _action_generate_image(ctx: _StudioContext, data: dict[str, Any]) -> dict[st
         }
         if request_id is not None:
             preview_kwargs["request_id"] = request_id
+        bk_id = data.get("brand_kit_id")
+        if bk_id is not None:
+            if not isinstance(bk_id, str):
+                raise _HttpError(400, "brand_kit_id 必须是字符串（可省略）")
+            if bk_id.strip():
+                preview_kwargs["brand_kit_id"] = bk_id.strip()
+        use_bk = data.get("use_brand_kit")
+        if use_bk is not None:
+            if not isinstance(use_bk, bool):
+                raise _HttpError(400, "use_brand_kit 必须是布尔值（可省略）")
+            preview_kwargs["use_brand_kit"] = use_bk
+        dna_id = data.get("style_dna_id")
+        if dna_id is not None:
+            if not isinstance(dna_id, str):
+                raise _HttpError(400, "style_dna_id 必须是字符串（可省略）")
+            if dna_id.strip():
+                preview_kwargs["style_dna_id"] = dna_id.strip()
+        if "style_dna_id" not in preview_kwargs and data.get("use_style_dna", True) is not False:
+            from ..services import style_dna_service
+            from .security import _resolve_file
+
+            resolved_dna: dict[str, Any] | None = None
+            art_rel = data.get("article")
+            if isinstance(art_rel, str) and art_rel.strip():
+                try:
+                    resolved_dna = style_dna_service.resolve_style_dna_for_article(
+                        _resolve_file(ctx.root, art_rel.strip())
+                    )
+                except _HttpError:
+                    resolved_dna = None
+            if resolved_dna is None:
+                bslug = data.get("book_slug")
+                if isinstance(bslug, str) and bslug.strip() and ".." not in bslug and "/" not in bslug and "\\" not in bslug:
+                    bdir = ctx.root / f"{bslug.strip()}.book"
+                    if bdir.is_dir():
+                        resolved_dna = style_dna_service.resolve_style_dna_for_book(bdir)
+            if resolved_dna is None and style_dna_service.style_dna_path().is_file():
+                listed = style_dna_service.list_style_dna()
+                def_id = str(listed.get("default_id") or "")
+                if def_id and (def_id != style_dna_service.DEFAULT_DNA_ID or len(listed.get("items") or []) > 1):
+                    resolved_dna = style_dna_service.get_style_dna(def_id)
+            if resolved_dna and resolved_dna.get("id"):
+                preview_kwargs["style_dna_id"] = str(resolved_dna["id"])
         result = media_gen_service.preview(prompt_text, **preview_kwargs)
     except media_gen_service.MediaGenServiceError as err:
         raise _HttpError(400, str(err)) from None
@@ -349,11 +419,13 @@ def _action_edit_image(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, A
         raise _HttpError(400, "缺少必填字段 prompt（修图指令）")
     parent = _edit_base(data)
     aspect_ratio = data.get("aspect_ratio")
+    if aspect_ratio is None:
+        aspect_ratio = data.get("aspect") if data.get("aspect") is not None else data.get("ratio")
     if aspect_ratio is not None:
         if not isinstance(aspect_ratio, str) or not _ASPECT_RE.match(aspect_ratio.strip()):
             raise _HttpError(400, f"aspect_ratio 必须是 W:H 形态（如 16:9）: {aspect_ratio!r}")
         aspect_ratio = aspect_ratio.strip()
-    size = _optional_size(data)
+    size = _optional_size({"size": data["size"]}) if data.get("size") is not None else "1024x1024"
     if aspect_ratio is None and data.get("size") is not None:
         aspect_ratio = _ratio_from_size(size)
     prompt_id = data.get("prompt_id", "")

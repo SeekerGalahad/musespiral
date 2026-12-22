@@ -24,17 +24,22 @@ kind 含 "status"：R3 状态动作契约上是合法 kind，但 Studio 侧按�
 from __future__ import annotations
 
 import json
+import os
 import re
-import threading
 import uuid
-from datetime import datetime
-from pathlib import Path
 from typing import Any
 
-from .. import config
 from ..infra.storage.filesystem import atomic_write_bytes as _atomic_write, line_tail as _line_tail
-
-JOBS_FILE = "jobs.jsonl"
+from .sqlite_store import (
+    JOBS_DB_FILE,
+    JOBS_FILE,
+    SqliteJobStore,
+    _LOCK,
+    jobs_db_path,
+    jobs_path,
+    now_iso,
+    parse_jsonl_line,
+)
 
 # 合法任务类型 / 任务状态（写入侧校验；读取侧容忍历史行）
 # sync_stats：第十四期 F39 Studio 回采入口（stats --sync 既有链路进 job 层）
@@ -118,30 +123,19 @@ JOBS_FILE = "jobs.jsonl"
 # backup_run：Wave D-1 M2（2026-12-10）Git 文本灾备。冲突的请求不入队（38→39）
 # material_enrich：拆书与素材架构补强 P1-2（2026-12-11）素材空闲预加工批次。
 #   候选只落 enrich/<id>.json sidecar，绝不写 materials.jsonl（39→40）
-KINDS: frozenset[str] = frozenset({"adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite", "fetch", "sync_stats", "compose_generate", "ingest", "clip", "visual_export", "agent_run", "topic_radar", "pipeline", "book_search", "book_fetch", "book_export_txt", "tts_generate", "plugin_pipeline", "quality_loop", "localbook_fetch", "editorial_review", "xhs_deck_render", "video_render", "book_import", "book_compile", "fiction_beats", "fiction_expand", "fiction_extract", "fiction_pov_audit", "fiction_storyboard", "fiction_keyframe", "fiction_speaker", "fiction_audiobook", "fiction_animatic", "fiction_deconstruct", "voice_distill", "backup_run", "material_enrich"})
+# fiction_story_bible：SB-M0 百万级长篇逆向设定集（2026-12-12，正典=《musespiral-百万级
+#   长篇逆向设定集详细设计-2026-12-12》§5.1）——留 _ai_pool 的四阶段深度拆书作业，不阻塞
+#   本地书/流水线快任务（40→41）
+KINDS: frozenset[str] = frozenset({"adapt", "pack", "publish", "batch_adapt", "status", "annotate_rewrite", "fetch", "sync_stats", "compose_generate", "ingest", "clip", "visual_export", "agent_run", "topic_radar", "pipeline", "book_search", "book_fetch", "book_export_txt", "tts_generate", "podcast_render", "plugin_pipeline", "quality_loop", "localbook_fetch", "editorial_review", "xhs_deck_render", "video_render", "book_import", "book_compile", "fiction_beats", "fiction_expand", "fiction_extract", "fiction_pov_audit", "fiction_storyboard", "fiction_keyframe", "fiction_speaker", "fiction_audiobook", "fiction_animatic", "fiction_deconstruct", "voice_distill", "backup_run", "material_enrich", "fiction_story_bible"})
 # 终态集合：done / failed 之外，Tier C C5 增 rate_limited（有声书遇 edge-tts
 # 限流置暂停而非失败，由 runner.JobPaused 落盘——TierC-03 §4.3）。clean()
 # 只删 done/failed（rate_limited 行保留待用户点「继续」）。
 STATUSES: frozenset[str] = frozenset({"queued", "running", "done", "failed", "rate_limited"})
 
-# 模块级锁：jobs.jsonl 的读改写全串行（跨 runner/CLI 实例共享——同进程内
-# Studio 线程池与 CLI 各自的 JobStore 都走这一把锁）
-_LOCK = threading.Lock()
-
 # 秘密值打码（与 studio.security._SECRET_RE 同源规则；core 层不依赖 studio，
 # 正则保持两处同步——改动须双侧对拍）
 _SECRET_RE = re.compile(r"(?i)\b(access_token|appid|secret|api_key|token)=([^&\s'\"),]+)")
 _MAX_ERROR_CHARS = 200
-
-
-def jobs_path() -> Path:
-    """任务日志路径：config.home_dir()/jobs.jsonl（每次现读，随 MUSESPIRAL_HOME 漂移）。"""
-    return config.home_dir() / JOBS_FILE
-
-
-def now_iso() -> str:
-    """ISO 秒级时间戳（与 publish_log 的 ts 同口径）。"""
-    return datetime.now().isoformat(timespec="seconds")
 
 
 def sanitize_error(text: str) -> str:
@@ -153,23 +147,19 @@ def sanitize_error(text: str) -> str:
     return text
 
 
-class JobStore:
-    """jobs.jsonl 读写门面：损坏行容忍（跳过不崩），全部操作持模块级锁。"""
+def backend_name() -> str:
+    """当前任务存储后端名（sqlite 默认；MUSESPIRAL_JOBS_BACKEND=jsonl 回退）。"""
+    raw = (os.environ.get("MUSESPIRAL_JOBS_BACKEND") or "").strip().lower()
+    return "jsonl" if raw == "jsonl" else "sqlite"
+
+
+class JsonlJobStore:
+    """旧版 jobs.jsonl 读写实现（字节级保留非候选行；可通过 MUSESPIRAL_JOBS_BACKEND=jsonl 回退）。"""
 
     @staticmethod
     def _parse(raw: bytes) -> dict[str, Any] | None:
         """单行解析；非 UTF-8 / 损坏 JSON / 非对象 → None（容忍，不抛错）。"""
-        try:
-            text = raw.decode("utf-8").strip()
-        except UnicodeDecodeError:
-            return None
-        if not text:
-            return None
-        try:
-            obj = json.loads(text)
-        except json.JSONDecodeError:
-            return None
-        return obj if isinstance(obj, dict) else None
+        return parse_jsonl_line(raw)
 
     # ---- 写 ----
 
@@ -271,3 +261,35 @@ class JobStore:
                 if limit is not None and len(out) >= limit:
                     break
             return out
+
+
+class JobStore:
+    """任务存储门面：默认 SQLite WAL（自动迁移旧 jobs.jsonl），支持 MUSESPIRAL_JOBS_BACKEND=jsonl 回退。"""
+
+    _sqlite = SqliteJobStore()
+    _jsonl = JsonlJobStore()
+
+    @staticmethod
+    def _parse(raw: bytes) -> dict[str, Any] | None:
+        return parse_jsonl_line(raw)
+
+    def _impl(self) -> SqliteJobStore | JsonlJobStore:
+        return self._jsonl if backend_name() == "jsonl" else self._sqlite
+
+    def create(self, kind: str, params: dict[str, Any]) -> dict[str, Any]:
+        impl = self._impl()
+        if isinstance(impl, SqliteJobStore):
+            return impl.create(kind, params, allowed_kinds=KINDS)
+        return impl.create(kind, params)
+
+    def update(self, job_id: str, **fields: Any) -> dict[str, Any] | None:
+        return self._impl().update(job_id, **fields)
+
+    def clean(self) -> int:
+        return self._impl().clean()
+
+    def get(self, job_id: str) -> dict[str, Any] | None:
+        return self._impl().get(job_id)
+
+    def list(self, limit: int | None = 50) -> list[dict[str, Any]]:
+        return self._impl().list(limit=limit)

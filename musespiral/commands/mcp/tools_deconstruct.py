@@ -238,14 +238,26 @@ def _handle_deconstruct_list(
 
 
 def _book_title(book_dir: Path) -> str:
-    """缓存书标题：取首章 map_card 的 title 字段（无元数据文件，读面推导）。"""
+    """缓存书标题：优先读 StoryBible manifest 的书名，其次退首章 map_card 的 book_title/title。"""
     from ...services.fiction import deconstruct_service as svc
 
+    bible_manifest = svc._read_json(book_dir / "bible" / "manifest.json")
+    if isinstance(bible_manifest, dict):
+        title = str(
+            bible_manifest.get("label")
+            or (bible_manifest.get("source") or {}).get("label")
+            or bible_manifest.get("title")
+            or ""
+        ).strip()
+        if title:
+            return title
     ch_dir = book_dir / svc.CHAPTERS_SUBDIR
     if ch_dir.is_dir():
         for path in sorted(ch_dir.glob("*.map.yaml")):
             card = _read_yaml_file(path)
-            title = str((card or {}).get("title") or "")
+            if not isinstance(card, dict):
+                continue
+            title = str(card.get("book_title") or card.get("title") or "").strip()
             if title:
                 return title
     return ""

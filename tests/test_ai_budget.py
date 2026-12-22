@@ -211,3 +211,49 @@ def test_budget_file_is_separate_from_ai_json(env):
     names = {p.name for p in env.iterdir()}
     assert "ai_budget.json" in names
     assert "ai.json" not in names, "预算不得写进 ai.json"
+
+
+# ── OPT-03：本机免费端点高水位解耦 + 默认 per_task 放宽 ───────────────────
+
+
+def test_local_endpoint_uses_independent_high_watermark(env):
+    """is_local=True 走独立高水位防循环上限，不被云端付费日预算误杀。"""
+    budget.save({"daily_calls": 200, "daily_out_chars": 200_000, "per_task": {}})
+    limits = budget.limits_for("material_enrich", is_local=True)
+    assert limits["daily_calls"] == budget.DEFAULT_LOCAL_DAILY_CALLS == 5000
+    assert limits["daily_out_chars"] == budget.DEFAULT_LOCAL_DAILY_OUT_CHARS == 10_000_000
+
+    ok, reason = budget.check(
+        "fiction_deconstruct_map",
+        {"calls": 500, "out_chars": 500_000},
+        task_usage={"calls": 500, "out_chars": 500_000},
+        is_local=True,
+    )
+    assert ok is True and reason is None
+
+    ok_over, reason_over = budget.check(
+        "fiction_deconstruct_map",
+        {"calls": 5000, "out_chars": 0},
+        task_usage={"calls": 5000, "out_chars": 0},
+        is_local=True,
+    )
+    assert ok_over is False and "本机端点" in (reason_over or "")
+
+
+def test_default_per_task_relaxes_deconstruct_map_and_material_enrich(env):
+    """默认 per_task 放宽 fiction_deconstruct_map.daily_out_chars 与 material_enrich.daily_calls。"""
+    map_limits = budget.limits_for("fiction_deconstruct_map")
+    assert map_limits["daily_calls"] == 900
+    assert map_limits["daily_out_chars"] == 2_000_000
+    enrich_limits = budget.limits_for("material_enrich")
+    assert enrich_limits["daily_calls"] == 500
+    # 用户显式 per_task 覆盖优先于内置默认
+    budget.apply_set("per_task.material_enrich.daily_calls=777")
+    assert budget.limits_for("material_enrich")["daily_calls"] == 777
+
+
+def test_local_daily_keys_apply_set_and_persist(env):
+    key, value, data = budget.apply_set("local_daily_calls=8000")
+    assert (key, value) == ("local_daily_calls", 8000)
+    assert data["local_daily_calls"] == 8000
+    assert budget.limits_for("material_enrich", is_local=True)["daily_calls"] == 8000

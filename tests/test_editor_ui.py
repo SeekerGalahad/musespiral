@@ -467,23 +467,31 @@ def test_materials_query_for_inline_panel(server, studio_root):
     assert data3["items"] == [] and data3["total"] == 0
 
 
+def _article_ts() -> str:
+    """读 frontend/src/views/article/ 全部 TS 模块（ENG-03 Slice 3 迁移后，旧 views/article.js 退役）。"""
+    d = Path(__file__).resolve().parent.parent / "frontend" / "src" / "views" / "article"
+    files = sorted(d.glob("*.ts"))
+    assert files, f"缺少 article TS 模块: {d}"
+    return "\n".join(p.read_text(encoding="utf-8") for p in files)
+
+
 def test_ui_js_minimal_wiring_anchors():
-    """ui.js 两处接线锚（F1 最小改动）：mountEdit 动态装载 + 全局快捷键让渡；
-    既有编辑链路字面量原样保留（保存读 EA.value / input 监听 / 块级同步滚动）。"""
-    src = UI_JS.read_text(encoding="utf-8")
-    # 接线一：mountEdit 首次装载 assets/editor.js（本地相对路径，零外联）
-    assert "window.__mdpubEditor.activate(EA)" in src
-    assert "_es.src='assets/editor.js'" in src
-    # 接线二：CM 已消费的键不再触发全局快捷键
-    assert "if(e.defaultPrevented)return;" in src
+    """编辑器接线锚（ENG-03 Slice 3 后迁至 frontend/src/views/article/ TS）：
+    首次装载 assets/editor.js + 全局快捷键让渡；既有编辑链路字面量原样保留
+    （保存读 EA.value / input 监听 / 块级同步滚动）。"""
+    src = _article_ts()
+    # 接线一：首次装载 assets/editor.js（本地相对路径，零外联）
+    assert "w.__mdpubEditor.activate?.(w.EA)" in src
+    assert "es.src = 'assets/editor.js'" in src
+    # 接线二：CM 已消费的键不再触发全局快捷键（ui.js 保留让渡守卫）
+    assert "if(e.defaultPrevented)return;" in UI_JS.read_text(encoding="utf-8")
+    assert "e.defaultPrevented) return;" in src
     # 既有链路原样（行为零变更的源面证据）
-    for token in ("content:EA.value,confirm:true",  # ⌘S 保存读 textarea（CM change 即回写）
-                  "EA.addEventListener('input'",  # input 派发即驱动 dirty/预览/状态栏
-                  "function syncPreview(){",  # 块级映射（textarea 路径保留为降级面）
-                  "EG.scrollTop=EA.scrollTop"):  # 行号列同步（降级面）
-        assert token in src
-    core = _frontend_js()
-    assert "window.__mdpubEditor.activate(EA)" in core  # 接线随构建进产物（M3 后在 views/article.js）
+    for token in ("content: w.EA.value, confirm: true",  # ⌘S 保存读 textarea（CM change 即回写）
+                  "w.EA.addEventListener('input'",  # input 派发即驱动 dirty/预览/状态栏
+                  "export function syncPreview(): void {",  # 块级映射（textarea 路径保留为降级面）
+                  "w.EG.scrollTop = w.EA.scrollTop;"):  # 行号列同步（降级面）
+        assert token in src, token
 
 
 def test_editor_assets_shipped_and_referenced_from_shell():

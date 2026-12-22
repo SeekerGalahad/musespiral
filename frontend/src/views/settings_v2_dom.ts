@@ -29,8 +29,18 @@ export const msgOf = (err: unknown): string =>
 
 /** 弹窗打开时被降级的底页主按钮（关窗按原 className 精确还原）。 */
 const demotedBy = new WeakMap<HTMLElement, Array<{ node: HTMLElement; cls: string }>>();
+/** 每个场景当前打开的弹窗关窗句柄（防双击重入 + 视图销毁时清理 keydown 监听）。 */
+const activeModalByScene = new WeakMap<HTMLElement, () => void>();
+
+export function closeActiveModal(scene: HTMLElement | null | undefined): void {
+  if (!scene) return;
+  activeModalByScene.get(scene)?.();
+}
 
 export function openModal(scene: HTMLElement, opts: ModalOptions): ModalHandle {
+  // 防止同一场景并发打开双弹窗导致 keydown 监听与底页按钮降级错乱
+  activeModalByScene.get(scene)?.();
+
   const mask = el('div', 'ms-set2-mask');
   const box = el('div', 'ms-set2-modal');
   box.setAttribute('role', 'dialog');
@@ -53,16 +63,35 @@ export function openModal(scene: HTMLElement, opts: ModalOptions): ModalHandle {
   }
   demotedBy.set(mask, demoted);
 
+  const prevFocus = typeof document !== 'undefined' && 'activeElement' in document
+    ? (document.activeElement as HTMLElement | null)
+    : null;
+  const hasDocEvents = typeof document !== 'undefined'
+    && typeof document.addEventListener === 'function'
+    && typeof document.removeEventListener === 'function';
+
   let closed = false;
   const cleanup = opts.build(body);
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.isComposing || ev.key !== 'Escape') return;
+    ev.preventDefault?.();
+    close();
+  };
   const close = (): void => {
     if (closed) return;
     closed = true;
+    if (activeModalByScene.get(scene) === close) activeModalByScene.delete(scene);
+    if (hasDocEvents) document.removeEventListener('keydown', onKeyDown);
     mask.remove();
     for (const { node, cls } of demotedBy.get(mask) ?? []) node.className = cls;
     demotedBy.delete(mask);
     if (typeof cleanup === 'function') cleanup();
+    if (prevFocus && typeof prevFocus.focus === 'function') {
+      prevFocus.focus({ preventScroll: true });
+    }
   };
+  activeModalByScene.set(scene, close);
+  if (hasDocEvents) document.addEventListener('keydown', onKeyDown);
   cancel.addEventListener('click', close);
   mask.addEventListener('click', (ev) => {
     // 只有点在遮罩本身才关（冒泡到 mask 的弹窗内点击不算）

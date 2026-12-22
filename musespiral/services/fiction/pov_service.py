@@ -141,9 +141,23 @@ def audit_node(root: str | Path, slug: str, node_id: str) -> dict[str, Any]:
             line_offset=span.start_line,
         )
         annotations.extend(h.to_dict() for h in hits)
+    if not nv.scene_map and nv.text.strip():
+        annotations.append(
+            {
+                "code": "MISSING_SCENE_FENCE",
+                "severity": "warning",
+                "line": 1,
+                "snippet": lines[0][:40] if lines else "",
+                "comment": "本章尚未标注闭合的场景围栏（<!-- ms:scene s01 pov=角色id --> … <!-- /ms:scene -->），视角防火墙未设防，无法执行越界检查",
+                "role": "pov_auditor",
+                "source": "deterministic",
+            }
+        )
+    unprotected = (not nv.scene_map) or any(bool(s.get("unprotected")) for s in scenes)
     return {
         "slug": slug,
         "node_id": node_id,
+        "unprotected": unprotected,
         "annotations": annotations,
         "scenes": scenes,
         "ledger_coverage": {

@@ -6,12 +6,25 @@
  */
 import { btn, el, msgOf } from './settings_v2_dom';
 import type { SettingsPayload, TabEnv } from './settings_v2_contract';
-import { PROFILE_STATE_LABEL, profileRows, profileState } from './settings_v2_model';
+import { PROFILE_STATE_LABEL, isPlaceholderEndpoint, profileRows, profileState } from './settings_v2_model';
+
+const staleBadge = (): HTMLSpanElement => {
+  const b = el('span', 'ms-set2-error', '测试占位/不可达');
+  b.setAttribute('data-ms-set2-stale', '1');
+  b.setAttribute('style', 'margin-left:6px;padding:1px 6px;border:1px solid currentColor;border-radius:4px;font-size:11px;');
+  return b;
+};
 
 const tableHead = (labels: string[]): HTMLTableRowElement => {
   const tr = el('tr');
   for (const h of labels) tr.append(el('th', 'nowrap', h));
   return tr;
+};
+
+const wrapTable = (table: HTMLTableElement): HTMLDivElement => {
+  const box = el('div', 'ms-set2-table-scroll');
+  box.append(table);
+  return box;
 };
 
 const kvRows = (table: HTMLTableElement, pairs: Array<[string, string]>): void => {
@@ -48,13 +61,18 @@ export function renderChatTab(body: HTMLElement, env: TabEnv, openPreset: (id: s
   for (const row of rows) {
     const tr = el('tr');
     tr.append(el('td', 'nowrap', row.name + (row.isDefault ? ' ★' : '')));
-    tr.append(el('td', 'nowrap ms-set2-url', row.baseUrl || '—'));
-    tr.append(el('td', 'nowrap', row.model || '—'));
+    const urlTd = el('td', 'nowrap ms-set2-url', row.baseUrl || '—');
+    if (row.baseUrl) urlTd.setAttribute('title', row.baseUrl);
+    if (row.stale) urlTd.append(staleBadge());
+    tr.append(urlTd);
+    const modelTd = el('td', 'nowrap ms-set2-model', row.model || '—');
+    if (row.model) modelTd.setAttribute('title', row.model);
+    tr.append(modelTd);
     tr.append(el('td', 'nowrap', PROFILE_STATE_LABEL[row.state]));
     tr.append(el('td', 'nowrap', row.local ? '本机免费' : '云端'));
     table.append(tr);
   }
-  body.append(table);
+  body.append(wrapTable(table));
 
   const form = el('div', 'ms-set2-row');
   const name = el('input', 'input');
@@ -110,7 +128,7 @@ export function renderChatTab(body: HTMLElement, env: TabEnv, openPreset: (id: s
     tr.append(cell);
     routeTable.append(tr);
   }
-  body.append(routeTable);
+  body.append(wrapTable(routeTable));
 
   const presetRow = el('div', 'ms-set2-row');
   for (const preset of PRESET_BUTTONS) {
@@ -167,8 +185,15 @@ export function renderImageTab(body: HTMLElement, env: TabEnv): void {
     const p = media?.profiles?.[n] ?? {};
     const tr = el('tr');
     tr.append(el('td', 'nowrap', n + (n === media?.default ? ' ★' : '')));
-    tr.append(el('td', 'nowrap ms-set2-url', String(p.base_url ?? '—')));
-    tr.append(el('td', 'nowrap', String(p.model ?? '—')));
+    const urlStr = String(p.base_url ?? '—');
+    const urlTd = el('td', 'nowrap ms-set2-url', urlStr);
+    if (p.base_url) urlTd.setAttribute('title', urlStr);
+    if (isPlaceholderEndpoint(p.base_url)) urlTd.append(staleBadge());
+    tr.append(urlTd);
+    const modelStr = String(p.model ?? '—');
+    const modelTd = el('td', 'nowrap ms-set2-model', modelStr);
+    if (p.model) modelTd.setAttribute('title', modelStr);
+    tr.append(modelTd);
     tr.append(el('td', 'nowrap', PROFILE_STATE_LABEL[profileState(p)]));
     table.append(tr);
   }
@@ -179,7 +204,7 @@ export function renderImageTab(body: HTMLElement, env: TabEnv): void {
     tr.append(td);
     table.append(tr);
   }
-  body.append(table);
+  body.append(wrapTable(table));
 
   const row = el('div', 'ms-set2-row');
   const create = btn('btn btn-primary', '新建图像档案');

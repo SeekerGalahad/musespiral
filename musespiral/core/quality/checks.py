@@ -84,7 +84,7 @@ def run_checks(
     md = article.metadata
 
     # Title
-    title = str(md.get("title", ""))
+    title = str(md.get("title") or "")
     title_bytes = len(title.encode("utf-8"))
     if title_bytes == 0:
         results.append(("FAIL", "标题为空（frontmatter.title 必填）"))
@@ -109,7 +109,7 @@ def run_checks(
                 results.append(("PASS", f"封面图存在: {cover} ({size_mb:.1f}MB)"))
 
     # Digest
-    digest = str(md.get("digest", ""))
+    digest = str(md.get("digest") or "")
     digest_bytes = len(digest.encode("utf-8"))
     if digest_bytes > config.DIGEST_MAX_BYTES:
         results.append(("FAIL", f"摘要超过 {config.DIGEST_MAX_BYTES} 字节: 当前 {digest_bytes} 字节"))
@@ -179,10 +179,7 @@ def run_checks(
         detail = "、".join(f"{w}×L{ln}" for w, ln in banned_hits)
         results.append(("WARN", f"违禁词 {len(banned_hits)} 处: {detail}（只标记不否决）"))
 
-    # Required frontmatter
-    missing = [k for k in ("title", "cover") if not md.get(k)]
-    if missing:
-        results.append(("FAIL", f"缺少必填 frontmatter: {', '.join(missing)}"))
+    # Required frontmatter（title 与 cover 已在上方独立输出 FAIL，不再重复累加）
 
     # Theme — 动态枚举（内置 ∪ 用户目录，§十二 F2）
     theme = md.get("theme")
@@ -254,14 +251,14 @@ def platform_precheck(
     if platform_cover.is_file():
         cover_src = platform_cover
     else:
-        fm_cover = str(md.get("cover", ""))
+        fm_cover = str(md.get("cover") or "")
         if fm_cover:
             cand = Path(fm_cover) if Path(fm_cover).is_absolute() else base / fm_cover
             if cand.exists():
                 cover_src = cand
 
     # ① 字限
-    title = str(md.get("title", ""))
+    title = str(md.get("title") or "")
     if title:
         max_b = lim.get("title_max_bytes")
         if max_b is not None:

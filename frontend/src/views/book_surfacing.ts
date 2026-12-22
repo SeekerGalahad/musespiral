@@ -195,43 +195,54 @@ export interface SurfacingPanelOpts {
   surfacing: SurfacingPayload | null;
   characters: ReadonlyArray<{ id: string; name: string }>;
   legacyDetailsNode: HTMLElement;
+  auditNode?: HTMLElement | null;
   onQuickSetPov: (scene: SceneSpanView, charId: string) => void;
   onOpenHooks: (hookId?: string) => void;
   onQuickAddHook: () => void;
   onOpenCodex: (entityId: string) => void;
+  onOpenCodexTab?: () => void;
 }
 
-/** 渲染右栏「🎯 本场焦点」：POV 状态条 + 出场人物卡 + 关联/超期伏笔 + 折叠工程明细。 */
+/** 渲染右栏「🎯 本场焦点」：POV 状态条 + 出场人物卡 + 关联/超期伏笔 + 显式审计 + 折叠明细。 */
 export function renderSurfacingPanel(body: HTMLElement, opts: SurfacingPanelOpts): void {
   body.innerHTML = '';
   body.setAttribute('aria-label', '本场焦点');
   const surf = opts.surfacing;
 
-  // ① POV 防火墙状态条
+  // ① POV 防火墙状态条（两段弹性布局：防止长提示把正文压成 10px 竖条）
   const shield = povShieldModel(surf ? surf.pov_guard : null);
   const bar = el('div', { className: `bk-pov-bar bk-pov-${shield.tone}`, 'data-tone': shield.tone });
-  bar.appendChild(el('span', { className: 'bk-pov-ico', 'aria-hidden': 'true' }, shield.icon));
+  const head = el('div', { className: 'bk-pov-head' });
+  head.appendChild(el('span', { className: 'bk-pov-ico', 'aria-hidden': 'true' }, shield.icon));
   const barText = el('div', { className: 'bk-pov-grow' });
   barText.appendChild(el('strong', { className: 'bk-pov-text' }, shield.text));
   if (shield.detail) barText.appendChild(el('span', { className: 'bk-pov-detail' }, shield.detail));
-  bar.appendChild(barText);
+  head.appendChild(barText);
+  bar.appendChild(head);
   if (shield.needDropdown) {
+    const acts = el('div', { className: 'bk-pov-actions' });
     if (!opts.scene) {
-      bar.appendChild(el('span', { className: 'bk-pov-noop' }, '先选中场景'));
+      acts.appendChild(el('span', { className: 'bk-pov-noop' }, '先选中场景'));
     } else if (opts.characters.length === 0) {
-      bar.appendChild(el('span', { className: 'bk-pov-noop' }, '暂无可选人物（在「设定」页签建立角色）'));
+      acts.appendChild(el('span', { className: 'bk-pov-noop' }, '暂无可选人物'));
+      if (opts.onOpenCodexTab) {
+        const go = el('button', { className: 'btn btn-sm', type: 'button' }, '去设定建角色');
+        go.addEventListener('click', () => opts.onOpenCodexTab?.());
+        acts.appendChild(go);
+      }
     } else {
-      const pick = el('select', { className: 'bk-pov-pick', 'aria-label': '选择视角人物' });
+      const pick = el('select', { className: 'input bk-pov-pick', 'aria-label': '选择视角人物' });
       pick.appendChild(el('option', { value: '' }, '选择视角人物…'));
       for (const c of opts.characters) pick.appendChild(el('option', { value: c.id }, c.name));
-      const set = el('button', { className: 'btn btn-sm', type: 'button' }, '一键设防');
+      const set = el('button', { className: 'btn btn-primary btn-sm', type: 'button' }, '一键设防');
       set.addEventListener('click', () => {
         const id = pick.value;
         if (id && opts.scene) opts.onQuickSetPov(opts.scene, id);
       });
-      bar.appendChild(pick);
-      bar.appendChild(set);
+      acts.appendChild(pick);
+      acts.appendChild(set);
     }
+    bar.appendChild(acts);
   }
   body.appendChild(bar);
 
@@ -290,6 +301,8 @@ export function renderSurfacingPanel(body: HTMLElement, opts: SurfacingPanelOpts
     }
     body.appendChild(hooks);
   }
+
+  if (opts.auditNode) body.appendChild(opts.auditNode);
 
   // ④ 折叠「上下文预算与 9 层装配明细」
   const det = el('details', { className: 'bk-surf-details' });

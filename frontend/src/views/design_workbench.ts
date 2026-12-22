@@ -25,20 +25,21 @@ import './design_workbench.css';
 
 export * from './design_style_lock';
 
-export type DesignMode = 'single' | 'crop' | 'deck' | 'video' | 'compare';
+export type DesignMode = 'single' | 'crop' | 'deck' | 'video' | 'compare' | 'dna';
 
 export interface DesignModeSpec {
   readonly id: DesignMode;
   readonly label: string;
 }
 
-/** 五模式切换条（顺序即界面顺序；single 恒为默认）。 */
+/** 六模式切换条（顺序即界面顺序；single 恒为默认）。 */
 export const DESIGN_MODES: readonly DesignModeSpec[] = Object.freeze([
   { id: 'single', label: '单图编辑' },
   { id: 'crop', label: '多比例裁切' },
   { id: 'deck', label: '多页图卡' },
   { id: 'video', label: '讲解视频' },
   { id: 'compare', label: '多图对比' },
+  { id: 'dna', label: '风格基因库' },
 ]);
 
 export const isDesignMode = (v: unknown): v is DesignMode =>
@@ -158,6 +159,14 @@ registerDesignPanel('video', (host) =>
     })),
   ));
 
+// 轨道 C1：跨作品风格基因库与一致性资产锁面板（独立懒加载 chunk）
+registerDesignPanel('dna', (host) =>
+  lazyPanel(host, () =>
+    import('./design_dna_panel').then((m) => (h) => m.mountStyleDnaPanel(h, {
+      getArticle: currentDesignArticle,
+    })),
+  ));
+
 // ── 挂载 ──────────────────────────────────────────────────────────────
 
 export interface DesignWorkbenchHandle {
@@ -173,19 +182,27 @@ const NOOP_HANDLE: DesignWorkbenchHandle = {
 };
 
 let mounted: DesignWorkbenchHandle | null = null;
+let mountedLegacy = false;
 
 /**
  * 挂载 `#design` 多模壳：模式条 + 风格锚点条 + 面板宿主。
- * **严格幂等**：`ms:view-enter` 反复触发只刷新数据，不重复注入 DOM。
+ * **严格幂等**：`ms:view-enter` 反复触发只刷新数据，不重复注入 DOM；
+ * 若 `?legacy_design=1` 状态发生切换则先销毁再按目标形态重挂。
  */
 export function mountDesignWorkbench(): DesignWorkbenchHandle {
+  const legacy = typeof window !== 'undefined' && window.location.hash.includes('legacy_design=1');
   if (mounted) {
-    void mounted.refresh();
-    return mounted;
+    if (mountedLegacy !== legacy) mounted.destroy();
+    else {
+      void mounted.refresh();
+      return mounted;
+    }
   }
   const view = q<HTMLElement>('#view-design');
   const layout = q<HTMLElement>('#view-design .dv-layout');
   if (!view || !layout) return NOOP_HANDLE;
+
+  if (!legacy) view.setAttribute('data-dv-wb-v2', '1');
 
   const tabs = document.createElement('div');
   tabs.id = 'dv-mode-tabs';
@@ -203,9 +220,17 @@ export function mountDesignWorkbench(): DesignWorkbenchHandle {
   host.hidden = true;
 
   const head = q<HTMLElement>('#view-design .view-head');
-  if (head) head.insertAdjacentElement('afterend', tabs);
-  else view.prepend(tabs);
-  tabs.insertAdjacentElement('afterend', lockBar);
+  const headActions = head?.querySelector<HTMLElement>('.action-row') ?? null;
+  if (!legacy && head && headActions) {
+    head.insertBefore(tabs, headActions);
+    head.insertAdjacentElement('afterend', lockBar);
+  } else if (head) {
+    head.insertAdjacentElement('afterend', tabs);
+    tabs.insertAdjacentElement('afterend', lockBar);
+  } else {
+    view.prepend(tabs);
+    tabs.insertAdjacentElement('afterend', lockBar);
+  }
   lockBar.insertAdjacentElement('afterend', host);
 
   const styleBar = bindStyleLockBar(lockBar);
@@ -241,6 +266,7 @@ export function mountDesignWorkbench(): DesignWorkbenchHandle {
 
   const setMode = (mode: DesignMode): void => {
     active = resolveDesignMode(mode);
+    view.setAttribute('data-dv-active-mode', active);
     for (const btn of Array.from(tabs.querySelectorAll<HTMLElement>('[data-dv-mode]'))) {
       const on = btn.getAttribute('data-dv-mode') === active;
       btn.classList.toggle('is-active', on);
@@ -263,9 +289,19 @@ export function mountDesignWorkbench(): DesignWorkbenchHandle {
   };
   q<HTMLSelectElement>('#dv-art')?.addEventListener('change', onArticleChange);
 
+  const tabFromHash = (): DesignMode | null => {
+    if (typeof window === 'undefined') return null;
+    const qIdx = window.location.hash.indexOf('?');
+    if (qIdx < 0) return null;
+    const tab = new URLSearchParams(window.location.hash.slice(qIdx + 1)).get('tab');
+    return isDesignMode(tab) ? tab : null;
+  };
+
   const handle: DesignWorkbenchHandle = {
     setMode,
     refresh: async () => {
+      const hashTab = tabFromHash();
+      if (hashTab && hashTab !== active) setMode(hashTab);
       await styleBar.refresh();
       if (active !== 'single') openPanel(active);
     },
@@ -279,11 +315,14 @@ export function mountDesignWorkbench(): DesignWorkbenchHandle {
       host.remove();
       lockBar.remove();
       tabs.remove();
+      view.removeAttribute('data-dv-wb-v2');
+      view.removeAttribute('data-dv-active-mode');
       layout.hidden = false;
     },
   };
   mounted = handle;
-  setMode('single');
+  mountedLegacy = legacy;
+  setMode(tabFromHash() ?? 'single');
   void styleBar.refresh();
   return handle;
 }
@@ -291,6 +330,7 @@ export function mountDesignWorkbench(): DesignWorkbenchHandle {
 /** 测试用：清空单例（等价 destroy，但不碰 DOM）。 */
 export const resetDesignWorkbench = (): void => {
   mounted = null;
+  mountedLegacy = false;
 };
 
 export type { StyleLock };

@@ -27,6 +27,7 @@ describe('settings_v2_sections：风格/知识库/发布/维护/外观', () => {
     await flush();
     expect(ctx.adoptLegacy).toHaveBeenCalledWith('voice-distill-host');
     expect(mountVoice).toHaveBeenCalledTimes(1);
+    expect(fullText(host)).not.toContain('Wave D-1');
     expect(host.querySelector('.ms-set2-compare')?.querySelectorAll('.ms-set2-compare-col').length).toBe(2);
     handle.destroy();
   });
@@ -65,6 +66,7 @@ describe('settings_v2_sections：风格/知识库/发布/维护/外观', () => {
     await flush();
     expect(ctx.adoptLegacy).toHaveBeenCalledWith('backup-host');
     expect(mountBackup).toHaveBeenCalledTimes(1);
+    expect(fullText(host)).not.toContain('Wave D-1');
     handle.destroy();
   });
 
@@ -139,6 +141,7 @@ describe('settings_v2_sections：风格/知识库/发布/维护/外观', () => {
     await flush();
     await flush();
     expect(host.querySelectorAll('tr').length).toBe(8); // 表头 + 7 灯
+    expect(host.querySelectorAll('.ms-set2-status').length).toBe(7);
     expect(fullText(host)).toContain('小红书登录态');
     handle.destroy();
   });

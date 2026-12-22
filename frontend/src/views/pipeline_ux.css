@@ -7,18 +7,18 @@
 .ms-plx-recipes-title { margin: 0; font-size: var(--fs-h3); font-weight: 600; color: var(--ink-1); }
 .ms-plx-recipes-sub { margin: 2px 0 0; font-size: var(--fs-micro); color: var(--ink-2); }
 .ms-plx-recipes-links { display: flex; flex-wrap: wrap; gap: 6px; }
-.ms-plx-recipe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: var(--space-sm); }
-.ms-plx-recipe-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--line-1); border-radius: var(--radius-card); background: var(--paper-1); box-shadow: var(--shadow-sm); }
+.ms-plx-recipe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: var(--space-sm); align-items: stretch; }
+.ms-plx-recipe-card { display: flex; flex-direction: column; height: 100%; gap: 6px; padding: 12px 14px; border: 1px solid var(--line-1); border-radius: var(--radius-card); background: var(--paper-1); box-shadow: var(--shadow-sm); }
 .ms-plx-recipe-card:hover { border-color: var(--indigo); box-shadow: var(--shadow-md); }
 .ms-plx-recipe-card.is-off { opacity: .62; }
 .ms-plx-recipe-name { margin: 0; font-size: var(--fs-caption); font-weight: 600; line-height: 1.35; color: var(--ink-1); }
 .ms-plx-recipe-sum { margin: 0; font-size: var(--fs-micro); color: var(--ink-2); line-height: 1.55; }
-.ms-plx-recipe-meta { display: flex; flex-wrap: wrap; gap: 4px; }
+.ms-plx-recipe-meta { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; }
 .ms-plx-recipe-miss { margin: 0; font-size: var(--fs-micro); color: var(--amber); }
-.ms-plx-recipe-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px; }
+.ms-plx-recipe-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px; }
 
-/* 算力徽章（本地免费 / AI 推理） */
-.ms-plx-chip { display: inline-flex; align-items: center; border-radius: var(--radius-pill); border: 1px solid var(--line-2); padding: 1px 8px; font-size: var(--fs-micro); color: var(--ink-2); }
+/* 算力徽章（本地免费 / AI 推理；圆角用 --radius-btn 避免长格式折行成过高椭圆药丸） */
+.ms-plx-chip { display: inline-flex; align-items: center; max-width: 100%; border-radius: var(--radius-btn); border: 1px solid var(--line-2); padding: 2px 8px; font-size: var(--fs-micro); line-height: 1.4; color: var(--ink-2); }
 .ms-plx-chip.is-ai { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 40%, transparent); background: color-mix(in srgb, var(--amber) 10%, transparent); }
 .ms-plx-chip.is-local { color: var(--jade); border-color: color-mix(in srgb, var(--jade) 40%, transparent); background: color-mix(in srgb, var(--jade) 10%, transparent); }
 .ms-plx-chip.is-quiet { color: var(--ink-3); }

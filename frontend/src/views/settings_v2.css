@@ -1,13 +1,23 @@
-/* Studio 2.0 Phase 1 · 设置控制台 2.0（Lane 2 / S3，正典 §4.2-4）。
-   前缀 .ms-set2-*；色板全走经典外壳 token（暗色主题随 html[data-theme] 自动跟随）。
-   关键列 white-space: nowrap —— 宽幅画布内 base_url / KB 相对路径零断词折行。 */
+/* Studio 2.0 Phase 1 + Phase 2 · 设置控制台 2.0（正典 §4.2-4）。
+   全部选择器严格落在 .ms-set2* 命名空间；色板全走经典外壳 token（暗色主题自动跟随）。
+   48px 单行 Command Header + 全视口独立滚动两栏 + <900px 窄屏横向标签降级。 */
 
-.ms-set2 { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: var(--space-lg); align-items: start; }
+.ms-set2 { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--paper-0); color: var(--ink-1); }
 .ms-set2-hidden { display: none !important; }
 
+/* 48px 单行 Command Header */
+.ms-set2-head { flex: none; min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--line-1); background: var(--paper-0); }
+.ms-set2-head-left { display: flex; align-items: baseline; gap: 10px; min-width: 0; overflow: hidden; }
+.ms-set2-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink-1); white-space: nowrap; }
+.ms-set2-sub { margin: 0; font-size: var(--fs-micro); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-set2-verify-btn { flex: none; height: 30px; padding: 0 10px; font-size: var(--fs-caption); white-space: nowrap; }
+
+/* 主体两栏独立滚动 */
+.ms-set2-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 208px minmax(0, 1fr); overflow: hidden; }
+
 /* 左栏：六分区导航（role=tablist 纵向） */
-.ms-set2-nav { position: sticky; top: var(--space-md); display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--line-1); padding-right: var(--space-sm); }
-.ms-set2-navbtn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 1px solid transparent; background: transparent; color: var(--ink-1); text-align: left; border-radius: var(--radius-btn); padding: 8px 10px; font-size: var(--fs-caption); font-weight: 500; line-height: 1.35; }
+.ms-set2-nav { display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--line-1); padding: 12px 10px; overflow-y: auto; overflow-x: hidden; background: var(--paper-0); }
+.ms-set2-navbtn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 1px solid transparent; background: transparent; color: var(--ink-1); text-align: left; border-radius: var(--radius-btn); padding: 8px 10px; font-size: var(--fs-caption); font-weight: 500; line-height: 1.35; cursor: pointer; }
 .ms-set2-navbtn:hover { background: var(--wash); }
 .ms-set2-navbtn[aria-selected="true"] { color: var(--vermilion); font-weight: 600; background: color-mix(in srgb, var(--vermilion) 8%, transparent); border-color: color-mix(in srgb, var(--vermilion) 28%, var(--line-1)); }
 .ms-set2-navbtn:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 1px; }
@@ -15,8 +25,9 @@
 .ms-set2-navbtn[aria-selected="true"] .ms-set2-nav-hint { color: color-mix(in srgb, var(--vermilion) 70%, var(--ink-2)); }
 
 /* 右栏：宽幅单栏画布（860px——比经典 .set-grid 双列更宽，长 URL 不折行） */
-.ms-set2-canvas { min-width: 0; }
-.ms-set2-panel { max-width: 860px; display: flex; flex-direction: column; gap: var(--space-md); }
+.ms-set2-canvas { min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 18px 24px 36px; }
+.ms-set2-panel { max-width: 860px; width: 100%; min-width: 0; display: flex; flex-direction: column; gap: var(--space-md); }
+.ms-set2-ai-body, .ms-set2-sec-body { min-width: 0; max-width: 100%; }
 
 .ms-set2-h { margin: var(--space-md) 0 var(--space-xs); font-size: var(--fs-h3); font-weight: 600; color: var(--ink-1); }
 .ms-set2-h:first-child { margin-top: 0; }
@@ -25,13 +36,18 @@
 .ms-set2-error { margin: var(--space-xs) 0; font-size: var(--fs-caption); color: var(--crimson); }
 .ms-set2-loading { margin: var(--space-md) 0; font-size: var(--fs-caption); color: var(--ink-2); }
 
-/* 表格：宽幅、零折行（nowrap 列 + 表格块级化后横滚，绝不把 URL 断成两行） */
+/* 表格：外层横向滚动容器 + 模型列截断，消除 1015px–1440px 视口右侧裁切 */
+.ms-set2-table-scroll { width: 100%; max-width: 100%; overflow-x: auto; margin: var(--space-xs) 0 var(--space-sm); }
+.ms-set2-table-scroll > .ms-set2-table { display: table; width: 100%; margin: 0; }
 .ms-set2-table { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); margin: var(--space-xs) 0 var(--space-sm); display: block; overflow-x: auto; }
-.ms-set2-table th, .ms-set2-table td { text-align: left; padding: 6px 10px; border-bottom: 1px solid color-mix(in srgb, var(--line-1) 70%, transparent); vertical-align: top; white-space: nowrap; }
+.ms-set2-table th, .ms-set2-table td { text-align: left; padding: 6px 10px; border-bottom: 1px solid color-mix(in srgb, var(--line-1) 70%, transparent); vertical-align: middle; white-space: nowrap; }
 .ms-set2-table th { color: var(--ink-2); font-weight: 600; border-bottom: 1px solid var(--line-1); }
 .ms-set2-table td.nowrap, .ms-set2-table th.nowrap { white-space: nowrap; }
 .ms-set2-url { font-family: var(--font-mono); font-size: var(--fs-micro); color: var(--ink-1); white-space: nowrap; }
-.ms-set2-desc { white-space: normal; min-width: 220px; color: var(--ink-2); }
+.ms-set2-model { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-set2-table td select { min-width: 120px; max-width: 180px; }
+.ms-set2-desc { white-space: normal; min-width: 160px; max-width: 260px; color: var(--ink-2); }
+.ms-set2-status { display: inline-flex; align-items: center; gap: 6px; }
 .ms-set2-to { color: var(--vermilion); font-weight: 600; }
 .ms-set2-kb td, .ms-set2-kb th { white-space: nowrap; }
 
@@ -44,7 +60,7 @@
 
 /* 分区 1：四 Tab 条（4 类 AI 能力） */
 .ms-set2-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line-1); margin-bottom: var(--space-sm); }
-.ms-set2-tab { border: none; background: transparent; padding: 8px 14px; margin-bottom: -1px; color: var(--ink-2); font-size: var(--fs-caption); font-weight: 500; border-bottom: 2px solid transparent; }
+.ms-set2-tab { border: none; background: transparent; padding: 8px 14px; margin-bottom: -1px; color: var(--ink-2); font-size: var(--fs-caption); font-weight: 500; border-bottom: 2px solid transparent; cursor: pointer; }
 .ms-set2-tab:hover { color: var(--ink-1); }
 .ms-set2-tab[aria-selected="true"] { color: var(--vermilion); font-weight: 600; border-bottom-color: var(--vermilion); }
 .ms-set2-tab:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 1px; }
@@ -53,9 +69,10 @@
 .ms-set2-adv { margin-top: var(--space-sm); border-top: 1px solid var(--line-1); padding-top: var(--space-sm); }
 .ms-set2-adv > summary { cursor: pointer; font-size: var(--fs-caption); font-weight: 600; color: var(--ink-2); }
 
-/* 用量条（复用外壳 .pbar/.pbar-* 样式，仅补容器间距） */
+/* 用量条（复用外壳 .pbar/.pbar-* 样式，加宽左侧任务名列避免 fiction_deconstruct_* 截断） */
 .ms-set2-usage { margin-top: var(--space-lg); border-top: 1px solid var(--line-1); padding-top: var(--space-sm); }
 .ms-set2-bars { display: flex; flex-direction: column; gap: 4px; margin: var(--space-xs) 0; }
+.ms-set2-bars .pbar { grid-template-columns: minmax(170px, 220px) 1fr auto; }
 
 /* 分区 2：宽幅双栏 Prompt 覆盖对比 */
 .ms-set2-compare { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: var(--space-md); align-items: start; }
@@ -74,9 +91,28 @@
 .ms-set2-themes { margin-bottom: var(--space-sm); }
 
 /* 弹窗：确认键是屏上唯一 `.btn-primary` 的执行点（底页主按钮被降级） */
-.ms-set2-mask { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.35); padding: var(--space-md); }
+.ms-set2-mask { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.48); padding: var(--space-md); }
 .ms-set2-modal { width: min(640px, 100%); max-height: 80vh; overflow-y: auto; background: var(--paper-1); color: var(--ink-1); border: 1px solid var(--line-1); border-radius: var(--radius-modal); box-shadow: var(--shadow-lg); padding: var(--space-md) var(--space-lg); }
 .ms-set2-modal-title { margin: 0 0 var(--space-sm); font-size: var(--fs-h3); font-weight: 600; }
 .ms-set2-modal-body { display: flex; flex-direction: column; gap: var(--space-xs); }
 .ms-set2-modal-body .input { width: 100%; margin-bottom: 6px; }
 .ms-set2-modal-acts { display: flex; justify-content: flex-end; gap: var(--space-sm); margin-top: var(--space-md); }
+
+/* 窄屏降级（< 900px 退出两栏独立滚动，左栏转为顶部横向可滚动标签栏） */
+@media (max-width: 900px) {
+  .ms-set2 { height: auto; overflow: visible; }
+  .ms-set2-head { flex-wrap: wrap; padding: 8px 12px; }
+  .ms-set2-body { grid-template-columns: minmax(0, 1fr); overflow: visible; }
+  .ms-set2-nav { flex-direction: row; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--line-1); padding: 8px 12px; gap: 6px; }
+  .ms-set2-navbtn { flex: none; padding: 6px 10px; white-space: nowrap; }
+  .ms-set2-nav-hint { display: none; }
+  .ms-set2-canvas { overflow: visible; padding: 14px 12px 28px; }
+}
+
+/* ENG-04：系统健康 / Doctor 折叠面板（#settings 顶部，展开即检） */
+.ms-set2-doctor { max-width: 860px; width: 100%; margin: 0 0 var(--space-md); border: 1px solid var(--line-1); border-radius: var(--radius-btn); background: var(--paper-1); }
+.ms-set2-doctor-summary { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; cursor: pointer; font-size: var(--fs-caption); font-weight: 600; color: var(--ink-1); }
+.ms-set2-doctor-hint { font-weight: 400; font-size: var(--fs-micro); color: var(--ink-2); }
+.ms-set2-doctor-body { padding: 2px 12px 12px; }
+.ms-set2-doctor-status { white-space: nowrap; }
+.ms-set2-doctor .ms-set2-table { margin: 0; }

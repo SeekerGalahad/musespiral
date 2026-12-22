@@ -12,6 +12,8 @@
  *     → 书文件转原始二进制 fetch 直传 /api/localbook/upload、文本+URL 落
  *     /api/capture/item、Token 从 IndexedDB kv 读、303 回 /m。
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DB_NAME,
@@ -376,5 +378,37 @@ describe('handleShare（Web Share Target 主入口）', () => {
     const db = await openOutbox(idb);
     await kvSet(db, 'capture_token', 'ms_cap_X');
     expect(await readToken(idb)).toBe('ms_cap_X');
+  });
+});
+
+describe('Phase 3B：/m DOM ID 对齐、双主题与参数键名', () => {
+  const studioDir = resolve(__dirname, '../../../../musespiral/studio');
+  const html = readFileSync(resolve(studioDir, 'mobile.html'), 'utf-8');
+  const css = readFileSync(resolve(studioDir, 'assets/mobile.css'), 'utf-8');
+  const js = readFileSync(resolve(studioDir, 'assets/mobile.js'), 'utf-8');
+
+  it('m-auto-decon ID 与 autoDeconstruct 参数键名全链路一致', () => {
+    expect(html).toContain('id="m-auto-decon"');
+    expect(js).toContain("$('m-auto-decon')");
+    expect(js).not.toContain("$('m-auto-deconstruct')");
+    expect(js).toContain('autoDeconstruct');
+    expect(uploadUrl('test.txt', { autoBundle: true, autoDeconstruct: true })).toContain('auto_deconstruct=1');
+  });
+
+  it('暖纸浅/深双主题变量与 theme-color 媒体查询齐备', () => {
+    expect(html).toContain('content="#FAF7F2" media="(prefers-color-scheme: light)"');
+    expect(html).toContain('content="#171513" media="(prefers-color-scheme: dark)"');
+    expect(css).toContain('--m-bg: #FAF7F2');
+    expect(css).toContain('--m-acc: #C84B31');
+    expect(css).toContain('@media (prefers-color-scheme: dark)');
+    expect(css).toContain('--m-bg: #171513');
+    expect(css).toContain('--m-acc: #E06346');
+  });
+
+  it('灵感快捕内联反馈节点与状态文案齐备', () => {
+    expect(html).toContain('id="m-capture-msg"');
+    expect(js).toContain("setCaptureMsg('已存 · 刚入库', true)");
+    expect(css).toContain('.m-capture-ok');
+    expect(css).toContain('.m-outbox-retry');
   });
 });

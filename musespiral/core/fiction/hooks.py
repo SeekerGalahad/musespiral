@@ -146,6 +146,8 @@ class HookRecord:
     plot: str = ""
     events: tuple[HookEvent, ...] = ()
     exempt: tuple[Mapping[str, str], ...] = ()  # [{key, reason}]；键不含措辞与章号
+    origin: str = ""  # 可选溯源标记（如 story_bible；空时不落盘）
+    source_uri: str = ""  # 可选幂等来源 URI（如 bible://<hash>/hook_ledger/<id>）
 
     def to_dict(self) -> dict[str, Any]:
         row: dict[str, Any] = {
@@ -163,7 +165,7 @@ class HookRecord:
             }
         if self.target_chapter_index is not None:
             row["target_chapter_index"] = self.target_chapter_index
-        for key in ("trigger", "implications", "plot"):
+        for key in ("trigger", "implications", "plot", "origin", "source_uri"):
             value = getattr(self, key)
             if value:
                 row[key] = value
@@ -270,6 +272,8 @@ def hook_from_data(data: Mapping[str, Any]) -> HookRecord:
         plot=str(data.get("plot") or ""),
         events=tuple(events),
         exempt=tuple(exempt),
+        origin=str(data.get("origin") or ""),
+        source_uri=str(data.get("source_uri") or ""),
     )
 
 

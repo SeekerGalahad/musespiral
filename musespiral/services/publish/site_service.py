@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ...core.content.parser import parse_article
+from ...core.content.interactive_essay import assert_zero_external_assets, render_interactive_essay
+from ...core.content.parser import article_body_sha256, parse_article
 from ...core.site import (
     SiteEntry,
     external_resource_refs,
@@ -24,7 +25,9 @@ from ...core.site import (
     render_index,
     render_rss,
 )
+from ...infra.storage.filesystem import atomic_write_bytes
 from . import publish_log_service
+from .. import citation_service
 from ..discover_service import DEFAULT_ARTICLES_ROOT  # 跨域（discover 不在发布域）
 
 DEFAULT_SITE_TITLE = "musespiral 文章站"
@@ -175,4 +178,48 @@ def build(
     return result
 
 
-__all__ = ["BuildResult", "build", "DEFAULT_SITE_TITLE", "DEFAULT_SITE_DESCRIPTION"]
+def export_interactive_essay(
+    article_path: str | Path,
+    *,
+    out_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Phase 3A：将单篇文章及其已解析引证导出为离线自包含可交互长文 HTML。"""
+    src = Path(article_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"文章不存在: {src}")
+    parsed = parse_article(src)
+    resolved = citation_service.resolve_article_citations(src)
+    date = _meta_date(parsed.metadata)
+    rendered = render_interactive_essay(parsed, citations=resolved.get("citations"), date=date)
+    sha = article_body_sha256(parsed.raw_body)
+    html_out = rendered.html
+    meta_tag = f'<meta name="ms-source-sha256" content="{sha}">'
+    if "<head>" in html_out:
+        html_out = html_out.replace("<head>", f"<head>\n{meta_tag}", 1)
+    else:
+        html_out = f"{meta_tag}\n{html_out}"
+    refs = assert_zero_external_assets(html_out)
+    if refs:
+        raise RuntimeError(f"零外链断言失败（interactive_essay）：发现外部资源 {refs}")
+    dest = Path(out_path) if out_path is not None else src.with_suffix(".essay.html")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    raw = html_out.encode("utf-8")
+    atomic_write_bytes(dest, raw)
+    return {
+        "ok": True,
+        "output": str(dest),
+        "title": rendered.title,
+        "citations": rendered.citations_count,
+        "details_blocks": rendered.details_count,
+        "toc_items": rendered.toc_count,
+        "bytes": len(raw),
+    }
+
+
+__all__ = [
+    "BuildResult",
+    "build",
+    "export_interactive_essay",
+    "DEFAULT_SITE_TITLE",
+    "DEFAULT_SITE_DESCRIPTION",
+]

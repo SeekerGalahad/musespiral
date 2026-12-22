@@ -20,10 +20,14 @@ import {
   type Extension,
 } from '@codemirror/state';
 import {
+  Decoration,
   EditorView,
+  MatchDecorator,
+  ViewPlugin,
   highlightActiveLine,
   keymap,
   lineNumbers,
+  type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view';
 
@@ -100,6 +104,33 @@ export function applyExternalChange(
 /**
  * 构建带标准扩展的 CM6 EditorState（抽离为纯工厂，便于切换文章时重建隔离撤销栈与单测）。
  */
+const fenceCommentDecorator = new MatchDecorator({
+  regexp: /<!--\s*\/?ms:[^>]*-->/g,
+  decoration: Decoration.mark({ class: 'ms-cm-fence-comment' }),
+});
+
+const fenceCommentPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = fenceCommentDecorator.createDeco(view);
+    }
+    update(update: ViewUpdate): void {
+      this.decorations = fenceCommentDecorator.updateDeco(update, this.decorations);
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
+const fenceCommentTheme = EditorView.baseTheme({
+  '.ms-cm-fence-comment': {
+    opacity: '0.52',
+    fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+    fontSize: '0.86em',
+    letterSpacing: '0.01em',
+  },
+});
+
 export function createCm6State(
   doc: string,
   opts: Omit<Cm6ShellOptions, 'parent' | 'doc'> = {},
@@ -112,6 +143,8 @@ export function createCm6State(
     history(),
     markdown(),
     search(),
+    fenceCommentPlugin,
+    fenceCommentTheme,
     createAnnotationsExtension({ onSelectAnnotation: opts.onSelectAnnotation }),
     createHunkDiffExtension(opts.hunkCallbacks),
     createSlashMenuExtension(opts.onSlashAction),

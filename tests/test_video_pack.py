@@ -320,23 +320,24 @@ def _run_md_node(frag: str) -> dict:
     if not node:
         pytest.skip("node 不可用——JS 行为断言需真实执行（结构锚仍随全量跑）")
     src = _UI_JS.read_text(encoding="utf-8")
-    # 段 = safeSrc…mdToHtml（BANCHOR/MVID_* 常量与两渲染函数同处，紧邻 toast 前）
-    # + mdBlocks（article 视图块内，与 mdToHtml 同分割规则——滚动同步的块数对齐）
+    # mdToHtml 仍在 ui.js（BANCHOR/MVID_* 常量同处，紧邻 toast 前）；mdBlocks 已迁 TS
+    # （ENG-03 Slice 3：frontend/src/views/article/pure.ts）——node ≥23 直接 import TS。
     start = src.index("function safeSrc(u,dir,img){")
     end = src.index("function toast(message,kind,action){")
-    bstart = src.index("function mdBlocks(md){")
-    bend = src.index("function syncPreview(){")
-    pure = src[start:end] + "\n" + src[bstart:bend]
+    pure = src[start:end]
+    pure_ts = (Path(__file__).resolve().parent.parent / "frontend" / "src" / "views"
+               / "article" / "pure.ts")
+    assert pure_ts.is_file(), f"缺少 article pure.ts: {pure_ts}"
     script = (
-        "'use strict';\n"
+        "import { mdBlocks as __tsMdBlocks } from " + _json.dumps(pure_ts.as_uri()) + ";\n"
         "function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,function(c){"
         "return{'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\n"
         + pure
-        + "\nmodule.exports={mdToHtml:mdToHtml,mdBlocks:mdBlocks,vidAttr:vidAttr,vidSrc:vidSrc};\n"
+        + "\nfunction mdBlocks(md){ return __tsMdBlocks(md, BANCHOR, MVID_OPEN); }\n"
         + frag
     )
     with tempfile.TemporaryDirectory() as td:
-        path = Path(td) / "md_check.cjs"
+        path = Path(td) / "md_check.mjs"
         path.write_text(script, encoding="utf-8")
         proc = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, f"node 断言失败:\n{proc.stdout}\n{proc.stderr}"

@@ -372,9 +372,9 @@ export async function mountBookDerive(opts: DeriveMountOpts): Promise<BookDerive
       });
       const { sec: abSec, body: abBody } = section('有声书', [speakersBtn, renderAbBtn]);
       if (!(ab.cast || []).length) {
-        abBody.appendChild(el('p', { className: 'bk-der-note' }, '未设音色：先给每个角色选音色（沿用 edge-tts 中文 14 个白名单）。'));
+        abBody.appendChild(el('p', { className: 'bk-der-note' }, '已为叙述者与脚本角色预填默认音色，可直接调整后点击「保存音色表」。'));
       }
-      renderCastTable(abBody, { cast: (ab.cast || []) as CastRowView[] }, { onSave: (cast) => void doSaveCast(cast) });
+      renderCastTable(abBody, { cast: (ab.cast || []) as CastRowView[], script: (ab.script || []) as ScriptRowView[] }, { onSave: (cast) => void doSaveCast(cast) });
       renderProgress(abBody, {
         progress: ab.progress,
         output: ab.output,
@@ -483,18 +483,25 @@ export async function mountBookDerive(opts: DeriveMountOpts): Promise<BookDerive
       });
       if (destroyed) return;
       const missing = missingAssetLines(plan);
-      const overHard = Number(plan.calls) > MAX_CALLS_HARD;
+      const calls = Number(plan.calls) || 0;
+      const overHard = calls > MAX_CALLS_HARD;
+      const noReady = calls === 0 && missing.length > 0;
       let maxInput: HTMLInputElement | null = null;
       openConfirmDialog(dialog, {
         title: '生成关键帧：先看计划',
         lines: [
           planHeadline(plan),
           missing.length ? `缺参考图的镜头（先不出）：${missing.join('；')}` : '参考图齐备：所有镜头都有可用参考图',
+          noReady ? '操作引导：请先切到「设定」页签，选中对应地点/角色卡点「生成场景母图」或「生成立绘」，绑定参考图后再生成关键帧。' : '',
           overHard ? `计划调用数 ${plan.calls} > 硬上限 ${MAX_CALLS_HARD}` : '',
         ],
         note: '还没有发任何请求，确认后才会出图。缺参考图的镜「先不出」。',
-        confirmLabel: `确认，生成 ${Number(plan.calls) || 0} 次`,
-        blocked: overHard ? `计划调用数超过硬上限 ${MAX_CALLS_HARD}，先拆镜再生成` : undefined,
+        confirmLabel: noReady ? '缺少参考图（0 次可生成）' : `确认，生成 ${calls} 次`,
+        blocked: overHard
+          ? `计划调用数超过硬上限 ${MAX_CALLS_HARD}，先拆镜再生成`
+          : noReady
+            ? '所有镜头均缺少参考图，请先在「设定」页签生成场景母图或角色立绘'
+            : undefined,
         extra: (dlg) => {
           const row = el('div', { className: 'bk-der-acts' });
           row.appendChild(el('label', {}, '调用上限'));

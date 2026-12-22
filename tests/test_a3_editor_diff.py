@@ -212,7 +212,8 @@ node = shutil.which("node")
 
 @pytest.mark.skipif(node is None, reason="node 不可用")
 def test_node_check_js_files() -> None:
-    for rel in ("assets/article-diff-core.js", "assets/views/article-apply.js", "assets/views/article.js"):
+    # ENG-03 Slice 3：assets/views/article.js 已迁 TS（frontend/src/views/article/，tsc/vite 门覆盖）
+    for rel in ("assets/article-diff-core.js", "assets/views/article-apply.js"):
         r = subprocess.run([node, "--check", str(STUDIO / rel)], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
 

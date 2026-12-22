@@ -24,6 +24,7 @@ env/
 .coverage
 htmlcov/
 .tox/
+tmp/
 
 # 发布产物（本地生成，不入库）
 *.pack/

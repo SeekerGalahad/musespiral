@@ -92,6 +92,8 @@ export function mountPipelinePreflight(
   let payload: PreflightPayload | null = null;
   let bound = materialIds.filter(Boolean);
   let detailOpen = readDetailOpen(storage);
+  let engOpen = detailOpen;
+  let userToggledEng = false;
   let disposed = false;
   let rendering = false;
 
@@ -126,6 +128,8 @@ export function mountPipelinePreflight(
       {
         onToggleDetail: (): void => {
           detailOpen = !detailOpen;
+          engOpen = detailOpen;
+          userToggledEng = true;
           storeDetailOpen(detailOpen, storage);
           renderCard();
           applyNodes(true);
@@ -148,15 +152,17 @@ export function mountPipelinePreflight(
     if (rendering) return; // 自家重绘触发的观察器回调，不再递归
     rendering = true;
     try {
-      renderNodeCards(doc, flow, payload, detailOpen, toggleDetail, statusOf);
+      renderNodeCards(doc, flow, payload, engOpen, toggleEng, statusOf);
     } finally {
       rendering = false;
     }
   };
 
-  const toggleDetail = (): void => {
-    detailOpen = !detailOpen;
-    storeDetailOpen(detailOpen, storage);
+  const toggleEng = (): void => {
+    engOpen = !engOpen;
+    detailOpen = engOpen;
+    userToggledEng = true;
+    storeDetailOpen(engOpen, storage);
     renderCard();
     applyNodes(true);
   };
@@ -176,6 +182,10 @@ export function mountPipelinePreflight(
       .then((raw) => {
         if (disposed || myTicket !== ticket) return; // 过期响应丢弃（§三 Q2 守卫）
         payload = (raw ?? {}) as PreflightPayload;
+        if (!userToggledEng) {
+          // 不可运行态默认展开下方工程/节点详情区，方便用户直接查看配置与选择文件
+          engOpen = payload.can_run === false ? true : detailOpen;
+        }
         renderCard();
         syncVisibility();
         syncRunBtn();

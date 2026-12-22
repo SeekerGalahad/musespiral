@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "musespiral Studio local API",
-  "version": "0.12.0",
+  "version": "1.4.0",
   "description": "本地回环 API（127.0.0.1:8766）。全部 POST 动作需 confirm:true。本规格由 scripts/gen_openapi.py 从路由自省清单生成。"
  },
  "servers": [
@@ -568,6 +568,35 @@
   "/api/action/pipeline": {
    "post": {
     "summary": "POST /api/action/pipeline（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/action/podcast_render": {
+   "post": {
+    "summary": "POST /api/action/podcast_render（动作接口，必须带 confirm:true）",
     "requestBody": {
      "required": true,
      "content": {
@@ -1203,6 +1232,16 @@
     }
    }
   },
+  "/api/ai/usage/summary": {
+   "get": {
+    "summary": "GET /api/ai/usage/summary",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
   "/api/annotations": {
    "get": {
     "summary": "GET /api/annotations",
@@ -1431,6 +1470,35 @@
       }
      }
     ]
+   }
+  },
+  "/api/article/import_local": {
+   "post": {
+    "summary": "POST /api/article/import_local（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
    }
   },
   "/api/article/pack": {
@@ -3066,6 +3134,43 @@
     }
    }
   },
+  "/api/brand_kits": {
+   "get": {
+    "summary": "GET /api/brand_kits",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   },
+   "post": {
+    "summary": "POST /api/brand_kits（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/capture/config": {
    "get": {
     "summary": "GET /api/capture/config",
@@ -3594,6 +3699,185 @@
     }
    }
   },
+  "/api/deconstruct/bible": {
+   "get": {
+    "summary": "GET /api/deconstruct/bible",
+    "responses": {
+     "200": {
+      "description": "设定集读面：section=list|overview|resolution|card|matrix|adopt_diff|book_preview（纯读零 LLM）"
+     }
+    },
+    "parameters": [
+     {
+      "name": "book_hash",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "section",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "sub_type",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "item_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lens",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "slug",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "mode",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "items",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/deconstruct/bible/adopt": {
+   "post": {
+    "summary": "POST /api/deconstruct/bible/adopt（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm",
+         "book_hash"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         },
+         "book_hash": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "adopted / collection_id / material_ids"
+     }
+    }
+   }
+  },
+  "/api/deconstruct/bible/import-book": {
+   "post": {
+    "summary": "POST /api/deconstruct/bible/import-book（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm",
+         "book_hash",
+         "slug"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         },
+         "book_hash": {
+          "type": "string"
+         },
+         "slug": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "codex / hooks 导入统计与 jump_hash"
+     }
+    }
+   }
+  },
+  "/api/deconstruct/bible/resolve": {
+   "post": {
+    "summary": "POST /api/deconstruct/bible/resolve（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm",
+         "book_hash"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         },
+         "book_hash": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "已保存（saved.backup）与/或续跑 job_id"
+     }
+    }
+   }
+  },
   "/api/deconstruct/discard": {
    "post": {
     "summary": "POST /api/deconstruct/discard（动作接口，必须带 confirm:true）",
@@ -3864,9 +4148,164 @@
     }
    }
   },
+  "/api/feedback/constraints": {
+   "get": {
+    "summary": "GET /api/feedback/constraints",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/feedback/constraints/delete": {
+   "post": {
+    "summary": "POST /api/feedback/constraints/delete（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/feedback/constraints/update": {
+   "post": {
+    "summary": "POST /api/feedback/constraints/update（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/feedback/distill_actions": {
+   "post": {
+    "summary": "POST /api/feedback/distill_actions（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/feedback/import": {
    "post": {
     "summary": "POST /api/feedback/import（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/feedback/promote_constraints": {
+   "post": {
+    "summary": "POST /api/feedback/promote_constraints（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/feedback/promote_topics": {
+   "post": {
+    "summary": "POST /api/feedback/promote_topics（动作接口，必须带 confirm:true）",
     "requestBody": {
      "required": true,
      "content": {
@@ -4430,6 +4869,16 @@
     "responses": {
      "200": {
       "description": "job_id（预加工批次）"
+     }
+    }
+   }
+  },
+  "/api/materials/facets": {
+   "get": {
+    "summary": "GET /api/materials/facets",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
      }
     }
    }
@@ -5248,6 +5697,16 @@
     }
    }
   },
+  "/api/podcast/status": {
+   "get": {
+    "summary": "GET /api/podcast/status",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
   "/api/prompt": {
    "get": {
     "summary": "GET /api/prompt",
@@ -5304,6 +5763,84 @@
       }
      }
     ]
+   }
+  },
+  "/api/radar/dates": {
+   "get": {
+    "summary": "GET /api/radar/dates",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/radar/draft": {
+   "post": {
+    "summary": "POST /api/radar/draft（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/radar/import": {
+   "post": {
+    "summary": "POST /api/radar/import（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/radar/preview": {
+   "get": {
+    "summary": "GET /api/radar/preview",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
    }
   },
   "/api/settings": {
@@ -5448,6 +5985,35 @@
     }
    }
   },
+  "/api/sources/favvault/push": {
+   "post": {
+    "summary": "POST /api/sources/favvault/push（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/sources/internal/refresh": {
    "post": {
     "summary": "POST /api/sources/internal/refresh（动作接口，必须带 confirm:true）",
@@ -5549,6 +6115,113 @@
     }
    }
   },
+  "/api/studio/home": {
+   "get": {
+    "summary": "GET /api/studio/home",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/style-dna": {
+   "get": {
+    "summary": "GET /api/style-dna",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/style-dna/bind": {
+   "post": {
+    "summary": "POST /api/style-dna/bind（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/style-dna/delete": {
+   "post": {
+    "summary": "POST /api/style-dna/delete（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/style-dna/save": {
+   "post": {
+    "summary": "POST /api/style-dna/save（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
   "/api/topic_radar": {
    "get": {
     "summary": "GET /api/topic_radar",
@@ -5634,6 +6307,45 @@
     "responses": {
      "200": {
       "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/video/storyboard": {
+   "get": {
+    "summary": "GET /api/video/storyboard",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
+     }
+    }
+   }
+  },
+  "/api/video/storyboard/override": {
+   "post": {
+    "summary": "POST /api/video/storyboard/override（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
      }
     }
    }

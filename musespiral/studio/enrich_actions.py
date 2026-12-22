@@ -13,12 +13,33 @@ from .security import _HttpError, _StudioContext, _require_confirm
 __all__ = ["ROUTES", "enrich_batch_payload", "materials_enrich_payload"]
 
 
+def _read_recent_enrichments(limit: int = enrich_service.DEFAULT_BATCH_LIMIT) -> dict[str, dict[str, Any]]:
+    """无 ?ids= 时返回最近 limit 条已预加工摘要（按 enriched_at 倒序，纯读，OPT-10）。"""
+    folder = enrich_service.enrich_sidecar_path("_").parent
+    if not folder.is_dir():
+        return {}
+    rows: list[tuple[str, float, str, dict[str, Any]]] = []
+    for path in folder.glob("*.json"):
+        mid = path.stem
+        item = enrich_service.read_enrichment(mid)
+        if item is None:
+            continue
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        rows.append((str(item.get("enriched_at") or ""), mtime, mid, item))
+    rows.sort(key=lambda r: (r[0], r[1], r[2]), reverse=True)
+    return {mid: item for _, _, mid, item in rows[:limit]}
+
+
 def enrich_batch_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    """GET /api/materials/enrich?ids=id1,id2 → {ok, items:{id: sidecar}}（纯读）。"""
+    """GET /api/materials/enrich?ids=id1,id2 → {ok, items:{id: sidecar}}（纯读；缺 ids 返最近 20 条）。"""
     del ctx  # 素材库真源在 MUSESPIRAL_HOME（config.home_dir()），不随 studio root
     raw = (query.get("ids") or [""])[0]
     ids = [x.strip() for x in raw.split(",") if x.strip()][:100]
-    return {"ok": True, "items": enrich_service.read_enrichments_batch(ids)}
+    items = enrich_service.read_enrichments_batch(ids) if ids else _read_recent_enrichments()
+    return {"ok": True, "items": items}
 
 
 def _validated_params(data: dict[str, Any]) -> dict[str, Any]:

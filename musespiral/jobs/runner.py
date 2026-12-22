@@ -26,6 +26,30 @@ from .store import JobStore, now_iso, sanitize_error
 
 _SUMMARY_MAX_STR = 512
 
+# OPT-06 双通道静态路由：纯本地 IO/CPU 快任务走 _fast_pool，慢 LLM 任务走 _ai_pool，
+# 消除拆书/编排等长 AI 任务对 plugin_pipeline / localbook_fetch 等快任务的队头阻塞。
+FAST_KINDS: frozenset[str] = frozenset({
+    "plugin_pipeline",
+    "localbook_fetch",
+    "pack",
+    "status",
+    "book_import",
+    "book_compile",
+    "backup_run",
+    "visual_export",
+    "xhs_deck_render",
+    "video_render",
+    "sync_stats",
+    "publish",
+    "fetch",
+    "ingest",
+    "clip",
+    "book_search",
+    "book_fetch",
+    "book_export_txt",
+    "tts_generate",
+})
+
 
 def _summarize_result(result: Any) -> Any:
     """为 SSE 事件构造轻量 result_summary（防止大文本撑爆帧流）。"""
@@ -82,14 +106,30 @@ class JobPaused(Exception):
 
 
 class JobRunner:
-    """任务执行器：ThreadPoolExecutor 驱动 fn(job_id) → done/failed。"""
+    """任务执行器：双线程池（_ai_pool 慢 LLM / _fast_pool 快本地）驱动 fn(job_id) → done/failed。"""
 
-    def __init__(self, max_workers: int = 2, store: JobStore | None = None) -> None:
+    def __init__(
+        self,
+        max_workers: int = 2,
+        store: JobStore | None = None,
+        *,
+        fast_workers: int | None = None,
+    ) -> None:
         self._store = store if store is not None else JobStore()
-        self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="musespiral-job")
+        self._ai_pool = ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="musespiral-ai-job"
+        )
+        self._fast_pool = ThreadPoolExecutor(
+            max_workers=fast_workers if fast_workers is not None else max_workers,
+            thread_name_prefix="musespiral-fast-job",
+        )
+        self._pool = self._ai_pool  # 向后兼容别名
         self._cancels: dict[str, threading.Event] = {}
         self._kinds: dict[str, str] = {}
         self._cancels_lock = threading.Lock()
+
+    def _pool_for(self, kind: str) -> ThreadPoolExecutor:
+        return self._fast_pool if kind in FAST_KINDS else self._ai_pool
 
     @property
     def store(self) -> JobStore:
@@ -120,7 +160,7 @@ class JobRunner:
         with self._cancels_lock:
             self._kinds[job_id] = kind
         self._emit("job.created", {"job_id": job_id, "kind": kind, "status": "queued"})
-        self._pool.submit(self._run, job_id, fn)
+        self._pool_for(kind).submit(self._run, job_id, fn)
         return job_id
 
     def startup(self) -> int:
@@ -152,8 +192,9 @@ class JobRunner:
         return recovered
 
     def shutdown(self, wait: bool = True) -> None:
-        """排空并关闭线程池（测试收尾用；进程退出时 atexit 也会 join）。"""
-        self._pool.shutdown(wait=wait)
+        """排空并关闭双线程池（测试收尾用；进程退出时 atexit 也会 join）。"""
+        self._ai_pool.shutdown(wait=wait)
+        self._fast_pool.shutdown(wait=wait)
 
     # ---- 进度与查询 ----
 
@@ -162,6 +203,34 @@ class JobRunner:
         self._emit(
             "job.phase",
             {"job_id": job_id, "kind": self._kind_of(job_id), "status": "running", "phase": phase},
+        )
+
+    def set_progress(
+        self,
+        job_id: str,
+        *,
+        done: int,
+        total: int,
+        stage: str = "",
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        """更新结构化进度（done/total/stage + 可选实耗元信息）并同步 phase，供前端实时展示。"""
+        progress: dict[str, Any] = {"done": int(done), "total": int(total), "stage": str(stage)}
+        if meta:
+            progress["meta"] = dict(meta)
+        fields: dict[str, Any] = {"progress": progress}
+        if stage:
+            fields["phase"] = stage
+        self._store.update(job_id, **fields)
+        self._emit(
+            "job.phase",
+            {
+                "job_id": job_id,
+                "kind": self._kind_of(job_id),
+                "status": "running",
+                "phase": stage,
+                "progress": progress,
+            },
         )
 
     def update_result(self, job_id: str, result: Any) -> None:
@@ -182,12 +251,12 @@ class JobRunner:
     def cancel(self, job_id: str) -> bool:
         """请求取消：置检查点旗标并在 running 行上标 phase；返回是否受理。
 
-        终态（done/failed，行缺失）→ False——不误报「已取消」。受理后旗标
-        恒在直到 worker 收尾（_run finally 清理）；闭包是否、何时响应取决于
-        其检查点密度（未设检查点的 kind 自然跑完，旗标无副作用）。
+        终态/暂停态（done/failed/cancelled/rate_limited，行缺失）→ False——不误报「已取消」，
+        也不在 self._cancels 泄漏字典项。受理后旗标恒在直到 worker 收尾（_run finally 清理）；
+        闭包是否、何时响应取决于其检查点密度（未设检查点的 kind 自然跑完，旗标无副作用）。
         """
         job = self._store.get(job_id)
-        if job is None or job.get("status") in ("done", "failed"):
+        if job is None or job.get("status") in ("done", "failed", "cancelled", "rate_limited"):
             return False
         with self._cancels_lock:
             self._cancels.setdefault(job_id, threading.Event()).set()
@@ -204,6 +273,11 @@ class JobRunner:
             },
         )
         return True
+
+    def cancel_event(self, job_id: str) -> threading.Event:
+        """返回与该 job 绑定的协作式取消 Event（cancel() 会直接 set 同一对象）。"""
+        with self._cancels_lock:
+            return self._cancels.setdefault(job_id, threading.Event())
 
     def is_cancelled(self, job_id: str) -> bool:
         """闭包检查点读：旗标是否已置（未知 job → False）。"""
@@ -226,6 +300,9 @@ class JobRunner:
         故任何一步的 update 失败都兜底再试一次 failed 落盘（_settle）。
         """
         try:
+            if self.is_cancelled(job_id):
+                self._settle(job_id, "cancelled", error="任务已取消")
+                return
             self._store.update(job_id, status="running", started=now_iso())
             self._emit(
                 "job.started",

@@ -54,14 +54,31 @@ interface Session {
 const session = (): Session | undefined =>
   (window as unknown as { __mdpubArtApply?: { _session?: Session } }).__mdpubArtApply?._session;
 
-/** 挂载右栏聚焦条 + Slop 仪表盘 + Per-Hunk 微调。幂等。 */
+/** 挂载右栏聚焦条 + Slop 仪表盘 + Per-Hunk 微调 + 暖纸全视口工作台收口。幂等。 */
 export function mountWorkbenchPanels(): WorkbenchPanelsHandle {
   const existing = q('#col-focus-bar');
   if (existing) return { refresh: async () => undefined, destroy: () => undefined };
+  const viewEl = q('#view-article');
+  const headEl = q('#view-article .detail-head');
+  const backLink = q('#back-link');
   const right = q('#wb-right');
   const tabs = q('#detail-tabs');
   const status = q('.ed-status');
   const cleanups: Array<() => void> = [];
+
+  // ⓪ 全视口暖纸工作台壳体 + 单行 48px Command Header 收口（保留原 DOM ID 与 href）
+  if (viewEl) {
+    viewEl.setAttribute('data-col-wb-v2', '1');
+    cleanups.push(() => viewEl.removeAttribute('data-col-wb-v2'));
+  }
+  if (headEl && backLink && backLink.parentElement !== headEl) {
+    const origParent = backLink.parentElement;
+    const origNext = backLink.nextSibling;
+    headEl.insertBefore(backLink, headEl.firstChild);
+    cleanups.push(() => {
+      if (origParent && origParent.isConnected) origParent.insertBefore(backLink, origNext);
+    });
+  }
   let slop: SlopReport | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let resurfaceHandle: { destroy: () => void } | null = null;
@@ -83,7 +100,7 @@ export function mountWorkbenchPanels(): WorkbenchPanelsHandle {
     bar.setAttribute('role', 'tablist');
     bar.innerHTML = FOCUS_GROUPS.map((g) =>
       `<button class="col-focus-pill" type="button" role="tab" data-col-focus="${g.id}" aria-selected="false">${escHtml(g.label)}<span class="badge queued" data-col-badge="${g.id}" hidden>0</span></button>`).join('')
-      + '<button class="col-focus-more" type="button" id="col-focus-more" title="展开/折叠全部原页签">全部页签 ▾</button>';
+      + '<button class="col-focus-more" type="button" id="col-focus-more" title="展开/折叠全部原页签">全部页签 ▸</button>';
     right.insertBefore(bar, right.firstChild);
     cleanups.push(() => bar.remove());
     // P1-1 写作期主动浮现：懒挂右栏（动态 import，零进首屏；destroy 时拆除）
@@ -135,7 +152,13 @@ export function mountWorkbenchPanels(): WorkbenchPanelsHandle {
   (status?.parentElement ?? right)?.appendChild(hits);
   cleanups.push(() => hits.remove());
 
+  const syncTitleTooltip = (): void => {
+    const titleEl = q('#detail-title');
+    if (titleEl && titleEl.textContent) titleEl.setAttribute('title', titleEl.textContent.trim());
+  };
+
   const paint = (): void => {
+    syncTitleTooltip();
     const active = groupForTab(String((window as unknown as { state?: { tab?: string } }).state?.tab ?? ''));
     q('#col-focus-bar')?.querySelectorAll<HTMLElement>('[data-col-focus]').forEach((el) => {
       const on = el.dataset.colFocus === active;
@@ -393,7 +416,8 @@ export function mountWorkbenchPanels(): WorkbenchPanelsHandle {
   cleanups.push(installEditorAiContextBridge(currentArticlePath));
   paint();
   void runSlop();
-  tabs?.setAttribute('data-col-collapsed', '0');
+  // 默认折叠旧 10-Tab（消除双层页签噪音），点击「全部页签 ▸」随时展开；DOM 100% 保留
+  tabs?.setAttribute('data-col-collapsed', '1');
 
   return {
     refresh: async () => { lastPath = currentArticlePath(); clearProv(); await runSlop(); },

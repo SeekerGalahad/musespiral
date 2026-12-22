@@ -17,6 +17,7 @@ Block types:
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -207,3 +208,8 @@ def parse_blocks(body: str) -> list[dict[str, Any]]:
 
 def get_metadata_field(article: ParsedArticle, key: str, default: Any = None) -> Any:
     return article.metadata.get(key, default)
+
+
+def article_body_sha256(body: str) -> str:
+    """文章正文（去首尾空白）16 位十六进制 SHA-256 指纹，用于多模态衍生品过期探测。"""
+    return hashlib.sha256((body or "").strip().encode("utf-8")).hexdigest()[:16]

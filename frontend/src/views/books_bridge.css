@@ -28,3 +28,24 @@
   color: var(--ink-1, #222);
   cursor: pointer;
 }
+
+/* UI-P1-6：隔离 material.css 的 .lb-bar（灯箱底栏 absolute 样式）对 #books 本地书架导入条的污染，
+   并确保导入条处于普通文档流且 z-index 低于阅读抽屉遮罩（60）且不压盖页脚。 */
+#bk-local .lb-bar {
+  position: static;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  z-index: 1;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  margin-bottom: 12px;
+  font-size: inherit;
+  line-height: inherit;
+  word-break: normal;
+}
+#bk-local .lb-path {
+  flex: 1 1 320px;
+  min-width: 220px;
+}

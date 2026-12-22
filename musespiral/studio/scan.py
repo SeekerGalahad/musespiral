@@ -51,7 +51,7 @@ _DERIVED_SUFFIXES: tuple[str, ...] = (".note.md", ".annotated.md", ".quality_fix
 #     studio/scan.py 与 services/plan_service.py 必须同步，services 不 import
 #     studio 故独立维护同一条目）
 _COMPOSE_DIR_SUFFIX = ".compose"
-_EXCLUDED_DIR_SUFFIXES: tuple[str, ...] = (".pack", _COMPOSE_DIR_SUFFIX, ".xhs_deck", ".video", ".book")
+_EXCLUDED_DIR_SUFFIXES: tuple[str, ...] = (".pack", _COMPOSE_DIR_SUFFIX, ".xhs_deck", ".video", ".podcast", ".book")
 # `_` 前缀的运行时目录一律不进文章队列（拆书 §3.1 推荐方案 (b)，2026-12-06）：
 # `_deconstruct/` 是拆书实验室的应用级工作区（<root>/_deconstruct/，不属于
 # 任何书），它是**前缀**命名而非后缀——目录后缀白名单套不上。`_` 开头本就是

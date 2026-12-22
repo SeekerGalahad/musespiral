@@ -27,6 +27,7 @@ from ..services import publish_log_service, publish_service
 from .actions import _runner
 from .annotations import _load_annotations, _read_article_text, _split_head_body
 from .assets import _rewrite_local_images, _rewrite_local_videos
+from .derivatives_scan import scan_derivatives
 from .scan import (
     _article_flags,
     _front_status,
@@ -124,6 +125,8 @@ def _articles_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[
                 # media.kind=video 或正文 :::video 块）/ 🖼 含图 N 张（前端发布
                 # 中心卡片徽章消费；parser 纯函数，见 article_media_info）
                 "media": article_media_info(article),
+                # Phase 5B (HR-02)：五载体多模态衍生品矩阵（essay/xhs/podcast/video/pack）
+                "derivatives": scan_derivatives(ctx.root, path, body=article.raw_body),
             }
         )
     articles.sort(key=lambda item: (item["date"], item["path"]), reverse=True)
@@ -354,368 +357,23 @@ def _discover_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[
     return {"candidates": [_kb_rel(dict(c)) for c in candidates]}
 
 
-# ── 第二十期 F56：素材视图查询面（发现页收编后端，M2；UI 归 M3）───────
-
-
-def _query_bool(query: dict[str, list[str]], key: str) -> bool | None:
-    """布尔 query 参数：true/false（大小写不敏感），缺省 None=不过滤。"""
-    raw = _query_str(query, key)
-    if raw is None:
-        return None
-    if raw.lower() == "true":
-        return True
-    if raw.lower() == "false":
-        return False
-    raise _HttpError(400, f"{key} 必须是 true/false: {raw}")
-
-
-def _materials_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    """GET /api/materials：素材查询 + 评分现算 + drafted 推导（F56 数据面）。
-
-    过滤参数：starred/read/enabled（true/false）、type、source、limit
-    （整数钳制 [1,500]）、sort=recent|score（闭环收口 C1 §3.2：默认 recent
-    新者在前；score 为旧语义；枚举外 400）。articles_root=ctx.root（Studio
-    工作目录即文章根，与骨架生成同约定）；kb_root/词典由服务层按登记根自取。
-    /api/discover 在收编过渡期保持原形状原口径（零变更，向后兼容）。
-    """
-    from ..services import materials_service  # 函数体内导入（导入期解耦）
-    from ..services.materials import search as _search  # sort 枚举的单一事实源（不在此复写字面量）
-
-    kwargs: dict[str, Any] = {
-        "articles_root": ctx.root,
-        "starred": _query_bool(query, "starred"),
-        "read": _query_bool(query, "read"),
-        "enabled": _query_bool(query, "enabled"),
-        "mtype": _query_str(query, "type"),
-        # N-2（2026-11-21）：spark chip 读 sub_type（payload.meta.sub_type
-        # 判别，非 type——「类型枚举不动」裁决的读侧面）
-        "sub_type": _query_str(query, "sub_type"),
-        "source_id": _query_str(query, "source"),
-        # 第二十一期正交扩展（F62/F63/F64）：tag/q/collection 全参数 AND，
-        # 先过滤后搜索谓词；q 无专属错误（任何字符串合法，空串=不过滤）
-        "tag": _query_str(query, "tag"),
-        "q": _query_str(query, "q"),
-        "collection": _query_str(query, "collection"),
-    }
-    # N-4（2026-11-21）：confidence=low 低置信筛选（枚举外 400——与 query
-    # 服务层校验同语义双门；缺省 None=不过滤）
-    conf = _query_str(query, "confidence")
-    if conf is not None and conf != "low":
-        raise _HttpError(400, f"confidence 只支持 'low' 筛选: {conf}")
-    kwargs["confidence"] = conf
-    # 闭环收口 C1 §3.2：sort=recent|score（缺省不传 → 服务层默认 recent；
-    # 枚举外 400，与 confidence 同语义双门）
-    sort = _query_str(query, "sort")
-    if sort is not None:
-        if sort not in _search.SORT_MODES:
-            raise _HttpError(400, f"sort 只支持 {'/'.join(_search.SORT_MODES)}: {sort}")
-        kwargs["sort"] = sort
-    limit_raw = _query_str(query, "limit")
-    if limit_raw is not None:
-        try:
-            kwargs["limit"] = max(1, min(int(limit_raw), 500))
-        except ValueError:
-            raise _HttpError(400, f"limit 必须是整数: {limit_raw}") from None
-    try:
-        return materials_service.query_scored(**kwargs)
-    except Exception as exc:  # 服务层可读错误 → ok:false（不 500）
-        return _error_payload(exc, ctx.root)
-
-
-# ── ARCH-5 语义搜索读面（正典 §ARCH-5 + FEAT-1 后端；UI 归 FEAT-1）─────
-
-
-def _material_search_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    """GET /api/materials/search?q=&mode=keyword|semantic|hybrid&limit=。
-
-    - mode 缺省 hybrid（三路合并，语义缺位自动降级为关键词+标签——
-      search_service 的降级承诺）；
-    - semantic 显式要语义：embedding 缺位是**环境态不是请求错误**——
-      200 ok:false 带安装引导（from-article 的 AI 降级面先例），不 5xx；
-    - q 必填（400）；limit 整数钳制 [1,100]（materials 面同款纪律）；
-    - exclude_ids 可选（逗号分隔素材 id，去空截 200 个——P1-1 写作期
-      主动浮现排除已绑定素材；三 mode 统一透传）；
-    - 响应附 semantic_ready（语义路是否就绪）供前端亮降级灯；
-    - 条目为裁剪面（不含 payload 正文——详情走 /api/materials/detail）。
-    """
-    q = _query_str(query, "q")
-    if q is None:
-        raise _HttpError(400, "缺少必填参数 q")
-    mode = _query_str(query, "mode") or "hybrid"
-    if mode not in ("keyword", "semantic", "hybrid"):
-        raise _HttpError(400, f"mode 必须是 keyword/semantic/hybrid: {mode}")
-    limit = 10
-    raw_limit = _query_str(query, "limit")
-    if raw_limit is not None:
-        try:
-            limit = max(1, min(int(raw_limit), 100))
-        except ValueError:
-            raise _HttpError(400, f"limit 必须是整数: {raw_limit}") from None
-    raw_exclude = _query_str(query, "exclude_ids")
-    exclude_ids: list[str] | None = None
-    if raw_exclude is not None:
-        exclude_ids = [p for p in (s.strip() for s in raw_exclude.split(",")) if p][:200] or None
-    from ..infra.embedding import EmbeddingError
-    from ..services import search_service  # 函数体内导入（导入期解耦）
-
-    try:
-        if mode == "keyword":
-            items = search_service.keyword_search(q, limit=limit, exclude_ids=exclude_ids)
-        elif mode == "semantic":
-            items = search_service.semantic_search(q, limit=limit, exclude_ids=exclude_ids)
-        else:
-            items = search_service.hybrid_search(q, limit=limit, exclude_ids=exclude_ids)
-    except EmbeddingError as exc:  # 环境态降级面（可读安装引导）
-        return {
-            "ok": False,
-            "error": str(exc),
-            "mode": mode,
-            "semantic_ready": False,
-            "items": [],
-            "total": 0,
-        }
-    except ValueError as exc:
-        raise _HttpError(400, str(exc)) from None
-    # 语义就绪诊断（2026-11-24 W5-F3）：不只给布尔，给「为什么未就绪+怎么启用」
-    # ——实测发现 semantic_ready=false 无任何指引，用户无从知道差 Ollama 还是差模型。
-    diag = None
-    if not search_service.semantic_ready():
-        from ..infra.embedding import embed_diagnose
-
-        diag = embed_diagnose(timeout=3)
-    return {
-        "ok": True,
-        "mode": mode,
-        "semantic_ready": search_service.semantic_ready(),
-        **({"semantic_hint": diag} if diag else {}),
-        "items": items,
-        "total": len(items),
-    }
-
-
-def _material_detail_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    """GET /api/materials/detail?id=…：素材详情（血统引用就地状态）+ 删除连坐预览。
-
-    M3 素材视图删除两步 confirm 的声明数据面：cascade 为引用该素材的
-    derived 清单（不级联删除，删除后引用处显「素材已删」徽章——正典
-    §1.2 连坐语义）。不存在/已删 → 404（可读错误，不静默空载荷）。
-    """
-    from ..services import materials_service  # 函数体内导入（导入期解耦）
-
-    mid = _query_str(query, "id")
-    if mid is None:
-        raise _HttpError(400, "缺少必填参数 id")
-    detail = materials_service.get_detail(mid)
-    if detail is None:
-        raise _HttpError(404, f"素材不存在或已删: {mid}")
-    try:
-        cascade = materials_service.cascade_preview(mid)
-    except ValueError as exc:
-        raise _HttpError(404, str(exc)) from None
-    # FEAT-1 ②：语义相关 top-5（详情侧栏「语义相关」区）——纯增强面，
-    # related 内部全吞 embedding 缺位/空索引异常，永不因推荐失败让详情 500。
-    from ..services import search_service  # 函数体内导入（导入期解耦）
-
-    related = search_service.related(mid, limit=5)
-    # P2-1（素材架构 P2 详细设计 §1.5.1）：文内高亮标量计数——O(1) 读单素材
-    # sidecar（`materials/highlights/<mid>.json`），零正文膨胀；读面异常退 0
-    # 不 500（高亮是增强面，绝不阻断素材详情）。
-    from ..services.materials import highlights_service  # 函数体内导入（导入期解耦）
-
-    try:
-        highlights_count = highlights_service.count_highlights(mid)
-    except Exception:
-        highlights_count = 0
-    return {
-        "ok": True, "material": detail, "cascade": cascade, "related": related,
-        "highlights_count": highlights_count,
-    }
-
-
-# 素材渲染截断门（查看器批：>3 万字先截断渲染，前端「加载全部」再 full=1）
-RENDER_CAP = 30_000
-
-
-def _materials_render_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    """GET /api/materials/render?id=&full?：素材正文 md→HTML（沙箱渲染数据面）。
-
-    素材查看器批（2026-11-26）：text/crawled 素材的 payload.text（或本地书
-    章节现取全文）经 core.content.Renderer 渲染为完整 HTML——前端以 iframe
-    sandbox srcdoc 注入（不可信内容零脚本执行）。大小门控：>RENDER_CAP 字
-    缺省渲染截断段（chars 回真实总数），full=1 整段渲染（前端「加载全部」
-    确认后）。无正文的素材（image/video/link）404 可读错误。
-    """
-    from ..services import materials_service
-
-    mid = _query_str(query, "id")
-    if mid is None:
-        raise _HttpError(400, "缺少必填参数 id")
-    full = _query_str(query, "full") == "1"
-    material = materials_service.get_material(mid)
-    if material is None:
-        raise _HttpError(404, f"素材不存在或已删: {mid}")
-    p = material.get("payload") or {}
-    text = str(p.get("text") or "")
-    uri = str((material.get("origin") or {}).get("uri") or "")
-    if not text and p.get("local_path"):
-        # kb 类引用素材（正文不入 payload——local_path 相对知识库根）：现读
-        # 文件（读取失败不回退——404 语义统一走下方无正文分支）
-        from .. import config as _cfg
-
-        kroot = _cfg.knowledge_root()
-        if kroot:
-            _f = Path(kroot) / str(p["local_path"])
-            if _f.is_file():
-                text = _f.read_text(encoding="utf-8", errors="replace")
-    if not text and uri.startswith("localbook:"):
-        # 本地书素材：正文不入库（§五红线）——现取章节全文（文件被移走时
-        # 回退 excerpt，两者皆空 404 同款可读语义）
-        try:
-            from ..services import localbook_service
-
-            bid, _, n = uri[len("localbook:"):].partition("#")
-            text = str(localbook_service.book_chapter(bid, int(n or 1)).get("content") or "")
-        except Exception:
-            text = str(p.get("excerpt") or "")
-    if not text:
-        raise _HttpError(404, f"该素材无可渲染正文（{material.get('type')} 类型或正文为空）")
-    chars = len(text)
-    truncated = not full and chars > RENDER_CAP
-    if truncated:
-        text = text[:RENDER_CAP]
-    from ..core.content.parser import ParsedArticle, parse_blocks
-    from ..core.content.renderer import Renderer
-
-    title = str((material.get("origin") or {}).get("title") or material.get("title") or "")
-    _, body = _split_head_body(text)
-    article = ParsedArticle(metadata={"title": title}, blocks=parse_blocks(body), raw_body=body)
-    html = Renderer().render(article)
-    return {
-        "ok": True,
-        "html": html,
-        "chars": chars,
-        "rendered": len(text),
-        "truncated": truncated,
-        # 原文面（前端「原文」切换用——与渲染段同源同截断，避免二次请求 file 端点）
-        "plain": text,
-    }
-
-# 内容寻址 id 永不变更 → 浏览器可永久缓存（正典 §二-F60；D14 恢复——重构
-# 删重复轮子时误删此常量，file 端点 500「name not defined」）
-_IMMUTABLE_CACHE = (("Cache-Control", "public, max-age=31536000, immutable"),)
-
-
-def _material_file_response(
-    ctx: _StudioContext, query: dict[str, list[str]]
-) -> tuple[int, str, bytes, tuple[tuple[str, str], ...]]:
-    """GET /api/materials/file?id=&variant=thumb|full：素材文件字节流（F60）。
-
-    三道门（路径边界/后缀白名单/魔数复核）在服务层钉死；本层只做状态码
-    映射：ValueError → 400、FileNotFoundError → 404。Content-Type 按魔数
-    真值；immutable 缓存头（缓存键含 id 即含内容指纹——无失效问题亦无
-    陈图风险）。与 /asset（发布域，锚 articles root）同构不同域。"""
-    from ..services import materials_service
-
-    mid = _query_str(query, "id")
-    if mid is None:
-        raise _HttpError(400, "缺少必填参数 id")
-    variant = _query_str(query, "variant") or "thumb"
-    try:
-        body, ctype = materials_service.read_material_file(mid, variant)
-    except FileNotFoundError as exc:
-        raise _HttpError(404, _sanitize_error(exc, ctx.root)) from None
-    except ValueError as exc:
-        raise _HttpError(400, _sanitize_error(exc, ctx.root)) from None
-    return 200, ctype, body, _IMMUTABLE_CACHE
-
-
-def _material_tags_payload(ctx: _StudioContext) -> dict[str, Any]:
-    """GET /api/materials/tags：全库标签频次表（F63，count 降序全量现算）。"""
-    from ..services import materials_service
-
-    return {"tags": materials_service.tag_counts()}
-
-
-def _material_books_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    """GET /api/materials/books(?q=&book=&page=&page_size=)：素材库整书折叠聚合投影。"""
-    from ..services.materials import books as material_books
-
-    q = _query_str(query, "q") or ""
-    book = _query_str(query, "book") or ""
-    raw_page = _query_str(query, "page")
-    raw_page_size = _query_str(query, "page_size")
-    page = 1
-    page_size = 50
-    if raw_page is not None:
-        try:
-            page = int(raw_page)
-        except ValueError:
-            raise _HttpError(400, f"page 必须是整数: {raw_page!r}") from None
-        if page < 1:
-            raise _HttpError(400, f"page 必须 ≥1: {page}")
-    if raw_page_size is not None:
-        try:
-            page_size = int(raw_page_size)
-        except ValueError:
-            raise _HttpError(400, f"page_size 必须是整数: {raw_page_size!r}") from None
-        if page_size < 1:
-            raise _HttpError(400, f"page_size 必须 ≥1: {page_size}")
-    return material_books.list_material_books(
-        q=q, book=book, page=page, page_size=page_size, root=ctx.root
-    )
-
-
-def _material_collections_payload(ctx: _StudioContext) -> dict[str, Any]:
-    """GET /api/materials/collections：手工集合清单（F62，双计数——墓碑
-    惰性滤除后 active_member_count 与全长 member_count 并呈，非静默缩数）。"""
-    from ..services import collections_service
-
-    return {"collections": collections_service.list_collections()}
-
-
-def _material_iterations_payload(
-    ctx: _StudioContext, query: dict[str, list[str]]
-) -> dict[str, Any]:
-    """GET /api/materials/iterations?id=：打磨版本列表（P2 素材再加工循环）。
-
-    id 可为链上任一素材（原始根/任一版本，链根判定在服务层）；素材不
-    存在/已删 → 404（不静默空列表）。载荷 {root, versions:[…]}——versions
-    按 iteration 升序，空列表=该素材尚无打磨史（前端空态）。
-    """
-    from ..services import materials_service, refine_service
-
-    mid = _query_str(query, "id")
-    if mid is None:
-        raise _HttpError(400, "缺少必填参数 id")
-    if materials_service.get_material(mid) is None:
-        raise _HttpError(404, f"素材不存在或已删: {mid}")
-    try:
-        return {"ok": True, **refine_service.list_iterations(mid)}
-    except refine_service.RefineError as err:
-        raise _HttpError(400, str(err)) from None
-
-
-def _material_iterations_diff_payload(
-    ctx: _StudioContext, query: dict[str, list[str]]
-) -> dict[str, Any]:
-    """GET /api/materials/iterations/diff?a=&b=：两版对比（P2；纯读）。
-
-    a 与 b 必须同时给出（/api/article/diff 的 v1/v2 同款「只给一侧=形状
-    不对」纪律）；任一侧不存在/已删 → 404；跨迭代链（链根不同）或任一
-    侧无正文面 → 400 可读拒绝（业务校验，服务层 RefineError 域）。
-    """
-    from ..services import materials_service, refine_service
-
-    a, b = _query_str(query, "a"), _query_str(query, "b")
-    if a is None or b is None:
-        raise _HttpError(400, "a 与 b 必须同时给出（同链两版素材 id）")
-    for mid in (a, b):
-        if materials_service.get_material(mid) is None:
-            raise _HttpError(404, f"素材不存在或已删: {mid}")
-    try:
-        return {"ok": True, **refine_service.diff_iterations(a, b)}
-    except refine_service.RefineError as err:
-        raise _HttpError(400, str(err)) from None
+# ── 第二十期 F56：素材视图查询面（已拆至 payload_materials.py，薄门面透传）──
+from .payload_materials import (  # noqa: E402, F401
+    RENDER_CAP,
+    _IMMUTABLE_CACHE,
+    _material_books_payload,
+    _material_collections_payload,
+    _material_detail_payload,
+    _material_facets_payload,
+    _material_file_response,
+    _material_iterations_diff_payload,
+    _material_iterations_payload,
+    _material_search_payload,
+    _material_tags_payload,
+    _materials_payload,
+    _materials_render_payload,
+    _query_bool,
+)
 
 
 # ── 第十八期 F48：创作台会话（M2 数据面；素材 path 同 discover 归一纪律）──

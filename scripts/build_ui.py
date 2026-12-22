@@ -331,30 +331,29 @@ def _split_js(js: bytes) -> tuple[bytes, bytes]:
 # prompts.js 在 W2 收官时 21,868B、距分档预算 22,700 只余 832B，注档明文「下次再超
 # 必须拆」。与 material 的差别在装载时机：面板常驻右栏，进视图即随 -core 之后装载
 # （VAPI.prompts.enter 里 await pmPart('copilot')），不是首触才拉。
-EXPECTED_SUBVIEWS: dict[str, tuple[str, ...]] = {
-    "material": ("core", "drawer", "media"),
-    # W3 两拆（2026-11-30）：AI 起草面板 —— W4 三拆：导入 / 导出 / 载入起步模板
-    # 的界面入口放进 prompts-io.js（点按钮时才装载，库本身不背这份字节）
-    "prompts": ("core", "copilot", "io"),
-}
+# Wave 4 · Phase 4（2026-12-17）：10 个已被 TS 现代壳完全接管的纯 TS 视图物理退役
+# （ui_src/views/<view>.js 与 assets/views/<view>{*, .html.js, .css} 均不再生成，
+# 壳 ui.html 仍保留 <section id="view-<view>"> 容器供 TS 挂载）；
+# 仅保留 3 个仍由 ensureView 装载的混合视图（design / article / book）。
+EXPECTED_SUBVIEWS: dict[str, tuple[str, ...]] = {}
 _SUBVIEW_BEGIN_RE = re.compile(rb"^// @([a-z0-9-]+)$")
 _VIEW_BEGIN_RE = re.compile(rb"^// @view:([a-z0-9-]+)$", re.MULTILINE)
 _VIEW_END = b"// @endview"
-# 预期十一视图（M3 九视图 + PL-3 批 2026-11-20 增 plugins/plugin-run——插件系统
-# 设计 §八四视图按评审 §2.3 拆两 JS：清单/详情/新建=plugins、画布/运行/segments=
-# plugin-run；缺失/多余即拒绝构建，防静默漏拆）
-EXPECTED_VIEWS = ("sources", "material", "books", "compose", "design",
+# 全站 15 规范视图（v1.1 轨道 A1 新增 #home 今日工作台；14 旧视图 100% 保留兼容）
+EXPECTED_VIEWS = ("home", "sources", "material", "books", "compose", "design",
                   "publish", "insight", "article", "settings",
                   "plugins", "plugin-run",
-                  # 2026-11-24 W3：阅读面板独立视图（源中枢统一搜索 → 书籍/网页阅读）
                   "reader",
-                  # W1 提示词中心（2026-11-29）：提示词库视图（列表/搜索筛选/编辑器
-                  # /保存；设计 §10.2 六注册点之一）
                   "prompts",
-                  # Tier C F0（2026-12-04）：#book 书稿视图（书架+写作台；写作台
-                  # 本体是 TS 懒加载块，经 window.__msDist.loadBookDesk 装载——
-                  # 本视图块只背壳层：路由/书架/三对话框/SSE 转发/草稿守卫）
                   "book")
+RETIRED_LEGACY_VIEWS: tuple[str, ...] = (
+    "home", "sources", "material", "books", "compose", "publish",
+    "insight", "plugins", "plugin-run", "reader", "prompts", "settings", "design",
+    "article", "book",
+)
+ACTIVE_LEGACY_VIEWS: tuple[str, ...] = tuple(
+    v for v in EXPECTED_VIEWS if v not in RETIRED_LEGACY_VIEWS
+)
 
 
 def split_ui_js(js: bytes) -> tuple[bytes, dict[str, bytes]]:
@@ -389,14 +388,16 @@ def split_ui_js(js: bytes) -> tuple[bytes, dict[str, bytes]]:
             raise ValueError(f"@view:{name} 缺少配对的 // @endview")
         if name in views:
             raise ValueError(f"@view:{name} 重复出现")
-        if name not in EXPECTED_VIEWS:
-            raise ValueError(f"未登记的视图块 @view:{name}（预期 {EXPECTED_VIEWS}）")
+        if name in RETIRED_LEGACY_VIEWS:
+            raise ValueError(f"已退役的旧视图块不得回流 @view:{name}（已由 TS 现代视图接管）")
+        if name not in ACTIVE_LEGACY_VIEWS:
+            raise ValueError(f"未登记的视图块 @view:{name}（预期 {ACTIVE_LEGACY_VIEWS}）")
         views[name] = (b"\n".join(block) + b"\n") if block and block[-1] != b"" else b"\n"
         i = j + 1
 
-    if tuple(sorted(views)) != tuple(sorted(EXPECTED_VIEWS)):
+    if tuple(sorted(views)) != tuple(sorted(ACTIVE_LEGACY_VIEWS)):
         raise ValueError(
-            f"ui.js 视图块 {sorted(views)} 与预期 {sorted(EXPECTED_VIEWS)} 不一致（视图块缺一不可）")
+            f"ui.js 视图块 {sorted(views)} 与预期 {sorted(ACTIVE_LEGACY_VIEWS)} 不一致（视图块缺一不可）")
 
     # core = 全文去掉视图块；JS_SPLIT 标记作为注释行保留（compress 会剥掉）
     core = b"\n".join(core_parts)
@@ -541,9 +542,9 @@ def load_view_css() -> dict[str, bytes]:
             raise ValueError(
                 f"首屏视图 {name} 的样式留 ui.css（core.css），不得有 ui.views/{name}.css")
         css_views[name] = path.read_bytes()
-    missing = sorted(set(EXPECTED_VIEWS) - {FIRST_SCREEN_VIEW} - set(css_views))
+    missing = sorted(set(ACTIVE_LEGACY_VIEWS) - {FIRST_SCREEN_VIEW} - set(css_views))
     if missing:
-        raise ValueError(f"懒视图缺 ui.views/<view>.css 源: {missing}"
+        raise ValueError(f"现役懒视图缺 ui.views/<view>.css 源: {missing}"
                          "（ensureView 无条件注入 <link>，缺源即缺产物 404）")
     return css_views
 
@@ -673,19 +674,19 @@ def _write_if_changed(path: Path, data: bytes) -> bool:
     return False
 
 
-_INCLUDE_RE = re.compile(rb"^// @include:(views/[a-z0-9-]+\.js)$")
+_INCLUDE_RE = re.compile(rb"^// @include:((?:core|views)/[a-z0-9_-]+\.js)$")
 _DIST_LOCAL_HOST_RE = re.compile(r"https?://(?:127\.0\.0\.1|localhost)(?=[:/\"'])", re.IGNORECASE)
 _DIST_EXT_URL_RE = re.compile(r"https?://", re.IGNORECASE)
 _DIST_PROTO_REL_RE = re.compile(r"""(?:src|href)\s*=\s*["']//""", re.IGNORECASE)
 
 
 def assemble_ui_js(ui_src_dir: Path = UI_SRC_DIR) -> bytes:
-    """B1-1 模块化拼装：将 studio/ui_src/{core.js, views/*.js} 逐字节拼装为 ui.js。
+    """B1-1 模块化拼装：将 studio/ui_src/{core.js, core/*.js, views/*.js} 逐字节拼装为 ui.js。
 
     要求：
-      - ui_src/core.js 与各 views/*.js 均以换行结尾；
-      - core.js 内每个 `// @include:views/<name>.js` 恰好消费对应视图源文件；
-      - ui_src/views/*.js 不得出现未被 include 的孤立文件，也不得重复 include。
+      - ui_src/core.js 与各 core/*.js、views/*.js 均以换行结尾；
+      - core.js 内每个 `// @include:(core|views)/<name>.js` 恰好消费对应源文件；
+      - ui_src/core/*.js 与 ui_src/views/*.js 不得出现未被 include 的孤立文件，也不得重复 include。
     """
     core_path = ui_src_dir / "core.js"
     if not core_path.is_file():
@@ -705,19 +706,23 @@ def assemble_ui_js(ui_src_dir: Path = UI_SRC_DIR) -> bytes:
             raise ValueError(f"ui_src/core.js 重复 include: {rel}")
         part_path = ui_src_dir / rel
         if not part_path.is_file():
-            raise FileNotFoundError(f"ui_src 缺失视图源: {part_path}")
+            raise FileNotFoundError(f"ui_src 缺失模块源: {part_path}")
         part_raw = part_path.read_bytes()
         if not part_raw.endswith(b"\n"):
             raise ValueError(f"{part_path} 必须以换行结尾")
         seen.append(rel)
         out_lines.extend(part_raw.split(b"\n")[:-1])
-    disk_views = sorted(
-        f"views/{p.name}" for p in (ui_src_dir / "views").glob("*.js") if p.is_file()
+    disk_parts = sorted(
+        f"{sub}/{p.name}"
+        for sub in ("core", "views")
+        if (ui_src_dir / sub).is_dir()
+        for p in (ui_src_dir / sub).glob("*.js")
+        if p.is_file()
     )
-    if sorted(seen) != disk_views:
+    if sorted(seen) != disk_parts:
         raise ValueError(
-            f"ui_src/views/*.js 与 core.js @include 清单不一致: "
-            f"included={sorted(seen)} disk={disk_views}"
+            f"ui_src/{{core,views}}/*.js 与 core.js @include 清单不一致: "
+            f"included={sorted(seen)} disk={disk_parts}"
         )
     return b"\n".join(out_lines) + b"\n"
 
@@ -824,14 +829,26 @@ def build(*, rebuild_frontend: bool = False) -> Path:
             stale = views_js_dir / f"{name}.js"
             if stale.exists():
                 stale.unlink()
-    # ARCH-1：非首屏视图的 HTML 骨架注入器（与 <view>.js 同路径；publish 除外）
-    for name in sorted(views):
+    # Phase 4：自动清理已退役旧视图在 assets/views/ 下的陈旧 JS/HTML/CSS 产物（保留共享产物如 article-apply.js）
+    shared_paths = {(ASSETS_DIR / rel).resolve() for rel in SHARED_PRODUCTS}
+    for retired in RETIRED_LEGACY_VIEWS:
+        for stale_name in (f"{retired}.js", f"{retired}.html.js", f"{retired}.css"):
+            stale_p = views_js_dir / stale_name
+            if stale_p.exists() and stale_p.resolve() not in shared_paths:
+                stale_p.unlink()
+        for stale_sub in views_js_dir.glob(f"{retired}-*.js"):
+            if stale_sub.is_file() and stale_sub.resolve() not in shared_paths:
+                stale_sub.unlink()
+    # ARCH-1：现役混合视图的 HTML 骨架注入器（与 <view>.js 同路径；publish 除外）
+    for name in sorted(ACTIVE_LEGACY_VIEWS):
         if name == FIRST_SCREEN_VIEW:
             continue
         _write_if_changed(views_js_dir / f"{name}.html.js",
                           render_view_html_js(views, name))
-    # ARCH-1 ②：非首屏视图的专属样式（与 <view>.js/.html.js 同路径；publish 除外）
-    for name in sorted(css_views):
+    # ARCH-1 ②：现役混合视图的专属样式（与 <view>.js/.html.js 同路径；publish 除外）
+    for name in sorted(ACTIVE_LEGACY_VIEWS):
+        if name == FIRST_SCREEN_VIEW:
+            continue
         _write_if_changed(views_js_dir / f"{name}.css",
                           render_view_css(css_views[name], name))
     # B1-1：共享产物未压缩字节帽降级为观测告警（deprecated；硬门由 gzip 双轨承接）

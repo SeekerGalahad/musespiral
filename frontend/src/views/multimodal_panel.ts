@@ -578,7 +578,7 @@ export function mountEditorialPanel(
     }
     const applyBtn = target.closest<HTMLButtonElement>('[data-ed-apply]');
     if (applyBtn && opts.onApplyAnnotation) {
-      const id = applyBtn.getAttribute('data-ed-id') || '';
+      const id = applyBtn.getAttribute('data-ed-apply') || '';
       const ann = latestAnnotations.find((a) => a.id === id);
       if (ann) {
         applyBtn.disabled = true;

@@ -16,7 +16,8 @@ _GROUP_TABLE: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "writing_core", "主笔写作与深度审改", "文章起草、章节扩写、批注改写、文风蒸馏与三角色编审",
         ("compose", "rewrite", "adapt", "annotate_rewrite", "fiction_beats",
          "fiction_expand", "editorial_factcheck", "editorial_logic",
-         "editorial_style", "voice_distill", "plugin_article_writer"),
+         "editorial_style", "voice_distill", "plugin_article_writer",
+         "podcast_script"),
     ),
     (
         "bulk_extract", "大批量提取与拆书扫描",
@@ -25,7 +26,8 @@ _GROUP_TABLE: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
          "chapter_digest", "material_distill", "plugin_key_segment",
          "plugin_refine_segment", "fiction_extract", "fiction_pov_audit",
          "fiction_speaker", "fiction_deconstruct_map", "fiction_deconstruct_arc",
-         "feedback_cluster", "material_enrich", "evidence_extract"),
+         "feedback_cluster", "feedback_distill", "material_enrich", "evidence_extract",
+         "bible_extract_ledger"),
     ),
     (
         "fast_assist", "轻快行内辅助", "行内续写、标题候选、短句微调、提示词助手与滚动摘要",
@@ -38,7 +40,8 @@ _GROUP_TABLE: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "analysis_reduce", "跨源综合与全局汇总",
         "拆书终盘汇总、全书综述、多源综合、分镜拆解与归因简报（推荐高推理档案）",
         ("agent_synthesize", "book_digest", "fiction_storyboard",
-         "fiction_deconstruct_reduce", "attribution_brief"),
+         "fiction_deconstruct_reduce", "attribution_brief",
+         "bible_resolve_global", "bible_synthesize_axis"),
     ),
 )
 

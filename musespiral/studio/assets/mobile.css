@@ -1,13 +1,28 @@
-/* musespiral Wave E E-S3：/m 移动壳样式（<768px 单手拇指布局；零外部字体/图标）。 */
+/* musespiral Wave E E-S3 + Phase 3B：/m 移动壳样式（暖纸浅/深双主题；<768px 单手拇指布局；零外部字体/图标）。 */
 :root {
-  --m-bg: #14161c;
-  --m-card: #1d2028;
-  --m-line: #2b303c;
-  --m-txt: #e6e9ee;
-  --m-sub: #9aa3b2;
-  --m-acc: #5e9eeb;
-  --m-ok: #4cc38a;
-  --m-err: #e5484d;
+  color-scheme: light dark;
+  --m-bg: #FAF7F2;
+  --m-card: #FFFFFF;
+  --m-line: #E4DDD0;
+  --m-txt: #24211D;
+  --m-sub: #686259;
+  --m-acc: #C84B31;
+  --m-acc-soft: rgba(200, 75, 49, 0.1);
+  --m-ok: #2B7A57;
+  --m-err: #C23B3B;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --m-bg: #171513;
+    --m-card: #221F1C;
+    --m-line: #35302B;
+    --m-txt: #EAE4D9;
+    --m-sub: #9C9488;
+    --m-acc: #E06346;
+    --m-acc-soft: rgba(224, 99, 70, 0.14);
+    --m-ok: #4CC38A;
+    --m-err: #E56B6F;
+  }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: var(--m-bg); color: var(--m-txt); }
@@ -24,16 +39,16 @@ body {
 .m-logo {
   width: 40px; height: 40px; border-radius: 12px; background: var(--m-card);
   border: 1px solid var(--m-line); color: var(--m-acc);
-  font: 700 22px/40px ui-serif, Georgia, serif; text-align: center;
+  font: 700 22px/38px ui-serif, Georgia, serif; text-align: center;
 }
 .m-head-txt { flex: 1; min-width: 0; }
-.m-head h1 { margin: 0; font-size: 18px; }
+.m-head h1 { margin: 0; font-size: 18px; letter-spacing: 0.01em; }
 .m-status { margin: 2px 0 0; font-size: 12px; color: var(--m-sub); }
 .m-status.m-on { color: var(--m-ok); }
 .m-status.m-off { color: var(--m-err); }
 .m-badge {
-  background: var(--m-acc); color: #fff; border-radius: 999px;
-  font-size: 12px; line-height: 1; padding: 6px 10px;
+  background: var(--m-acc); color: #FAF7F2; border-radius: 999px;
+  font-size: 12px; line-height: 1; padding: 6px 10px; font-weight: 600;
 }
 
 /* ── 卡片 ── */
@@ -45,6 +60,11 @@ body {
 .m-card h2 small { color: var(--m-sub); font-weight: 400; font-size: 11px; margin-left: 6px; }
 .m-hint { color: var(--m-sub); font-size: 12px; margin: 6px 0; }
 .m-err { color: var(--m-err); font-size: 12px; margin: 8px 0 0; }
+.m-capture-ok { color: var(--m-ok); font-weight: 500; }
+.m-outbox-retry {
+  color: var(--m-acc); background: var(--m-acc-soft); border-radius: 999px;
+  padding: 3px 10px; font-weight: 500; cursor: pointer;
+}
 
 /* ── 表单 ── */
 .m-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -53,12 +73,13 @@ body {
   border: 1px solid var(--m-line); border-radius: 10px;
   padding: 10px 12px; font: inherit; width: 100%;
 }
+.m-input:focus-visible, .m-btn:focus-visible { outline: 2px solid var(--m-acc); outline-offset: 2px; }
 .m-area { resize: vertical; margin-bottom: 8px; }
 .m-btn {
-  background: var(--m-acc); color: #fff; border: 0; border-radius: 10px;
-  padding: 10px 18px; font: 600 15px/1 inherit; flex: none;
+  background: var(--m-acc); color: #FAF7F2; border: 0; border-radius: 10px;
+  padding: 10px 18px; font: 600 15px/1 inherit; flex: none; cursor: pointer;
 }
-.m-btn:disabled { opacity: 0.5; }
+.m-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .m-toggles { margin-top: 10px; }
 .m-toggles label { color: var(--m-sub); font-size: 13px; display: flex; gap: 4px; align-items: center; }
 .m-toggles input { accent-color: var(--m-acc); }
@@ -67,7 +88,8 @@ body {
 .m-pick input[type="file"] { display: none; }
 .m-pick-btn {
   display: block; text-align: center; border: 1px dashed var(--m-acc);
-  color: var(--m-acc); border-radius: 10px; padding: 18px 10px; font-size: 14px;
+  background: var(--m-acc-soft); color: var(--m-acc);
+  border-radius: 10px; padding: 18px 10px; font-size: 14px; font-weight: 500; cursor: pointer;
 }
 .m-queue, .m-list { list-style: none; margin: 10px 0 0; padding: 0; }
 .m-queue li {

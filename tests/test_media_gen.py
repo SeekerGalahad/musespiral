@@ -271,15 +271,16 @@ def test_siliconflow_international_endpoint_same_dialect() -> None:
     # FLUX.1-dev：上限 2,359,296 像素，通用像素串在预算内
     ("black-forest-labs/FLUX.1-dev", "1536x864", "1536x864"),
     ("black-forest-labs/FLUX.1-dev", "864x1536", "864x1536"),
-    # FLUX.2：1:1 只有 512x512
-    ("black-forest-labs/FLUX.2-pro", "1024x1024", "512x512"),
+    # FLUX.2：1:1 升级为 1024x1024（OPT-09）
+    ("black-forest-labs/FLUX.2-pro", "1024x1024", "1024x1024"),
     ("black-forest-labs/FLUX.2-flex", "1536x1024", "1024x768"),       # 3:2 → 就近的 4:3
     # Qwen-Image：官方推荐值
     ("Qwen/Qwen-Image", "1024x1024", "1328x1328"),
     ("Qwen/Qwen-Image", "1536x864", "1664x928"),
     ("Qwen/Qwen-Image", "864x1536", "928x1664"),
     ("Qwen/Qwen-Image", "1536x1024", "1584x1056"),
-    # Z-Image：官方推荐值
+    # Z-Image：1:1 升级为 1024x1024（OPT-09）
+    ("Tongyi-MAI/Z-Image-Turbo", "1024x1024", "1024x1024"),
     ("Tongyi-MAI/Z-Image-Turbo", "1536x864", "1024x576"),
     ("Tongyi-MAI/Z-Image-Turbo", "896x1152", "768x1024"),
     # 表外模型：像素串原样透传，不替它猜
@@ -301,6 +302,19 @@ def test_siliconflow_size_vocabulary(model: str, requested: str, expected: str) 
     assert body["image_size"] == expected, body
     assert "size" not in body
     assert result["size"] == expected  # 旁车据此记实际发出的尺寸
+
+
+def test_opt09_media_actions_ratio_and_aspect_aliases() -> None:
+    """OPT-09：media_actions 兼容 ratio / aspect 字段别名，不支持的比例明确 400。"""
+    from musespiral.studio import media_actions
+    from musespiral.studio.security import _HttpError
+
+    assert media_actions._optional_size({"ratio": "16:9"}) == "1536x864"
+    assert media_actions._optional_size({"aspect": "3:4"}) == "768x1024"
+    assert media_actions._optional_size({"size": "768x768", "ratio": "16:9"}) == "768x768"
+    with pytest.raises(_HttpError) as ei:
+        media_actions._optional_size({"aspect": "99:1"})
+    assert ei.value.code == 400 and "aspect" in str(ei.value)
 
 
 def test_siliconflow_flux_1_1_pro_uses_width_height() -> None:
@@ -1508,7 +1522,7 @@ def test_http_pipeline_endpoint_submits_job(server, studio_root, monkeypatch) ->
     import types
 
     from musespiral import services as services_pkg
-    from musespiral.jobs.store import jobs_path
+    from musespiral.jobs.store import JobStore
 
     calls: dict = {}
 
@@ -1536,7 +1550,7 @@ def test_http_pipeline_endpoint_submits_job(server, studio_root, monkeypatch) ->
     assert calls["skip"] == ["cover"]
     assert calls["root"] == studio_root.resolve()  # ctx.root 透传给服务层
     # job 落盘形状：kind=pipeline（KINDS 14→15 的消费证）
-    rows = [json.loads(line) for line in jobs_path().read_text(encoding="utf-8").splitlines()]
+    rows = JobStore().list(limit=None)
     row = next(r for r in rows if r["id"] == payload["job_id"])
     assert row["kind"] == "pipeline"
 
@@ -2625,11 +2639,13 @@ def test_preview_edit_propagates_media_gen_error_without_writing(monkeypatch) ->
 
 
 def test_sidecar_prompt_keys_extended_and_session_ids_stay_out_of_meta() -> None:
-    """§9.1：SIDECAR_PROMPT_KEYS 扩为 8 键——source_kind / edit_instruction / aspect_ratio /
-    parent_material_id 进素材 meta；root_preview_id / parent_preview_id 是会话便利，不进。"""
+    """§9.1 + DEF-02 + v1.1 Wave 3：SIDECAR_PROMPT_KEYS 含 12 键（含 style_dna_id / lock_mode）；
+    root_preview_id / parent_preview_id 是会话便利，不进素材 meta。"""
     assert media_gen_service.SIDECAR_PROMPT_KEYS == (
         "profile", "prompt_id", "prompt_version", "values",
         "edit_instruction", "aspect_ratio", "source_kind", "parent_material_id",
+        "brand_kit_id", "style_ref_material_id",
+        "style_dna_id", "lock_mode",
     )
     assert "root_preview_id" not in media_gen_service.SIDECAR_PROMPT_KEYS
     assert "parent_preview_id" not in media_gen_service.SIDECAR_PROMPT_KEYS

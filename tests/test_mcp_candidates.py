@@ -329,7 +329,7 @@ def test_origin_from_client_info_and_c_tier_absent(ws: tuple[Path, str]) -> None
 
     # C 档（真值写入）工具不存在于清单：唯一写入面是候选区的两个工具
     names = {t["name"] for t in TOOL_DEFINITIONS}
-    assert len(names) == 18  # 16；P1-3 +2 拆书只读树工具
+    assert len(names) == 35  # 16；P1-3 +2；SB-M3 +2；Wave 1-1A +4；v1.2 D1+D2 +7；v1.3 E1+E2 +2；v1.4 +2
     assert {"propose_state", "stage_draft"} <= names
     forbidden = {
         "save_node", "write_node", "save_book_node", "adopt_patch", "patch_adopt",

@@ -177,7 +177,10 @@ def preflight_pipeline(pipeline_id: str, material_ids: list[str]) -> dict[str, A
         if manifest is None:
             missing.append(pid)
             manifest = {"id": pid, "kind": "process", "inputs": {}, "outputs": {}}
-        contract_nodes.append({"id": str((node or {}).get("id") or pid), "plugin": manifest})
+        node_entry: dict[str, Any] = {"id": str((node or {}).get("id") or pid), "plugin": manifest}
+        if isinstance((node or {}).get("inputs"), dict) and node["inputs"]:
+            node_entry["inputs"] = dict(node["inputs"])
+        contract_nodes.append(node_entry)
     return build_preflight_summary(
         pipeline_id=str(data.get("id") or pipeline_id),
         pipeline_name=str(data.get("name") or pipeline_id),

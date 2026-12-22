@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import config
-from ..infra.sources import radarhub, registry
+from ..infra.sources import favvault_nexus, radarhub, registry
 from ..jobs.store import now_iso as _now_iso
 
 
@@ -211,6 +211,27 @@ def probe_source(stype: str, config: dict[str, Any]) -> dict[str, Any]:
             ok = health.get("ok") is True
             return {"ok": True, "state": "ok" if ok else "down", "checked": "雷达服务探活",
                     "detail": "雷达枢纽在线，可以读。" if ok else f"雷达服务没有响应（{base}）"}
+        if stype == "favvault_nexus":
+            if "token" in cfg and str(cfg.get("token") or "").strip():
+                raise ValueError(
+                    "FavVault-Nexus 令牌不得写入 sources.json，请通过环境变量 "
+                    "FAVVAULT_NEXUS_TOKEN 或 ~/.config/favvault/musespiral.token 提供"
+                )
+            raw_base = cfg.get("base")
+            base_str = str(raw_base).strip() if isinstance(raw_base, str) and raw_base.strip() else None
+            client = favvault_nexus.FavVaultNexusClient(base_url=base_str)
+            health = client.healthz()
+            ok = not favvault_nexus.is_down(health)
+            return {
+                "ok": True,
+                "state": "ok" if ok else "down",
+                "checked": "FavVault-Nexus 探活",
+                "detail": (
+                    f"FavVault-Nexus 在线（{client.base_url}）。"
+                    if ok
+                    else f"FavVault-Nexus 未响应（{client.base_url}）：{health.get('error') or 'down'}"
+                ),
+            }
         if stype == "rss":
             registry.validate_rss_url(str(cfg.get("url") or ""))
             from ..infra import fetcher as _fetcher
@@ -265,6 +286,14 @@ def check_health(source_id: str) -> dict[str, Any]:
             return dict(source["health"])  # 不可能态：宽容保持快照不回写
         health = radarhub.RadarHubClient(base).health()
         return mark_health(source_id, "ok" if health.get("ok") is True else "down")
+    if source["type"] == "favvault_nexus":
+        raw_base = (source.get("config") or {}).get("base")
+        base_str = str(raw_base).strip() if isinstance(raw_base, str) and raw_base.strip() else None
+        try:
+            health = favvault_nexus.FavVaultNexusClient(base_url=base_str).healthz()
+        except ValueError:
+            return mark_health(source_id, "down")
+        return mark_health(source_id, "down" if favvault_nexus.is_down(health) else "ok")
     # 本地目录型探活键（kb→root / dir→path / internal→scan_root；其余类型
     # 落 "path" 兜底——既有行为零变更）
     key = {"kb": "root", "dir": "path", "internal": "scan_root"}.get(source["type"], "path")

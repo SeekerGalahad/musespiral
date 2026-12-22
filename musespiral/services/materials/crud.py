@@ -45,6 +45,29 @@ _WRITE_LOCK = threading.RLock()
 _ROW_TIMESTAMP_KEYS: tuple[str, ...] = ("fetched_at",)
 
 
+# materials.jsonl 进程级读缓存（(path, mtime_ns, size, ino) 签名命中 → 零扫盘/零 JSON 解析）：
+# 进 #material 时 /api/materials + /api/materials/collections + /api/materials/tags 并发读库，
+# 图片列表还会并发触发数十次 /api/materials/file → get_material；无缓存时单次进页会全量解析
+# materials.jsonl 多次。锁序纪律：_WRITE_LOCK → _INDEX_CACHE_LOCK（永不逆向，零死锁）。
+_INDEX_CACHE_LOCK = threading.RLock()
+_INDEX_CACHE: (
+    tuple[
+        tuple[str, int, int, int],
+        dict[str, dict[str, Any]],
+        set[str],
+        tuple[dict[str, Any], ...],
+    ]
+    | None
+) = None
+
+
+def invalidate_index_cache() -> None:
+    """清空 materials.jsonl 进程级索引缓存（写面追加/压缩替换后显式调用）。"""
+    global _INDEX_CACHE
+    with _INDEX_CACHE_LOCK:
+        _INDEX_CACHE = None
+
+
 def materials_path() -> Path:
     """素材索引路径：~/.musespiral/materials/materials.jsonl（随 MUSESPIRAL_HOME）。"""
     return config.home_dir() / MATERIALS_DIR / MATERIALS_FILE
@@ -55,12 +78,36 @@ def _read_rows() -> list[dict[str, Any]]:
     return _jsonl_rows(materials_path())
 
 
-def _read_index() -> tuple[dict[str, dict[str, Any]], set[str]]:
-    """读序合并：({id: 末次行}, 已删 id 集)。"""
-    normalized = [n for n in (model.normalize_material(r) for r in _read_rows()) if n is not None]
+def _load_cached_index() -> tuple[
+    dict[str, dict[str, Any]], set[str], tuple[dict[str, Any], ...]
+]:
+    """按文件 (path, mtime_ns, size, ino) 缓存读序合并结果与已排序活跃列表。"""
+    global _INDEX_CACHE
+    path = materials_path()
+    try:
+        st = path.stat()
+    except OSError:
+        return {}, set(), ()
+    sig = (str(path), st.st_mtime_ns, st.st_size, st.st_ino)
+    with _INDEX_CACHE_LOCK:
+        cached = _INDEX_CACHE
+        if cached is not None and cached[0] == sig:
+            return cached[1], cached[2], cached[3]
+    normalized = [
+        n for n in (model.normalize_material(r) for r in _jsonl_rows(path)) if n is not None
+    ]
     index = model.merge_rows(normalized)
-    _, deleted = model.split_active(index)
-    return index, deleted
+    active, deleted = model.split_active(index)
+    sorted_active = tuple(_sorted_active(active))
+    with _INDEX_CACHE_LOCK:
+        _INDEX_CACHE = (sig, index, deleted, sorted_active)
+    return index, deleted, sorted_active
+
+
+def _read_index() -> tuple[dict[str, dict[str, Any]], set[str]]:
+    """读序合并：({id: 末次行}, 已删 id 集)。返回浅拷贝防调用方污染缓存容器。"""
+    index, deleted, _ = _load_cached_index()
+    return dict(index), set(deleted)
 
 
 def _append(row: dict[str, Any]) -> None:
@@ -71,10 +118,17 @@ def _append(row: dict[str, Any]) -> None:
     P0-3b：追加持 _WRITE_LOCK——与 compact 压缩互斥（防丢更新）。
     """
     path = materials_path()
+    line_bytes = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
     with _WRITE_LOCK:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        with path.open("ab") as f:
+            raw_offset = f.tell()
+            f.write(line_bytes)
+        st_after = path.stat()
+        invalidate_index_cache()
+        from . import sqlite_index
+
+        sqlite_index.on_row_appended(row, raw_offset, len(line_bytes), st_after)
 
 
 # ── ARCH-5 增量索引钩子（正典 §ARCH-5 第 4 件）──────────────────────
@@ -116,19 +170,19 @@ def _sorted_active(active: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def list_materials() -> list[dict[str, Any]]:
     """全部活跃素材（合并读序后，fetched_at 降序）。"""
-    index, _ = _read_index()
-    active, _ = model.split_active(index)
-    return _sorted_active(active)
+    _, _, sorted_active = _load_cached_index()
+    return list(sorted_active)
 
 
 def deleted_ids() -> set[str]:
     """已删（墓碑）id 集（连坐徽章数据面）。"""
-    return _read_index()[1]
+    _, deleted, _ = _load_cached_index()
+    return set(deleted)
 
 
 def get_material(material_id: str) -> dict[str, Any] | None:
     """取单条活跃素材；不存在或已删返回 None（删后详情走徽章语义非静默）。"""
-    index, deleted = _read_index()
+    index, deleted, _ = _load_cached_index()
     if material_id in deleted or material_id not in index:
         return None
     row = index[material_id]
@@ -140,10 +194,12 @@ def get_material(material_id: str) -> dict[str, Any] | None:
 def get_detail(material_id: str) -> dict[str, Any] | None:
     """素材详情：素材本体 + 血统引用就地状态（「素材已删」徽章，正典 §1.2）
     + 所属集合清单（第二十一期 F62 连坐声明姊妹面，只读）。"""
-    material = get_material(material_id)
-    if material is None:
+    index, deleted, _ = _load_cached_index()
+    if material_id in deleted or material_id not in index:
         return None
-    index, _ = _read_index()
+    material = index[material_id]
+    if model.is_tombstone(material):
+        return None
     active_ids = {mid for mid, row in index.items() if not model.is_tombstone(row)}
     from .. import collections_service  # 函数体内导入（层内解耦）
 

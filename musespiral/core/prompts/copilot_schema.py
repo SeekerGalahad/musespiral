@@ -52,6 +52,18 @@ LANGS: tuple[str, ...] = ("zh", "en")
 # 改进点条数上限（设计写「3 条改进点」；多给时取前 5 条，同论点提炼的 ≤5 口径）
 CRITIQUE_MAX = 5
 
+# 封面类目标护栏（OPT-09，L2 纯规则）：命中封面类词时附加防样机/防文字指引
+COVER_KEYWORDS: tuple[str, ...] = ("封面", "书封", "头图", "cover", "banner")
+COVER_GUARD_NOTE = (
+    "【封面构图护栏】满幅无边框纯画面构图，不要立体书封样机/书脊/桌面摆拍，不要任何文字、书名或水印。"
+)
+
+
+def cover_guidance(text: str) -> str:
+    """文本涉及封面类目标时返回防样机/防文字构图指引，否则返回空串。"""
+    low = (text or "").lower()
+    return COVER_GUARD_NOTE if any(kw in low for kw in COVER_KEYWORDS) else ""
+
 
 class CopilotSchemaError(ValueError):
     """入参形状错，或 LLM 返回的结构不可用（可读中文）。

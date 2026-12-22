@@ -200,5 +200,7 @@ material-sink     sink    落库为素材（preview 态 + provenance.chain 血�
 | `tests/test_build_ui.py` | 前端体积锚（三层级）+ 零外联 |
 | `tests/test_assertion_strength.py` | 弱断言（假门） |
 | `tests/test_plugins_contract.py` | 契约 10×10 矩阵 + 权限表 + 坏 manifest 隔离 |
+| `tests/formal/test_state_machines.py` | 核心并发状态机有界 BFS 穷举（JobRunner 取消/流式终止、AI 裁决与反馈晋升、6 域 + 14 旧 Hash 路由竞态）+ 源码常量同步锁 |
+| `tests/e2e/test_visual_gate.py` | Playwright 只读视觉与视频亮度机器门（`@pytest.mark.visual`：V-01 零外联、V-02 零溢出、V-03 WCAG 对比度、V-04 热区防遮挡、V-05 脏文本、V-06 反 AI 廉价感、V-07 视频亮度防黑屏） |
 
 提交前跑 `pytest -q`（应全绿），改前端后必跑 `python scripts/build_ui.py`。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。

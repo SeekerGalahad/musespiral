@@ -72,7 +72,7 @@ export async function createBookFromContext(
   await post('/api/book/create', { confirm: true, slug, title });
   const created = await post<{ node_id?: string; node?: { id?: string } }>(
     '/api/book/node/create',
-    { confirm: true, slug, parent_id: '', kind: 'chapter', title: '第 1 章 · 创作篮取材' },
+    { confirm: true, slug, kind: 'chapter', title: '第 1 章 · 创作篮取材' },
   );
   const chapterId = String(created.node_id || (created.node && created.node.id) || '');
   if (!chapterId) throw new Error('新建章未返回 node_id');

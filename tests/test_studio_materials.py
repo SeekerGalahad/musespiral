@@ -166,7 +166,7 @@ def test_materials_endpoint_validation(server) -> None:
 
 def test_materials_endpoint_empty_library(server) -> None:
     code, payload = _request(server, "GET", "/api/materials")
-    assert code == 200 and payload == {"items": [], "total": 0}
+    assert code == 200 and payload == {"items": [], "total": 0, "has_more": False, "next_cursor": None}
 
 
 # ── M3：detail（连坐预览）/ triage（三键窄门）/ delete（墓碑+连坐）──
@@ -740,7 +740,7 @@ def test_t64_2_seven_types_hits_and_type_and(server, studio_root, _isolate_home)
     _, out = _request(server, "GET", "/api/materials?q=bilibili&type=video")
     assert out["total"] == 1 and out["items"][0]["type"] == "video"  # q&type AND
     _, out = _request(server, "GET", "/api/materials?q=never-exists-word")
-    assert out == {"items": [], "total": 0}
+    assert out == {"items": [], "total": 0, "has_more": False, "next_cursor": None}
 
 
 def test_t64_3_truncation_visibility(server, _isolate_home) -> None:

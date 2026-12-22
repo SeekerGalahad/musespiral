@@ -308,25 +308,3 @@ def test_syn_step_dots_meet_non_text_contrast() -> None:
             assert ratio >= 3.0, f"{theme} {token} {tokens[token]} 对纸面 = {ratio:.2f}:1 不达 1.4.11"
 
 
-def test_syn_doc_indigo_marks_ai_and_adopt_btn_vermilion() -> None:
-    """纪律一（设计 §2.2/§八项4）机械锁：青黛专表 AI、朱砂给人工动作。
-
-    - 综合稿容器 .syn-doc：青黛左边线（AI 视觉语言，与雷达 AI 角度行 em 同族）
-      + 节标题 h1-h4 青黛（运行态实测修复前 h2=rgb(26,26,26)=--ink-1、
-      #syn-body 内 indigo 元素数 0——mock done 态 Playwright 遍历复现）；
-    - 青黛文字色双主题 AA 已由既有断言覆盖（浅 #2c5f8a 5.92:1 / 深 #7fb3d8）；
-    - 「采纳所选」（人工动作）必须 btn-primary（朱砂）——纪律一反侧。
-    """
-    css = _css_text()
-    doc = re.search(r"\.syn-doc\{([^}]*)\}", css)
-    assert doc is not None, "缺少 .syn-doc 容器（青黛专表 AI 纪律）"
-    assert "border-left:2px solid var(--indigo)" in doc.group(1)
-    for lvl in (1, 2, 3, 4):
-        assert re.search(r"\.syn-doc h1,\.syn-doc h2,\.syn-doc h3,\.syn-doc h4"
-                         r"\{color:var\(--indigo\)\}", css), "综合稿节标题未走青黛"
-    js = (STUDIO / "ui.js").read_text(encoding="utf-8")
-    m = re.search(r"<button class=\"(btn[^\"]*)\" data-tsg=\"ok\"", js)
-    assert m is not None and "btn-primary" in m.group(1), \
-        "「采纳所选」是人工动作按钮，必须朱砂（btn-primary）——纪律一反侧"
-    # 综合稿外包容器存在（done 分支）
-    assert "'<div class=\"syn-doc\">'+mdToHtml(S.text||'','')" in js

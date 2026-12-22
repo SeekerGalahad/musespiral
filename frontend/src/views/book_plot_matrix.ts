@@ -34,6 +34,7 @@ export interface PlotSnapshot {
   cards: readonly MatrixCard[];
   hooks: readonly MatrixHook[];
   scenes: ReadonlyArray<{ attrs?: Record<string, string> }>;
+  appearances?: readonly MatrixAppearance[];
   currentNodeId: string;
   currentChapter: number;
   warnings?: readonly string[];
@@ -45,6 +46,8 @@ export interface PlotMatrixOptions {
   returnFocus: HTMLElement | null;
   load: () => Promise<PlotSnapshot>;
   onJumpNode: (nodeId: string) => void;
+  /** 外部数据源（如 StoryBible）跳过 /api/book/codex 二次拉取，直接消费 snap.appearances。 */
+  externalOnly?: boolean;
 }
 
 const AXES: Array<{ id: MatrixAxis; label: string }> = [
@@ -298,13 +301,18 @@ export async function openPlotMatrix(opts: PlotMatrixOptions, forceRefresh = fal
     snap = await opts.load();
     if (!alive()) return;
     notes = [...(snap.warnings || [])];
-    const rowIds = chapterRows(snap.nodes).map((r) => r.id);
-    const cacheKey = `${opts.slug}|${rowIds.join(',')}`;
-    const fetched = await fetchMatrixBundle(opts.slug, cacheKey, forceRefresh, ctrl.signal);
-    if (!alive()) return;
-    mentions = fetched.bundle.mentions;
-    allAppearances = fetched.bundle.appearances;
-    if (fetched.partial) notes.push('全书出场聚合未读全，已用当前章与设定演进补齐。');
+    if (opts.externalOnly || opts.slug.startsWith('bible:')) {
+      mentions = {};
+      allAppearances = [...(snap.appearances || [])];
+    } else {
+      const rowIds = chapterRows(snap.nodes).map((r) => r.id);
+      const cacheKey = `${opts.slug}|${rowIds.join(',')}`;
+      const fetched = await fetchMatrixBundle(opts.slug, cacheKey, forceRefresh, ctrl.signal);
+      if (!alive()) return;
+      mentions = fetched.bundle.mentions;
+      allAppearances = fetched.bundle.appearances;
+      if (fetched.partial) notes.push('全书出场聚合未读全，已用当前章与设定演进补齐。');
+    }
     paint();
     if (!dlg.contains(document.activeElement)) dlg.querySelector<HTMLButtonElement>('#bpm-close')?.focus();
   } catch (err) {

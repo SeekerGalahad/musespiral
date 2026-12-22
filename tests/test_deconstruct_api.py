@@ -928,4 +928,120 @@ arc_shift: true
     arc01 = _yaml.safe_load((cache_dir / "arcs" / "arc_001.yaml").read_text(encoding="utf-8"))
     assert arc01["end_chapter"] == 20
     assert manifest["arcs_count"] >= 2
+
+
+def test_funnel_plan_cost_plan_includes_budget_ok_and_warning(ctx: _StudioContext) -> None:
+    """OPT-03：plan 的 cost_plan 返回纯读 budget_ok 与 budget_warning。"""
+    from musespiral.infra.ai import budget as ai_budget, usage as ai_usage
+
+    book = _make_local_novel(ctx.root, 12, name="budget-plan.txt")
+    p_ok = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "mode": "funnel"})
+    assert p_ok["cost_plan"]["budget_ok"] is True
+    assert p_ok["cost_plan"]["budget_warning"] is None
+
+    # 云端 Reduce 达上限 → budget_ok=False + 可读 warning
+    ai_json = ctx.root / "home" / "ai.json"
+    ai_json.parent.mkdir(parents=True, exist_ok=True)
+    ai_json.write_text(
+        json.dumps({
+            "default": "cloud",
+            "profiles": {
+                "cloud": {"base_url": "https://api.example.test/v1", "api_key": "k", "model": "m-cloud"},
+            },
+            "routing": {
+                deconstruct_service.TASK_MAP: "cloud",
+                deconstruct_service.TASK_REDUCE: "cloud",
+            },
+        }),
+        encoding="utf-8",
+    )
+    ai_budget.save({"daily_calls": 1, "daily_out_chars": 200_000, "per_task": {}})
+    ai_usage.append(
+        ts=deconstruct_service._now_iso(),
+        task=deconstruct_service.TASK_REDUCE,
+        profile="cloud",
+        cache_hit=False,
+        chars_in=10,
+        chars_out=10,
+    )
+    p_warn = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "mode": "funnel"})
+    assert p_warn["cost_plan"]["budget_ok"] is False
+    assert p_warn["cost_plan"]["budget_warning"] and "上限" in p_warn["cost_plan"]["budget_warning"]
+
+
+def test_funnel_run_flushes_incremental_manifest_and_job_progress(
+    ctx: _StudioContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OPT-05：Stage 1/2/3 增量刷新 manifest.counts/calls/stage 并同步更新 JobStore progress。"""
+    from musespiral.infra.ai import gateway as gateway_mod
+    from musespiral.jobs.runner import JobRunner
+
+    book = _make_local_novel(ctx.root, 6, name="progress.txt")
+    planned = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "mode": "funnel"})
+    run_id = planned["run_id"]
+    manifest_path = deconstruct_service.deconstruct_root(ctx.root) / run_id / "manifest.json"
+    observed_stages: list[str] = []
+    observed_done_mid_run: list[int] = []
+
+    def _stub(messages: list[dict[str, str]], *, task: str | None = None, **_kw: Any) -> str:
+        snap = json.loads(manifest_path.read_text(encoding="utf-8"))
+        observed_stages.append(str(snap.get("stage") or ""))
+        observed_done_mid_run.append(int((snap.get("counts") or {}).get("done") or 0))
+        if task == deconstruct_service.TASK_MAP:
+            return _MAP_CARD_YAML
+        if task == deconstruct_service.TASK_ARC:
+            return _ARC_CARD_YAML
+        if task == deconstruct_service.TASK_REDUCE:
+            return _REDUCE_REPORT_AND_BEATS
+        raise AssertionError(f"意外 task: {task}")
+
+    monkeypatch.setattr(gateway_mod, "_real_chat", _stub)
+    runner = JobRunner()
+    try:
+        job = runner.store.create(deconstruct_service.JOB_KIND, {"run_id": run_id})
+        res = deconstruct_service.run_now(ctx.root, run_id, runner=runner, job_id=job["id"])
+        assert res["status"] == "ready"
+        assert "map" in observed_stages and "arc" in observed_stages and "reduce" in observed_stages
+        assert any(d > 0 for d in observed_done_mid_run), "运行过程中 manifest.counts.done 应实时递增"
+        final_job = runner.get(job["id"])
+        assert final_job is not None and isinstance(final_job.get("progress"), dict)
+        assert final_job["progress"]["done"] == final_job["progress"]["total"]
+    finally:
+        runner.shutdown()
+
+
+def test_funnel_reduce_timeout_preserves_map_arc_and_marks_partial(
+    ctx: _StudioContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OPT-05：Stage 3 Reduce 超时/异常时保留 Map+Arc 产物并置 status=partial。"""
+    from musespiral.infra.ai import gateway as gateway_mod
+
+    book = _make_local_novel(ctx.root, 6, name="reduce-timeout.txt")
+    planned = deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book["id"], "mode": "funnel"})
+    run_id = planned["run_id"]
+    seen_timeouts: list[int] = []
+
+    def _stub(messages: list[dict[str, str]], *, task: str | None = None, timeout: int = 120, **_kw: Any) -> str:
+        if task == deconstruct_service.TASK_MAP:
+            return _MAP_CARD_YAML
+        if task == deconstruct_service.TASK_ARC:
+            return _ARC_CARD_YAML
+        if task == deconstruct_service.TASK_REDUCE:
+            seen_timeouts.append(timeout)
+            raise TimeoutError("read timed out")
+        raise AssertionError(f"意外 task: {task}")
+
+    monkeypatch.setattr(gateway_mod, "_real_chat", _stub)
+    res = deconstruct_service.run_now(ctx.root, run_id)
+    assert res["status"] == "partial"
+    assert res["counts"]["done"] == 6 and res["arcs"] >= 1
+    assert seen_timeouts == [deconstruct_service.REDUCE_TIMEOUT_SECONDS]
+    manifest = json.loads(
+        (deconstruct_service.deconstruct_root(ctx.root) / run_id / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == "partial"
+    assert "read timed out" in manifest["last_error"]
+    assert len(_chapter_files(ctx, run_id)) == 6
+    cache_dir = deconstruct_service.deconstruct_root(ctx.root) / "books" / planned["book_hash"]
+    assert list((cache_dir / "arcs").glob("arc_*.yaml"))
     assert manifest["sampling"]["raptor_arcs"] == manifest["arcs_count"]

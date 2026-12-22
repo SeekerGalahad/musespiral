@@ -7,6 +7,9 @@
  * - Record Schema：{ key, kind, root, path, content, cursor, baseHash, baseLength, updatedAt, schemaVersion }
  * - 同步影子：beforeunload / pagehide / visibilitychange(hidden) 写入 localStorage 键
  *   `ms.draft.emerg.<key>`（单条上限 200KB；严禁使用 sessionStorage）。
+ *
+ * v1.2 Wave 0：IndexedDB 读写、影子提升与 14 天 GC 抽离至懒加载模块 `draft_guard_idb.ts`，
+ * 入口壳 `dist/app.js` 仅保留同步脏态注册与紧急影子写入。
  */
 
 export const DB_NAME = 'musespiral_studio_drafts_v1';
@@ -138,6 +141,7 @@ export class DraftGuard {
   private readonly doc: Document | null;
 
   private dbPromise: Promise<IDBDatabase | null> | null = null;
+  private idbModPromise: Promise<typeof import('./draft_guard_idb')> | null = null;
   private readonly chains = new Map<string, Promise<unknown>>();
   private readonly pending = new Map<string, PendingSave>();
   private readonly dirtySources = new Map<string, RegisteredDirtySource>();
@@ -279,27 +283,17 @@ export class DraftGuard {
     return next;
   }
 
+  private loadIdbMod(): Promise<typeof import('./draft_guard_idb')> {
+    if (!this.idbModPromise) {
+      this.idbModPromise = import('./draft_guard_idb');
+    }
+    return this.idbModPromise;
+  }
+
   private openDb(): Promise<IDBDatabase | null> {
     if (!this.idbFactory) return Promise.resolve(null);
     if (this.dbPromise) return this.dbPromise;
-    this.dbPromise = new Promise((resolve) => {
-      try {
-        const req = this.idbFactory!.open(DB_NAME, DB_VERSION);
-        req.onupgradeneeded = () => {
-          const db = req.result;
-          const store = db.objectStoreNames.contains(STORE_NAME)
-            ? req.transaction!.objectStore(STORE_NAME)
-            : db.createObjectStore(STORE_NAME, { keyPath: 'key' });
-          if (!store.indexNames.contains('by_updated')) {
-            store.createIndex('by_updated', 'updatedAt', { unique: false });
-          }
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
-      } catch {
-        resolve(null);
-      }
-    });
+    this.dbPromise = this.loadIdbMod().then((m) => m.openDraftDb(this.idbFactory));
     return this.dbPromise;
   }
 
@@ -336,67 +330,18 @@ export class DraftGuard {
   }
 
   private async idbGet(key: string): Promise<DraftRecord | null> {
-    const db = await this.openDb();
-    if (!db) return null;
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).get(key);
-        req.onsuccess = () =>
-          resolve(req.result ? normalizeDraftRecord(req.result as Partial<DraftRecord>) : null);
-        req.onerror = () => resolve(null);
-      } catch {
-        resolve(null);
-      }
-    });
+    const [m, db] = await Promise.all([this.loadIdbMod(), this.openDb()]);
+    return m.idbGetRecord(db, key);
   }
 
   private async idbPut(record: DraftRecord): Promise<boolean> {
-    const db = await this.openDb();
-    if (!db) return false;
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).put(record);
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = () => resolve(false);
-        tx.onabort = () => resolve(false);
-      } catch {
-        resolve(false);
-      }
-    });
+    const [m, db] = await Promise.all([this.loadIdbMod(), this.openDb()]);
+    return m.idbPutRecord(db, record);
   }
 
   private async idbDelete(key: string): Promise<boolean> {
-    const db = await this.openDb();
-    if (!db) return false;
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).delete(key);
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = () => resolve(false);
-        tx.onabort = () => resolve(false);
-      } catch {
-        resolve(false);
-      }
-    });
-  }
-
-  private async idbGetAll(): Promise<DraftRecord[]> {
-    const db = await this.openDb();
-    if (!db) return [];
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).getAll();
-        req.onsuccess = () =>
-          resolve(Array.isArray(req.result) ? (req.result as DraftRecord[]) : []);
-        req.onerror = () => resolve([]);
-      } catch {
-        resolve([]);
-      }
-    });
+    const [m, db] = await Promise.all([this.loadIdbMod(), this.openDb()]);
+    return m.idbDeleteRecord(db, key);
   }
 
   put(rawRecord: Partial<DraftRecord>): Promise<boolean> {
@@ -498,50 +443,13 @@ export class DraftGuard {
   }
 
   async promoteAllShadows(): Promise<number> {
-    if (!this.storage) return 0;
-    let promoted = 0;
-    try {
-      const keys: string[] = [];
-      for (let i = 0; i < this.storage.length; i += 1) {
-        const k = this.storage.key(i);
-        if (k && k.startsWith(EMERG_PREFIX)) {
-          keys.push(k.slice(EMERG_PREFIX.length));
-        }
-      }
-      for (const draftKey of keys) {
-        await this.get(draftKey);
-        promoted += 1;
-      }
-    } catch {
-      // ignore storage enumeration issues
-    }
-    return promoted;
+    const m = await this.loadIdbMod();
+    return m.promoteShadowsWith(this.storage, (k) => this.get(k));
   }
 
   async gc(): Promise<number> {
-    const all = await this.idbGetAll();
-    if (!all.length) return 0;
-    const cutoff = Date.now() - GC_TTL_MS;
-    const toDelete = new Set<string>();
-    const alive: DraftRecord[] = [];
-    for (const row of all) {
-      if (!row?.key) continue;
-      if ((row.updatedAt || 0) < cutoff) {
-        toDelete.add(row.key);
-      } else {
-        alive.push(row);
-      }
-    }
-    if (alive.length > GC_MAX_RECORDS) {
-      alive.sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
-      for (let i = 0; i < alive.length - GC_MAX_RECORDS; i += 1) {
-        toDelete.add(alive[i].key);
-      }
-    }
-    for (const key of toDelete) {
-      await this.enqueue(key, () => this.idbDelete(key));
-    }
-    return toDelete.size;
+    const [m, db] = await Promise.all([this.loadIdbMod(), this.openDb()]);
+    return m.gcDraftRecords(db, (key) => this.enqueue(key, () => this.idbDelete(key)));
   }
 
   async init(): Promise<void> {

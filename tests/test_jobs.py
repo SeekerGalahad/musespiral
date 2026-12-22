@@ -16,7 +16,7 @@ from click.testing import CliRunner
 
 from musespiral.commands.jobs_cmds import jobs as jobs_cmd
 from musespiral.jobs.runner import JobFailure, JobRunner
-from musespiral.jobs.store import JobStore, jobs_path
+from musespiral.jobs.store import JobStore, JsonlJobStore, jobs_db_path, jobs_path
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +53,7 @@ def test_store_create_appends_queued_row() -> None:
     assert job["kind"] == "adapt"
     assert len(job["id"]) == 8  # 短 uuid
     assert job["created"]
-    assert jobs_path().is_file()
+    assert jobs_db_path().is_file()
     assert store.get(job["id"])["params"] == {"article": "a.md", "platform": "xhs"}
 
 
@@ -85,8 +85,8 @@ def test_store_update_merges_fields_and_missing_id_noop() -> None:
 
 
 def test_store_update_preserves_other_rows_byte_level() -> None:
-    """行级更新只改目标行：非 UTF-8 行 / CRLF 行尾 / 兄弟行全部字节原样。"""
-    store = JobStore()
+    """JSONL 兼容后端行级更新只改目标行：非 UTF-8 行 / CRLF 行尾 / 兄弟行全部字节原样。"""
+    store = JsonlJobStore()
     first = store.create("adapt", {"a": 1})
     second = store.create("adapt", {"b": 2})
     path = jobs_path()
@@ -117,8 +117,8 @@ def test_store_update_preserves_other_rows_byte_level() -> None:
 
 
 def test_store_clean_removes_terminal_rows_only() -> None:
-    """clean 只删 done/failed；queued/running/损坏行字节级保留。"""
-    store = JobStore()
+    """JSONL 兼容后端 clean 只删 done/failed；queued/running/损坏行字节级保留。"""
+    store = JsonlJobStore()
     keep_queued = store.create("adapt", {})
     keep_running = store.create("adapt", {})
     store.update(keep_running["id"], status="running")
@@ -134,7 +134,92 @@ def test_store_clean_removes_terminal_rows_only() -> None:
     lines = path.read_bytes().splitlines(keepends=True)
     assert lines[0] == corrupted
     assert {json.loads(l)["id"] for l in lines[1:]} == {keep_queued["id"], keep_running["id"]}
-    assert JobStore().clean() == 0  # 幂等：无可删行不重写文件
+    assert JsonlJobStore().clean() == 0  # 幂等：无可删行不重写文件
+
+
+def test_sqlite_store_auto_migrates_legacy_jsonl_once() -> None:
+    """ENG-04：首次打开 jobs.db 时幂等迁移旧 jobs.jsonl（跳过损坏行、保留原文件不删）。"""
+    path = jobs_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    legacy = (
+        b"\xff\xfe bad-bytes\n"
+        + b"{broken json\n"
+        + json.dumps({"id": "old00001", "kind": "adapt", "status": "done", "created": "2026-12-01T10:00:00"}).encode("utf-8") + b"\n"
+        + json.dumps({"id": "old00002", "kind": "pack", "status": "queued", "created": "2026-12-01T10:05:00"}).encode("utf-8") + b"\n"
+    )
+    path.write_bytes(legacy)
+
+    store = JobStore()
+    rows = store.list(limit=None)
+    assert [r["id"] for r in rows] == ["old00002", "old00001"]
+    assert jobs_db_path().is_file()
+    assert path.read_bytes() == legacy  # 原 jobs.jsonl 完整保留，方便回退
+
+    # 迁移仅执行一次：后续改写 jobs.jsonl 不覆盖 SQLite 中的状态
+    store.update("old00002", status="done")
+    path.write_bytes(b"{}")
+    assert store.get("old00002")["status"] == "done"
+    assert store.clean() == 2
+    assert store.list(limit=None) == []
+
+
+def test_sqlite_store_clean_preserves_rate_limited() -> None:
+    """SQLite clean 只删 done/failed，保留 queued/running/rate_limited。"""
+    store = JobStore()
+    j_q = store.create("adapt", {})
+    j_r = store.create("adapt", {})
+    store.update(j_r["id"], status="running")
+    j_p = store.create("fiction_audiobook", {})
+    store.update(j_p["id"], status="rate_limited")
+    j_d = store.create("adapt", {})
+    store.update(j_d["id"], status="done")
+    j_f = store.create("adapt", {})
+    store.update(j_f["id"], status="failed", error="err")
+
+    assert store.clean() == 2
+    kept_ids = {r["id"] for r in store.list(limit=None)}
+    assert kept_ids == {j_q["id"], j_r["id"], j_p["id"]}
+    assert store.clean() == 0
+
+
+def test_sqlite_store_concurrent_writes_wal() -> None:
+    """ENG-04：多线程高并发写入 SQLite WAL 无锁异常且零丢行。"""
+    store = JobStore()
+    errors: list[BaseException] = []
+    created_ids: list[str] = []
+    ids_lock = threading.Lock()
+
+    def worker(idx: int) -> None:
+        try:
+            for n in range(10):
+                j = store.create("adapt", {"worker": idx, "n": n})
+                store.update(j["id"], status="running", phase="1/2")
+                store.update(j["id"], status="done", result={"ok": True})
+                with ids_lock:
+                    created_ids.append(j["id"])
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15)
+    assert not errors, errors
+    assert len(created_ids) == 60
+    rows = store.list(limit=None)
+    assert len(rows) == 60
+    assert all(r["status"] == "done" and r["result"] == {"ok": True} for r in rows)
+
+
+def test_store_backend_env_fallback_to_jsonl(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MUSESPIRAL_JOBS_BACKEND=jsonl 可显式回退到 JSONL 后端。"""
+    monkeypatch.setenv("MUSESPIRAL_JOBS_BACKEND", "jsonl")
+    store = JobStore()
+    job = store.create("adapt", {"mode": "fallback"})
+    assert jobs_path().is_file()
+    assert not jobs_db_path().exists()
+    assert store.get(job["id"])["params"] == {"mode": "fallback"}
 
 
 # ---- runner：生命周期 / 失败 / 进度 / 孤儿恢复 / 并发 ----
@@ -333,3 +418,55 @@ def test_runner_cancel_terminal_and_unknown_rejected(runner: JobRunner) -> None:
     assert runner.cancel(job_id) is False
     assert runner.cancel("00000000") is False
     assert runner.is_cancelled("00000000") is False
+
+
+# ---- OPT-06 双通道（_ai_pool / _fast_pool）+ set_progress ----
+
+
+def test_runner_dual_pools_prevent_head_of_line_blocking() -> None:
+    """OPT-06：慢 AI 任务占满 _ai_pool(2 线程) 时，plugin_pipeline / localbook_fetch 走 _fast_pool 不被阻塞。"""
+    runner = JobRunner(max_workers=2)
+    release = threading.Event()
+    ai_started = threading.Barrier(2, timeout=5)
+    try:
+        def slow_ai(_jid: str) -> str:
+            ai_started.wait()
+            release.wait(timeout=5)
+            return "ai-done"
+
+        ai1 = runner.submit("fiction_deconstruct", {}, slow_ai)
+        ai2 = runner.submit("agent_run", {}, slow_ai)
+        # 等两慢任务均进入 running 占满 _ai_pool
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if (runner.get(ai1) or {}).get("status") == "running" and (runner.get(ai2) or {}).get("status") == "running":
+                break
+            time.sleep(0.01)
+
+        fast1 = runner.submit("plugin_pipeline", {}, lambda _jid: {"fast": 1})
+        fast2 = runner.submit("localbook_fetch", {}, lambda _jid: {"fast": 2})
+        # 两个快任务必须在慢 AI 释放前直接完成
+        assert _wait_terminal(runner, fast1, timeout=2.0)["status"] == "done"
+        assert _wait_terminal(runner, fast2, timeout=2.0)["status"] == "done"
+        assert (runner.get(ai1) or {}).get("status") == "running"
+        assert (runner.get(ai2) or {}).get("status") == "running"
+
+        release.set()
+        assert _wait_terminal(runner, ai1)["status"] == "done"
+        assert _wait_terminal(runner, ai2)["status"] == "done"
+    finally:
+        release.set()
+        runner.shutdown()
+
+
+def test_runner_set_progress_updates_store(runner: JobRunner) -> None:
+    """OPT-05：set_progress 原子写入 progress 与 phase。"""
+    def fn(jid: str) -> dict:
+        runner.set_progress(jid, done=3, total=10, stage="Stage 1 逐章建卡 3/10")
+        return {"ok": True}
+
+    job_id = runner.submit("fiction_deconstruct", {}, fn)
+    job = _wait_terminal(runner, job_id)
+    assert job["status"] == "done"
+    assert job["progress"] == {"done": 3, "total": 10, "stage": "Stage 1 逐章建卡 3/10"}
+    assert job["phase"] == "Stage 1 逐章建卡 3/10"

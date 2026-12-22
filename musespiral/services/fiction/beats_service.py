@@ -164,7 +164,7 @@ _EXTRACT_LEAD = "```"
 
 
 def _extract_yaml_block(text: str) -> str:
-    """宽容解析：取首个代码围栏体；无围栏时按原文整体尝试。"""
+    """宽容解析：取首个代码围栏体；无围栏时从 schema_version:/beats:/{ 起截取。"""
     lines = text.splitlines()
     inside = False
     body: list[str] = []
@@ -177,21 +177,67 @@ def _extract_yaml_block(text: str) -> str:
             break
         if inside:
             body.append(line)
-    return "\n".join(body).strip() if inside else text.strip()
+    if inside and body:
+        return "\n".join(body).strip()
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith(("schema_version:", "beats:", "{", "[")):
+            return "\n".join(lines[i:]).strip()
+    return text.strip()
 
 
-def _parse_sheet(raw: str, node_id: str) -> BeatSheet:
-    """模型输出 → BeatSheet（章节 id 缺省回落请求的 node_id）。"""
-    sheet = sheet_from_yaml(_extract_yaml_block(raw))
+def _parse_sheet(raw: str, node_id: str, known_hooks: set[str] | None = None) -> BeatSheet:
+    """模型输出 → BeatSheet（宽容规范化：补缺省 id/字数、清末拍悬空 handoff、过滤未知伏笔）。"""
+    import re
+    import yaml
+
+    extracted = _extract_yaml_block(raw)
+    try:
+        data = yaml.safe_load(extracted)
+    except yaml.YAMLError as exc:
+        raise BeatsError(f"节拍表 YAML 解析失败: {exc}") from None
+    if isinstance(data, list):
+        data = {"schema_version": 1, "chapter": node_id, "beats": data}
+    if not isinstance(data, dict) or not isinstance(data.get("beats"), list):
+        raise BeatsError("模型输出缺少 beats 列表")
+    norm_beats: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    raw_beats = [b for b in data["beats"] if isinstance(b, dict)]
+    for i, row in enumerate(raw_beats, 1):
+        item = dict(row)
+        bid = str(item.get("id") or "").strip()
+        if not bid or bid in seen_ids:
+            bid = f"b{i:02d}"
+            while bid in seen_ids:
+                bid = f"{bid}x"
+        seen_ids.add(bid)
+        item["id"] = bid
+        raw_tc = item.get("target_chars")
+        tc = 0
+        if isinstance(raw_tc, int) and not isinstance(raw_tc, bool):
+            tc = raw_tc
+        elif raw_tc is not None:
+            m = re.search(r"\d+", str(raw_tc))
+            if m:
+                tc = int(m.group(0))
+        item["target_chars"] = tc if tc > 0 else 400
+        if i == len(raw_beats):
+            item["handoff_to_next"] = ""
+        if known_hooks is not None and isinstance(item.get("hook_refs"), list):
+            item["hook_refs"] = [str(h) for h in item["hook_refs"] if str(h) in known_hooks]
+        norm_beats.append(item)
+    from ...core.fiction.beats import sheet_from_data
+
+    sheet = sheet_from_data(
+        {
+            "schema_version": data.get("schema_version") or 1,
+            "chapter": str(data.get("chapter") or node_id).strip() or node_id,
+            "brief": str(data.get("brief") or "").strip(),
+            "beats": norm_beats,
+        }
+    )
     if not sheet.beats:
         raise BeatsError("模型输出里没有任何节拍")
-    if not sheet.chapter:
-        sheet = BeatSheet(
-            schema_version=sheet.schema_version,
-            chapter=node_id,
-            brief=sheet.brief,
-            beats=sheet.beats,
-        )
     return sheet
 
 
@@ -273,12 +319,13 @@ def generate_beats_now(
 
     sheet: BeatSheet | None = None
     raw = ""
+    known_hooks = hook_ids(BookFs(root, slug))
     for temperature in (DEFAULT_TEMPERATURE, RETRY_TEMPERATURE):
         out = _chat(messages, temperature=temperature, chat_fn=chat_fn)
         raw = str(out.get("text") or "")
         try:
-            candidate = _parse_sheet(raw, node_id)
-            issues = validate_beats(candidate, hook_exists=hook_ids(BookFs(root, slug)))
+            candidate = _parse_sheet(raw, node_id, known_hooks=known_hooks)
+            issues = validate_beats(candidate, hook_exists=known_hooks)
             errors = [i for i in issues if i.severity == "error"]
             if errors:
                 raise BeatsError("; ".join(i.message for i in errors))

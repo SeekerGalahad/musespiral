@@ -215,6 +215,9 @@ def _rewrite_local_videos(html: str, root: Path, article_path: Path) -> str:
 _ASSET_TYPES: dict[str, str] = {
     "js": "application/javascript",
     "css": "text/css",
+    # 壳 favicon（ui.tmpl.html <link rel="icon">）走 assets/ 静态面；svg 仍恒拒
+    # （同源脚本执行面），png 为纯位图无脚本能力。
+    "png": "image/png",
 }
 
 # 产物目录：musespiral/studio/assets/（pyproject package-data 已含 studio/assets/*，

@@ -272,7 +272,7 @@ def test_ghost_write_task_key_is_chat_whitelisted():
     """ghost_write 在 TASKS 白名单（routing/覆盖/ai check/per_task 预算自动继承）。"""
     assert "ghost_write" in TASKS
     # 21→22 计数锁（扩键必须在此显式登记新总数；与 test_editor_ai 的锁互为双保险）
-    assert len(TASKS) == 47  # 拆书后 43；D1-M0 43→45（voice_distill/attribution_brief）；P1-2 +material_enrich；P2 +evidence_extract
+    assert len(TASKS) == 52  # 拆书后 43；D1-M0 43→45（voice_distill/attribution_brief）；P1-2 +material_enrich；P2 +evidence_extract
     assert "image_generate" not in TASKS, "chat 白名单不得被非 chat 键污染（G1 判例）"
 
 

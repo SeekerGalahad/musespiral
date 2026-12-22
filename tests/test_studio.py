@@ -1685,15 +1685,15 @@ def test_r7_endpoints_traversal_guarded(server, studio_root: Path, tmp_path: Pat
 
 
 def test_ui_has_edit_tab_and_annotation_tools() -> None:
-    """壳+core.js+views/*.js：编辑 tab 结构（textarea/行号列/批注侧栏/AI 按钮/保存）。
+    """article 视图（TS 模块）：编辑 tab 结构（textarea/行号列/批注侧栏/AI 按钮/保存）。
 
-    M3（2026-11-19）按视图拆分后，编辑 tab 渲染与批注接线随 article 视图进
-    assets/views/article.js，断言面取 core+views 合并面。
+    ENG-03 Slice 3（4226f649d）已将 article 视图自 assets/views/article.js 迁入
+    frontend/src/views/article/*.ts（确认弹层直调 askConfirm）。
     """
     src = _UI_HTML.read_text(encoding="utf-8") + "\n" + _CORE_JS.read_text(encoding="utf-8")
-    _vdir = _CORE_JS.parent / "views"
-    if _vdir.is_dir():
-        src += "\n" + "\n".join(p.read_text(encoding="utf-8") for p in sorted(_vdir.glob("*.js")))
+    _art_ts_dir = Path(__file__).resolve().parent.parent / "frontend" / "src" / "views" / "article"
+    if _art_ts_dir.is_dir():
+        src += "\n" + "\n".join(p.read_text(encoding="utf-8") for p in sorted(_art_ts_dir.rglob("*.ts")))
     for token in (
         'data-tab="edit"',        # 编辑 tab
         'data-panel="edit"',
@@ -1704,18 +1704,17 @@ def test_ui_has_edit_tab_and_annotation_tools() -> None:
         "edit-annotate-toggle",   # 批注模式开关
         "edit-annotate-ai",       # 按批注 AI 修改
         "按批注 AI 修改",
-        "editConfirm",            # 编辑环节确认弹层（askConfirm 薄封装）
+        "askConfirm",             # 编辑环节确认弹层
         "annotPost",              # 批注增删共用 POST
     ):
         assert token in src, token
-    # 新端点走模板字面量（单引号契约集不变，集成阶段统一收编）
     for token in (
-        "`/api/article/body?path=${",
-        "`/api/article/save`",
-        "`/api/annotations?path=${",
-        "`/api/annotations/add`",
-        "`/api/annotations/delete`",
-        "`/api/action/annotate_rewrite`",
+        "/api/article/body",
+        "/api/article/save",
+        "/api/annotations?path=",
+        "/api/annotations/add",
+        "/api/annotations/delete",
+        "/api/action/annotate_rewrite",
     ):
         assert token in src, token
 

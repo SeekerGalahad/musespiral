@@ -82,6 +82,7 @@ from .book_compile_actions import ROUTES as _BOOK_COMPILE_ROUTES  # Tier C C1 �
 from .fiction_actions import ROUTES as _FICTION_ROUTES  # Tier C C2/C3/C4 小说能力包（契约 §3.30）
 from .derive_actions import ROUTES as _DERIVE_ROUTES  # Tier C C5 IP 衍生（契约 §3.31）
 from .deconstruct_actions import ROUTES as _DECONSTRUCT_ROUTES  # 拆书实验室（契约 §3.32）
+from .brand_kit_actions import ROUTES as _BRAND_KIT_ROUTES  # Wave 1-1B：Brand Kit 视觉资产包
 from .voice_actions import ROUTES as _VOICE_ROUTES  # Wave D-1 M1：文风蒸馏与保存
 from .insight_actions import ROUTES as _INSIGHT_ROUTES  # Wave D-1 M2：归因简报
 from .backup_actions import ROUTES as _BACKUP_ROUTES  # Wave D-1 M2：Git 灾备
@@ -90,6 +91,23 @@ from .enrich_actions import ROUTES as _MATERIALS_ENRICH_ROUTES  # P1-2：预加�
 from .materials_compact_actions import ROUTES as _MATERIALS_COMPACT_ROUTES  # P0-3b：JSONL 压缩（同步零 job）
 from .highlights_actions import ROUTES as _HIGHLIGHTS_ROUTES  # P2-1：文内 Highlight 四动作（confirm 闸门）
 from .capture_actions import ROUTES as _CAPTURE_ROUTES  # Wave E E-S2：捕获窄门三 JSON 动作
+from .bible_actions import ROUTES as _BIBLE_ROUTES  # SB-M3：逆向设定集 resolve/adopt
+from .handlers.style_dna import (
+    _action_style_dna_bind,
+    _action_style_dna_delete,
+    _action_style_dna_save,
+)
+from .handlers.feedback_loop import (
+    _action_feedback_constraints_delete,
+    _action_feedback_constraints_update,
+    _action_feedback_distill_actions,
+    _action_feedback_promote_constraints,
+    _action_feedback_promote_topics,
+)
+from .handlers.radar import (
+    _action_radar_draft,
+    _action_radar_import,
+)
 from .security import _StudioContext
 
 _ACTION_ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = {
@@ -132,6 +150,7 @@ _ACTION_ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, A
     # deconstruct_actions.py。本表 139→143（+ 二进制旁路 1 + 动态段 3 = POST 147）。
     **_DECONSTRUCT_ROUTES,
     # Wave D-1 M1（2026-12-10）：文风蒸馏（样本不足不建 job）与保存。POST 151→153。
+    **_BRAND_KIT_ROUTES,
     **_VOICE_ROUTES,
     # Wave D-1 M2（2026-12-10）：归因简报与 Git 灾备。POST 153→155。
     **_INSIGHT_ROUTES,
@@ -153,4 +172,23 @@ _ACTION_ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, A
     # 另 2 条二进制 POST（/api/localbook/upload、/api/capture/media）走
     # server._BINARY_POST_ROUTES 旁路。POST 158→163。
     **_CAPTURE_ROUTES,
+    # SB-M3 百万级长篇逆向设定集（2026-12-12，契约 §3.33，正典=《musespiral-百万级长篇
+    # 逆向设定集-详细设计-2026-12-12》§3.2.3/§4.2/§5.2）：消歧表人工校正+检查点续跑
+    # （/api/deconstruct/bible/resolve）与勾选幂等入素材库（/api/deconstruct/bible/adopt）
+    # 共 2 条，执行体在 bible_actions.py。POST 163→165。
+    **_BIBLE_ROUTES,
+    # Wave 3 轨道 C1：跨作品风格基因库与资产锁（+3 POST）
+    "/api/style-dna/save": _action_style_dna_save,
+    "/api/style-dna/delete": _action_style_dna_delete,
+    "/api/style-dna/bind": _action_style_dna_bind,
+    # Wave 3 轨道 C2：读者反馈提炼与写作约束/选题回流闭环（+3 POST）
+    "/api/feedback/distill_actions": _action_feedback_distill_actions,
+    "/api/feedback/promote_constraints": _action_feedback_promote_constraints,
+    "/api/feedback/promote_topics": _action_feedback_promote_topics,
+    # v1.3 Wave 2 轨道 E2：读者反馈写作约束启用/暂停/修订与删除（+2 POST）
+    "/api/feedback/constraints/update": _action_feedback_constraints_update,
+    "/api/feedback/constraints/delete": _action_feedback_constraints_delete,
+    # v1.3 Wave 1 轨道 E1：资讯雷达可视化导入与一键草稿（+2 POST）
+    "/api/radar/import": _action_radar_import,
+    "/api/radar/draft": _action_radar_draft,
 }

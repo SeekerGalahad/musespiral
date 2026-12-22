@@ -33,6 +33,7 @@ from .commands.pipeline_cmds import pipeline
 from .commands.plrun_cmds import plrun
 from .commands.poster_cmds import poster
 from .commands.publish_cmds import publish, stats, submit
+from .commands.radar_cmds import radar
 from .commands.restore_cmds import restore
 from .commands.site_cmds import site
 from .commands.status_cmds import status
@@ -101,6 +102,7 @@ cli.add_command(site)  # G-T6 静态站导出（2026-11-19）：build（CLI-only
 cli.add_command(tts)  # G-T5 TTS 朗读（调研吸收 §六）：<stem>.mp3 落文章目录
 cli.add_command(mcp)  # Tier B-1 B3：MCP 本地工作台枢纽（stdio JSON-RPC 2.0）
 cli.add_command(materials)  # P0-3b：素材库维护（materials compact）
+cli.add_command(radar)  # v1.2 轨道 D2：knowledge-hub 资讯雷达桥接（preview/import）
 
 
 if __name__ == "__main__":

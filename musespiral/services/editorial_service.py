@@ -153,11 +153,18 @@ def editorial_path(article_path: str | Path) -> Path:
     return path.with_name(path.stem + EDITORIAL_SUFFIX)
 
 
+_INTERNAL_ANCHOR_LINE_RE = re.compile(
+    r"^\s*<!--(?:b:[A-Za-z0-9_-]+|/?ai:block\b[^>]*)-->\s*$"
+)
+
+
 def _format_numbered_body(body_lines: Sequence[str], max_chars: int = _MAX_BODY_CHARS) -> str:
     out: list[str] = []
     used = 0
     for idx, line in enumerate(body_lines, 1):
-        entry = f"{idx:04d} | {line}"
+        # 屏蔽内部块锚点注释（保留原 1-based 行号不偏移），避免编审误报 HTML 注释残留
+        display = "" if _INTERNAL_ANCHOR_LINE_RE.match(line) else line
+        entry = f"{idx:04d} | {display}"
         if used + len(entry) + 1 > max_chars:
             break
         out.append(entry)

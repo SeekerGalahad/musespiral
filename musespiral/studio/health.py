@@ -17,6 +17,7 @@ article 状态栏），改成五键即破坏 UI 且违反「前端零字节」�
 from __future__ import annotations
 
 import importlib.metadata
+import importlib.util
 import shutil
 import time
 from typing import Any
@@ -25,6 +26,7 @@ from .. import __version__, config
 from ..core.content import themes
 from ..infra.ai import load_ai_config
 from ..infra.images.base import load_host_config
+from ..jobs.store import backend_name as jobs_backend_name
 from ..browser import cookies
 from .actions import _runner
 from .security import _StudioContext
@@ -42,7 +44,17 @@ _HEALTH_COOKIE_PLATFORMS: tuple[str, ...] = ("channels", "douyin", "xhs", "kuais
 _SERVER_START_TS: float = time.time()
 
 
-def _health_payload(ctx: _StudioContext) -> dict[str, Any]:
+def _probe_dependencies() -> dict[str, bool]:
+    """ENG-04 零网络/零子进程轻量探测重依赖可用性。"""
+    return {
+        "ffmpeg": shutil.which("ffmpeg") is not None,
+        "playwright": importlib.util.find_spec("playwright") is not None,
+        "edge_tts": importlib.util.find_spec("edge_tts") is not None,
+        "pillow": importlib.util.find_spec("PIL") is not None,
+    }
+
+
+def _health_payload(ctx: _StudioContext, *, include_doctor: bool = False) -> dict[str, Any]:
     """GET /api/health：环境健康面板数据面（§十七 F20）。
 
     数据源全部复用现有探测：config.list_accounts / ai.load_ai_config /
@@ -94,14 +106,14 @@ def _health_payload(ctx: _StudioContext) -> dict[str, Any]:
         }
     )
     jobs_payload = (
-        {"error": "jobs.jsonl 不可读"}
+        {"error": "任务存储不可读"}
         if _broken(rows)
         else {
             "queued": sum(1 for job in rows if job.get("status") == "queued"),
             "running": sum(1 for job in rows if job.get("status") == "running"),
         }
     )
-    return {
+    payload: dict[str, Any] = {
         "version": __version__,
         "root": str(ctx.root),
         "disk_free_gb": round(usage.free / 2**30, 1),
@@ -112,6 +124,11 @@ def _health_payload(ctx: _StudioContext) -> dict[str, Any]:
         "jobs": jobs_payload,
         "themes": {"user_count": sum(1 for _n, src in themes.list_all() if src == "用户")},
     }
+    if include_doctor:
+        payload["dependencies"] = _probe_dependencies()
+        # ENG-04 slice 3：任务存储后端名（sqlite 默认 / jsonl 回退）只报名称不含路径
+        payload["jobs_backend"] = jobs_backend_name()
+    return payload
 
 
 # ---- W1-B1：轻量探针面（五键，ctl.sh smoke / 外部探针消费）----

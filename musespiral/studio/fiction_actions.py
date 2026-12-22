@@ -466,7 +466,9 @@ def patches_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[st
 
 
 def pov_audit_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    """GET /api/book/pov/audit?slug=&node=：确定性 POV 审计（零 LLM 纯读）。"""
+    """GET /api/book/pov/audit?slug=&node=：确定性 POV 审计 + 章节实时体检（零 LLM 纯读）。"""
+    from ..core.fiction.chapter_health import check_chapter_health
+
     slug = _slug_of({"slug": _q(query, "slug")})
     node_id = _node_of({"node_id": _q(query, "node")})
     try:
@@ -475,7 +477,22 @@ def pov_audit_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[
         raise _HttpError(404, str(exc)) from None
     except (pov_service.PovAuditError, ValueError) as exc:
         raise _HttpError(400, str(exc)) from None
-    return {"ok": True, **out}
+
+    # Phase 5B (HR-03)：零新增路由，附带三维度实时体检（新实体 / 伏笔提醒 / 设定冲突）
+    try:
+        node = load_node(ctx.root, slug, node_id)
+        cards = codex_service.list_cards(ctx.root, slug)
+        cursor = _cursor_from_book(ctx.root, slug, node_id)
+        hv = hooks_service.hooks_view(ctx.root, slug, cursor=cursor)
+        hooks_list = hv.get("hooks") if isinstance(hv, dict) else []
+        health = check_chapter_health(
+            getattr(node, "body", "") or "",
+            cards=cards,
+            hooks=hooks_list if isinstance(hooks_list, list) else [],
+        )
+    except Exception:
+        health = check_chapter_health("")
+    return {"ok": True, **out, "health": health}
 
 
 def reopen_impact_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[str, Any]:

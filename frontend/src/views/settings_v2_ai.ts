@@ -121,7 +121,9 @@ export function mountSettingsAiSection(host: HTMLElement, ctx: SettingsPanelCtx)
       if (!model.length) bars.append(el('p', 'ms-set2-note', '近 7 日无 AI 调用'));
       for (const bar of model) {
         const row = el('div', 'pbar');
-        row.append(el('span', 'pbar-name', bar.name));
+        const nameEl = el('span', 'pbar-name', bar.name);
+        nameEl.setAttribute('title', bar.name);
+        row.append(nameEl);
         const track = el('span', 'pbar-track');
         const fill = el('span', 'pbar-fill');
         fill.setAttribute('style', `width:${bar.pct}%`);

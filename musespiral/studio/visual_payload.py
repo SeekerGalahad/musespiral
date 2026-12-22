@@ -32,6 +32,14 @@ def _visual_design_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> 
     except ValueError as exc:  # 含恶意 SVG 复验拒绝（F72-T5）
         return _error_payload(exc, ctx.root)
     if design is None:
+        if (_query_str(query, "optional") or "").strip().lower() in ("1", "true", "yes"):
+            return {
+                "ok": True,
+                "exists": False,
+                "article": rel,
+                "design": None,
+                "style_lock": None,
+            }
         raise _HttpError(404, "无设计稿（缺少 design.json），先存稿")
     svg_path = visual_service.design_dir(article) / str(
         design.get("svg") or visual_service._SVG_NAME.get(design["kind"], "cover.svg")  # noqa: SLF001

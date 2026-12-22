@@ -398,26 +398,3 @@ def test_http_post_sources_with_ai_config_roundtrip(env, ai_on) -> None:
         thread.join(timeout=2)
 
 
-def test_frontend_source_ai_config_wiring() -> None:
-    """前端结构断言（N-3 ⚙ 按钮 + 弹窗四字段 + 保存接线）：渲染含 data-srcai、
-    弹窗含 sac-* 字段，点击/保存事件已绑定。"""
-    from pathlib import Path
-
-    js = (Path(__file__).resolve().parent.parent / "musespiral" / "studio"
-          / "assets" / "views" / "sources.js").read_text(encoding="utf-8")
-    html = (Path(__file__).resolve().parent.parent / "musespiral" / "studio"
-            / "ui.views" / "sources.html").read_text(encoding="utf-8")
-    # 渲染出的行含 ⚙ 点击锚
-    assert "data-srcai=" in js
-    # 弹窗四字段（profile/model/temperature/prompt_override）
-    for fid in ("sac-profile", "sac-model", "sac-temp", "sac-prompt", "sac-ok"):
-        assert f'id="{fid}"' in html, f"弹窗字段 {fid} 缺失"
-    assert 'id="src-aicfg"' in html
-    # 保存走 POST /api/sources 且带 ai_config
-    assert "postJSON('/api/sources'" in js
-    assert "ai_config:cfg" in js
-    # 点击/保存事件已绑定
-    assert "$('sac-ok').addEventListener('click',srcAiSave)" in js
-    # W2 重设计（2026-11-24）：AI 配置入口从表格行内 ⚙ 改为源设置抽屉按钮
-    assert "data-srcai=\"'+esc(s.id)+'\"" in js  # 抽屉渲染带 data-srcai
-    assert "function srcAiOpen(id){" in js

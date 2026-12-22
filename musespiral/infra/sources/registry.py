@@ -30,14 +30,17 @@ SOURCES_FILE = "sources.json"
 
 # 源类型枚举（B 采集扩展 §1.1：rss 本期开闸——feedparser 投产；
 # N-2 2026-11-21 增 internal——musespiral 自产文章库，scan_root 指文章根，
-# 刷新经 materials_service.refresh_internal_articles 扫目录产素材）
-SOURCE_TYPES: tuple[str, ...] = ("radar_hub", "kb", "dir", "rss", "internal")
+# 刷新经 materials_service.refresh_internal_articles 扫目录产素材；
+# v1.4 F1 增 favvault_nexus——本地/Tailscale FavVault-Nexus 知识总线）
+SOURCE_TYPES: tuple[str, ...] = ("radar_hub", "kb", "dir", "rss", "internal", "favvault_nexus")
 
 # rss 源 config 缺省（B 正典 §二 F65-C-1：interval 360 分钟/max_items 50）
 RSS_DEFAULT_INTERVAL_MINUTES = 360
 RSS_DEFAULT_MAX_ITEMS = 50
 RSS_INTERVAL_BOUNDS = (15, 10000)
 RSS_MAX_ITEMS_BOUNDS = (1, 500)
+FAVVAULT_DEFAULT_LIMIT = 20
+FAVVAULT_LIMIT_BOUNDS = (1, 100)
 
 # 健康三态（正典 §1.1 health.status；unknown=从未探测）
 HEALTH_STATUSES: tuple[str, ...] = ("ok", "down", "unknown")
@@ -178,6 +181,10 @@ def normalize_source(row: Any) -> dict[str, Any] | None:
         if isinstance(cfg, dict):
             cfg.setdefault("interval_minutes", RSS_DEFAULT_INTERVAL_MINUTES)
             cfg.setdefault("max_items", RSS_DEFAULT_MAX_ITEMS)
+    elif out.get("type") == "favvault_nexus":
+        cfg = out.get("config")
+        if isinstance(cfg, dict):
+            cfg.setdefault("limit", FAVVAULT_DEFAULT_LIMIT)
     subs = out.get("subscriptions")
     out["subscriptions"] = list(subs) if isinstance(subs, list) else []
     cfg = out.get("config")
@@ -277,6 +284,21 @@ def validate_source(source: dict[str, Any]) -> None:
                 continue  # 缺省 normalize_source 补
             if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
                 raise ValueError(f"{key} 必须是 {low}-{high} 的整数")
+    elif stype == "favvault_nexus":
+        if "token" in cfg and str(cfg.get("token") or "").strip():
+            raise ValueError(
+                "FavVault-Nexus 令牌不得写入 sources.json，请通过环境变量 "
+                "FAVVAULT_NEXUS_TOKEN 或 ~/.config/favvault/musespiral.token 提供"
+            )
+        base = cfg.get("base")
+        if base is not None and str(base).strip():
+            from . import favvault_nexus as _fvn
+            _fvn.validate_nexus_base(str(base))
+        limit = cfg.get("limit")
+        if limit is not None:
+            lo, hi = FAVVAULT_LIMIT_BOUNDS
+            if not isinstance(limit, int) or isinstance(limit, bool) or not lo <= limit <= hi:
+                raise ValueError(f"favvault_nexus limit 必须是 {lo}-{hi} 的整数")
     elif "base" in cfg:
         raise ValueError(f"type={stype} 源不接受 config.base（回环钉死只属 radar_hub）")
     elif stype == "dir":

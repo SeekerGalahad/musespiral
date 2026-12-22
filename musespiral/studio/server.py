@@ -110,6 +110,47 @@ def _parse_topics(query: dict[str, list[str]]) -> frozenset[str] | None:
     return frozenset(parts) if parts else None
 
 
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _extract_hostname(host_value: str) -> str:
+    """从 Host 或 netloc 提取小写主机名（去掉端口与 IPv6 方括号）。"""
+    raw = host_value.strip().lower()
+    if raw.startswith("["):
+        end = raw.find("]")
+        return raw[1:end] if end > 1 else ""
+    if ":" in raw:
+        return raw.rsplit(":", 1)[0]
+    return raw
+
+
+def _check_local_post_guard(headers: Any) -> None:
+    """本地 POST 守卫（ENG-04）：防 DNS Rebinding（Host）与跨站 CSRF（Origin）。
+
+    - Host 若存在，主机名须为 loopback（127.0.0.1 / localhost / ::1），否则 403。
+    - Origin 若存在，须与 `http://<Host>` 同源或为 loopback 同协议来源，否则 403。
+    - 无 Origin（同源脚本/CLI/urllib 单测）放行。
+    """
+    if not hasattr(headers, "get"):
+        return
+    host = (headers.get("Host") or "").strip()
+    if host and _extract_hostname(host) not in _LOOPBACK_HOSTS:
+        raise _HttpError(403, f"拒绝非本机 Host 的 POST 请求: {host}")
+    origin = (headers.get("Origin") or "").strip()
+    if not origin:
+        return
+    parsed = urlparse(origin)
+    orig_host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or orig_host not in _LOOPBACK_HOSTS:
+        raise _HttpError(403, f"拒绝跨站 Origin 的 POST 请求: {origin}")
+    if host and origin.rstrip("/").lower() != f"http://{host}".lower():
+        # 允许同为 loopback 主机且端口一致（如 localhost:PORT vs 127.0.0.1:PORT）
+        host_port = host.rsplit(":", 1)[1] if ":" in host and not host.endswith("]") else ""
+        orig_port = str(parsed.port) if parsed.port else ""
+        if host_port != orig_port:
+            raise _HttpError(403, f"拒绝跨端口 Origin 的 POST 请求: {origin}")
+
+
 def _make_handler(ctx: _StudioContext, *, lan_drop: bool = False) -> type[BaseHTTPRequestHandler]:
     """构造 Studio Handler（closure 持有上下文，与 preview._make_handler 同风格）。
 
@@ -185,7 +226,13 @@ def _make_handler(ctx: _StudioContext, *, lan_drop: bool = False) -> type[BaseHT
                     return
                 if capture_actions.is_capture_path(path):
                     # 捕获面 CORS 门（未登记 Origin → 403）；回显头由 _send 统一补。
+                    if method == "POST":
+                        host = (self.headers.get("Host") or "").strip() if hasattr(self.headers, "get") else ""
+                        if host and _extract_hostname(host) not in _LOOPBACK_HOSTS:
+                            raise _HttpError(403, f"拒绝非本机 Host 的 POST 请求: {host}")
                     self._cors_origin = capture_actions.cors_origin(self.headers)
+                elif method == "POST":
+                    _check_local_post_guard(self.headers)
                 if path == "/":
                     if method != "GET":
                         raise _HttpError(405, "方法不允许（仅 GET/POST）")

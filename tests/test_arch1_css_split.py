@@ -17,8 +17,8 @@ import re
 from pathlib import Path
 
 STUDIO = Path(__file__).resolve().parent.parent / "musespiral" / "studio"
-LAZY = ["sources", "material", "books", "compose", "design", "insight",
-        "article", "settings", "plugins", "plugin-run", "reader", "prompts"]
+# Phase 4 + ENG-03 Slice 1-4：14 个纯 TS 视图的旧壳 CSS 产物已全部物理退役
+LAZY: list[str] = []
 FIRST = "publish"
 VIEW_CSS_GZIP_MAX = 8 * 1024  # 8KiB gzip 硬门（远宽于当前单视图 CSS gzip ~1.5-2.5KiB）
 
@@ -60,8 +60,12 @@ def test_ensure_view_loads_css_before_html_and_js() -> None:
         ("ui.js", (STUDIO / "ui.js").read_text(encoding="utf-8")),
         ("core.js 产物", (STUDIO / "assets" / "core.js").read_text(encoding="utf-8")),
     ]
+    ui_src_core_dir = STUDIO / "ui_src" / "core"
     ui_src_core = STUDIO / "ui_src" / "core.js"
-    if ui_src_core.is_file():
+    if ui_src_core_dir.is_dir():
+        joined = "".join(p.read_text(encoding="utf-8") for p in sorted(ui_src_core_dir.glob("*.js")))
+        targets.insert(0, ("ui_src/core/*.js", joined))
+    elif ui_src_core.is_file():
         targets.insert(0, ("ui_src/core.js", ui_src_core.read_text(encoding="utf-8")))
     for label, text in targets:
         assert "function __loadCss(" in text, f"{label} 缺 __loadCss"

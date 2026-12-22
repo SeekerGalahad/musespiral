@@ -397,3 +397,27 @@ def test_promote_spark_shape_and_idempotent(env: Path) -> None:
     lines = (env / "materials" / "materials.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2  # 二次调用零追加（add_material 采纳面只落一行）
     assert len(model.MATERIAL_TYPES) == 7 and len(model.PROVENANCE_OPS) == 9  # 枚举零膨胀
+
+
+def test_opt08_excerpt_fallback_and_auto_anchor_on_add(env: Path, tmp_path: Path) -> None:
+    """OPT-08：本地书 excerpt 素材可打 Highlight，且 add 不传 start/end 时即刻锚定，列表不误报 drifted。"""
+    excerpt_body = "第一章开局斩杀魔物，主角在废墟中拾得一枚残破玉简。"
+    mat = _mat(uri="localbook:book01#1", payload={"local_book_id": "book01", "chapter_n": 1, "excerpt": excerpt_body})
+    hl = svc.add_highlight(mat["id"], quote="拾得一枚残破玉简")
+    assert hl["start"] == excerpt_body.index("拾得一枚残破玉简")
+    assert hl["end"] == hl["start"] + len("拾得一枚残破玉简")
+    assert hl["context_prefix"].endswith("主角在废墟中")
+    assert hl["context_suffix"].startswith("。")
+    listed = svc.anchored_highlights(mat["id"])
+    assert listed["total"] == 1
+    assert listed["highlights"][0]["anchored"] is True
+    assert listed["highlights"][0]["drifted"] is False
+    assert listed["highlights"][0]["match_kind"] == "exact_offset"
+
+    # file_path 回退链也能解析并锚定
+    fp = tmp_path / "note.txt"
+    fp.write_text("独立文件正文：本地优先是创作者底线。", encoding="utf-8")
+    mat_fp = _mat(uri="file://note.txt", payload={"file_path": str(fp)})
+    hl_fp = svc.add_highlight(mat_fp["id"], quote="本地优先是创作者底线")
+    assert hl_fp["start"] is not None and hl_fp["end"] is not None
+    assert svc.anchored_highlights(mat_fp["id"])["highlights"][0]["drifted"] is False

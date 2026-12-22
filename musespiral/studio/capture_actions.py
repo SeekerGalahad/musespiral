@@ -14,6 +14,7 @@ import os
 import secrets
 from pathlib import Path
 from typing import Any, BinaryIO
+from urllib.parse import unquote
 
 from .. import __version__
 from ..core.capture import CaptureError
@@ -30,7 +31,12 @@ UPLOAD_BODY_MAX_BYTES = 64 * 1024 * 1024  # /api/localbook/upload
 CHUNK_BYTES = 64 * 1024                   # 流式分块
 
 # CORS 作用域（仅这些前缀开放严格白名单与 OPTIONS 预检；绝不返回 `*`）
-CORS_PREFIXES: tuple[str, ...] = ("/api/capture/", "/api/localbook/upload", "/api/mobile/")
+CORS_PREFIXES: tuple[str, ...] = (
+    "/api/capture/",
+    "/api/localbook/upload",
+    "/api/mobile/",
+    "/api/feedback/import",
+)
 # 窄门静态面（主站与窄门共用；产物由 E-S3 落 mobile.html / assets/mobile.* / sw.js）
 STATIC_FILES: dict[str, tuple[str, str]] = {
     "/m": ("mobile.html", "text/html; charset=utf-8"),
@@ -76,7 +82,7 @@ def preflight_headers(headers: Any) -> tuple[tuple[str, str], ...]:
     origin = cors_origin(headers)
     entries: list[tuple[str, str]] = [
         ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
-        ("Access-Control-Allow-Headers", "Authorization, Content-Type"),
+        ("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Filename"),
         ("Access-Control-Max-Age", "600"),
     ]
     if origin:
@@ -258,7 +264,7 @@ def upload_action(
     query 优先、表单 filename 兜底——boundary 绝不混进书目文件。
     """
     _require_confirm_query(query)
-    name = _query_str(query, "name") or ""
+    name = _upload_filename(query, headers)
     boundary = multipart_stream.boundary_of(headers)
     part: multipart_stream.FilePart | None = None
     if boundary is not None:
@@ -305,6 +311,16 @@ def _deconstruct_plan(ctx: _StudioContext, book_id: str) -> dict[str, Any]:
         return deconstruct_service.plan(ctx.root, {"source": "local", "book_id": book_id})
     except Exception as exc:  # 联动失败不拖垮传书主结果
         return {"ok": False, "error": str(exc)}
+
+
+def _upload_filename(query: dict[str, list[str]], headers: Any) -> str:
+    """上传文件名：优先 query `name=`，其次 `filename=`，再其次 `X-Filename` 请求头。"""
+    raw = _query_str(query, "name") or _query_str(query, "filename")
+    if not raw and hasattr(headers, "get"):
+        hdr = headers.get("X-Filename")
+        if isinstance(hdr, str) and hdr.strip():
+            raw = unquote(hdr.strip())
+    return raw or ""
 
 
 def _require_confirm_query(query: dict[str, list[str]]) -> None:

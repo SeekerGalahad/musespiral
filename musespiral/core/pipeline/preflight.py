@@ -122,6 +122,41 @@ def _input_check(
     return check, compatible, accepts is not None
 
 
+def _missing_required_file_ports(contract_nodes: Sequence[Mapping[str, Any]]) -> list[str]:
+    """OPT-07：检查首节点是否存在无默认值且未直供的必填 file/path 输入端口。"""
+    if not contract_nodes:
+        return []
+    first = contract_nodes[0]
+    manifest = _port_map(first.get("plugin"))
+    inputs_schema = _port_map(manifest.get("inputs"))
+    supplied = _port_map(first.get("inputs"))
+    missing: list[str] = []
+    for name, port in inputs_schema.items():
+        if not isinstance(port, Mapping) or str(port.get("type")) != "file/path":
+            continue
+        if not port.get("required", True):
+            continue
+        if "default" in port and port.get("default") not in (None, ""):
+            continue
+        if isinstance(supplied.get(name), str) and supplied[name].strip():
+            continue
+        missing.append(str(name))
+    return missing
+
+
+def _missing_file_block_reason(
+    contract_nodes: Sequence[Mapping[str, Any]], missing_ports: Sequence[str]
+) -> str:
+    first_pid = str(_port_map(contract_nodes[0].get("plugin")).get("id") or "") if contract_nodes else ""
+    accepts = FIRST_NODE_ACCEPTS.get(first_pid)
+    exts = accepts[1] if accepts else ()
+    if first_pid == "doc-extract" and exts:
+        return f"请先从素材库勾选至少 1 份文档（{'/'.join(exts)}），或在下方选择本地文件"
+    if exts:
+        return f"请先从素材库勾选至少 1 份兼容素材（{'/'.join(exts)}），或在下方选择本地文件"
+    return f"首节点缺少必填文件输入（{', '.join(missing_ports)}），请先勾选素材或在下方选择本地文件"
+
+
 def _suggested_recipes(materials: Sequence[Mapping[str, Any]]) -> list[str]:
     """0 兼容时的推荐配方：后缀命中即推荐（按 BUILTIN_RECIPES 声明序）。"""
     exts = {str(m.get("ext")) for m in materials if m.get("has_file") and m.get("ext")}
@@ -182,6 +217,10 @@ def build_preflight_summary(
             f"绑定的 {len(materials)} 项素材中无兼容文件"
             f"（{input_check['skipped'][0]['reason'] if input_check['skipped'] else '需要兼容文件'}）"
         )
+    elif not materials:
+        missing_file_ports = _missing_required_file_ports(contract_nodes)
+        if missing_file_ports:
+            reasons.append(_missing_file_block_reason(contract_nodes, missing_file_ports))
     suggested = _suggested_recipes(materials) if materials and not compatible else []
     return {
         "ok": True,

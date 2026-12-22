@@ -131,6 +131,25 @@ def test_health_panel_shape_untouched(server) -> None:
     }
 
 
+def test_health_doctor_exposes_jobs_backend_and_dependencies(server, monkeypatch) -> None:
+    """?doctor=1 追加 jobs_backend（默认 sqlite）与四依赖灯；无 doctor 时九键形状不动。"""
+    code, payload = _get(server, "/api/health?doctor=1")
+    assert code == 200
+    assert payload["jobs_backend"] == "sqlite"
+    assert set(payload["dependencies"]) == {"ffmpeg", "playwright", "edge_tts", "pillow"}
+    assert all(isinstance(v, bool) for v in payload["dependencies"].values())
+    # MUSESPIRAL_JOBS_BACKEND=jsonl 回退时如实报 jsonl
+    monkeypatch.setenv("MUSESPIRAL_JOBS_BACKEND", "jsonl")
+    code2, payload2 = _get(server, "/api/health?doctor=1")
+    assert code2 == 200
+    assert payload2["jobs_backend"] == "jsonl"
+    # 无 doctor 参数仍是原九键（新键只走体检分支，不破坏面板契约）
+    code3, payload3 = _get(server, "/api/health")
+    assert code3 == 200
+    assert "jobs_backend" not in payload3
+    assert "dependencies" not in payload3
+
+
 def test_healthz_in_contract_get_exact() -> None:
     """契约锁：GET 面 +1（/api/healthz 入锁且分派表接住；全集相等由
     test_architecture::test_route_surface_matches_api_contract 兜底）。"""
@@ -154,7 +173,7 @@ def test_healthz_in_contract_get_exact() -> None:
     assert lock is not None
     assert "/api/healthz" in lock
     assert "/api/health" in lock  # 两个面并存不混
-    assert len(lock) == 93  # 89；P2 +1；WaveE +3
+    assert len(lock) == 104  # 103；v1.4 +1（/api/radar/dates）
 
 
 # ── ② doctor 五项预检 ─────────────────────────────────────────

@@ -185,6 +185,20 @@ def test_t67_5_robots_cache_hit_and_ttl_expiry() -> None:
     assert calls["n"] == 2  # 过期后重取
 
 
+def test_robots_cache_threads_proxy_and_isolates_cache_key() -> None:
+    seen: list[tuple[str, str | None]] = []
+
+    def fetch_fn(origin: str, proxy: str | None = None) -> dict:
+        seen.append((origin, proxy))
+        return {"state": "allowed", "crawl_delay": None, "rules": None}
+
+    cache = fetcher.RobotsCache(ttl=300.0, clock=lambda: 100.0, fetch_fn=fetch_fn)
+    cache.get("origin-a", proxy=None)
+    cache.get("origin-a", proxy="proxy-local-1")
+    cache.get("origin-a", proxy="proxy-local-1")
+    assert seen == [("origin-a", None), ("origin-a", "proxy-local-1")]
+
+
 # ── 限额门（门 5）：content-type 白名单 / body 上限 / 超时文案 ───────
 
 

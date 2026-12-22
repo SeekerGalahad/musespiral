@@ -168,6 +168,13 @@ describe('时间带几何（04 §4.4 伏笔行）', () => {
     expect(t.rows).toHaveLength(15);
     expect(t.rows.every((r) => r.color === 'var(--crimson)')).toBe(true);
   });
+
+  it('grows axisY dynamically when a book has 6+ hooks so bars never draw below axisY', () => {
+    const list = Array.from({ length: 8 }, (_, i) => hook({ id: `h00${i + 1}` }));
+    const t = timelineLayout(list, 3);
+    const maxRowBottom = Math.max(...t.rows.map((r) => r.y + 10));
+    expect(t.axisY).toBeGreaterThan(maxRowBottom);
+  });
 });
 
 describe('审计批注映射（role=pov_auditor 走壳的 ! 兜底）', () => {

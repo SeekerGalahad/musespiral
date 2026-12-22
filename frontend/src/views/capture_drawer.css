@@ -1,32 +1,37 @@
-/* Wave E E-S3：桌面端捕获抽屉（capture_drawer.ts 懒 chunk 专属样式）。 */
+/* Wave E E-S3：桌面端捕获抽屉（capture_drawer.ts 懒 chunk 专属样式）。
+   色板全走经典外壳 token（--paper-* / --ink-* / --line-* / --vermilion / --crimson），
+   浅色与暗色主题随 html[data-theme] / prefers-color-scheme 自动翻转。 */
 .mcap {
   display: flex;
   flex-direction: column;
   gap: 12px;
   max-width: 560px;
   font-size: 13px;
+  color: var(--ink-1);
 }
 .mcap-card {
-  border: 1px solid var(--line, #2b303c);
-  border-radius: 10px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-card);
   padding: 12px 14px;
-  background: var(--card, #1d2028);
+  background: var(--paper-1);
+  color: var(--ink-1);
 }
 .mcap-card h3 {
   margin: 0 0 8px;
   font-size: 13px;
+  color: var(--ink-1);
 }
 .mcap-status {
   margin: 0;
-  color: var(--sub, #9aa3b2);
+  color: var(--ink-2);
 }
 .mcap-status.mcap-err,
 .mcap-err {
-  color: var(--danger, #e5484d);
+  color: var(--crimson);
 }
 .mcap-hint {
   margin: 6px 0 0;
-  color: var(--sub, #9aa3b2);
+  color: var(--ink-2);
   font-size: 12px;
 }
 .mcap-row {
@@ -38,31 +43,48 @@
 .mcap-input {
   flex: 1;
   min-width: 200px;
-  background: var(--bg, #14161c);
-  color: var(--txt, #e6e9ee);
-  border: 1px solid var(--line, #2b303c);
-  border-radius: 8px;
+  background: var(--paper-0);
+  color: var(--ink-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-btn);
   padding: 8px 10px;
   font: inherit;
 }
+.mcap-input:focus {
+  outline: none;
+  border-color: var(--vermilion);
+}
 .mcap-btn {
-  background: var(--card, #1d2028);
-  color: var(--txt, #e6e9ee);
-  border: 1px solid var(--line, #2b303c);
-  border-radius: 8px;
+  background: var(--paper-1);
+  color: var(--ink-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-btn);
   padding: 7px 12px;
   font: 600 12px/1 inherit;
   cursor: pointer;
 }
+.mcap-btn:hover:not(:disabled) {
+  border-color: var(--ink-2);
+  background: var(--paper-0);
+}
 .mcap-btn-primary {
-  background: var(--accent, #5e9eeb);
-  border-color: var(--accent, #5e9eeb);
+  background: var(--vermilion);
+  border-color: var(--vermilion);
   color: #fff;
 }
+.mcap-btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--vermilion) 88%, #000);
+  border-color: color-mix(in srgb, var(--vermilion) 88%, #000);
+}
 .mcap-btn-ghost {
+  background: transparent;
   border: 0;
   padding: 2px 8px;
-  color: var(--sub, #9aa3b2);
+  color: var(--ink-2);
+}
+.mcap-btn-ghost:hover:not(:disabled) {
+  background: var(--wash);
+  color: var(--ink-1);
 }
 .mcap-btn:disabled {
   opacity: 0.5;
@@ -70,9 +92,9 @@
 }
 .mcap-pair-out .mcap-code {
   margin: 10px 0 2px;
-  font: 700 26px/1 ui-monospace, Menlo, monospace;
+  font: 700 26px/1 var(--font-mono);
   letter-spacing: 0.35em;
-  color: var(--accent, #5e9eeb);
+  color: var(--vermilion);
   text-align: center;
 }
 .mcap-pair-out .mcap-url {
@@ -84,7 +106,7 @@
   flex-wrap: wrap;
 }
 .mcap-link {
-  color: var(--accent, #5e9eeb);
+  color: var(--vermilion);
   text-decoration: none;
   word-break: break-all;
 }
@@ -99,21 +121,22 @@
   gap: 10px;
   align-items: center;
   padding: 6px 0;
-  border-top: 1px solid var(--line, #2b303c);
+  border-top: 1px solid var(--line-1);
+  color: var(--ink-1);
   word-break: break-all;
 }
 .mcap-list li:first-child {
   border-top: 0;
 }
 .mcap-sub {
-  color: var(--sub, #9aa3b2);
+  color: var(--ink-2);
   font-size: 11px;
   flex: none;
 }
 .mcap-badge {
-  background: var(--accent, #5e9eeb);
+  background: var(--vermilion);
   color: #fff;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 11px;
   line-height: 1;
   padding: 4px 8px;

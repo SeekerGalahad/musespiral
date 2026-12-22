@@ -28,11 +28,15 @@ import { postJSON, type RequestOptions } from '../core/api';
 import { escHtml, showToast } from '../core/dom';
 import { stagingTray, type TrayAddInput } from '../core/staging_tray';
 import { buildWorkflowHash } from '../core/workflow_context';
+import { mountBookmarkletBar } from './feedback_bookmarklet';
+import { mountFeedbackLoopSection } from './insight_feedback_loop';
 import './feedback_panel.css';
 
 export interface FeedbackImportRequest {
   text?: string;
   file?: string;
+  source_url?: string;
+  max_items?: number;
   format?: 'auto' | 'text' | 'json' | 'csv';
   platform?: string;
   use_ai?: boolean;
@@ -240,6 +244,10 @@ export function mountFeedbackPanel(
         <label class="field" style="margin:0"><input type="checkbox" id="fb-persist" checked>写入素材库</label>
         <button class="btn btn-primary" id="fb-submit" type="button" style="margin-left:auto">提取痛点并导入</button>
       </div>
+      <div class="action-row" style="margin-bottom:8px">
+        <input class="input" id="fb-url" type="url" placeholder="粘贴 B 站视频/弹幕、HN 或公开评论/RSS 链接一键拉取…" aria-label="公开反馈链接" style="flex:1">
+        <button class="btn" id="fb-fetch-url" type="button">🔗 链接拉取</button>
+      </div>
       <div class="fb-drop" id="fb-drop">
         <span>📄 选择或拖入评论文件（.txt / .csv / .json，≤ 2 MB）：</span>
         <input type="file" id="fb-file" accept="${FEEDBACK_FILE_ACCEPT}" aria-label="选择反馈文件">
@@ -248,8 +256,11 @@ export function mountFeedbackPanel(
       <div id="fb-result" style="margin-top:8px"></div>
     </div>
   `;
+  mountBookmarkletBar(host);
 
   const submitBtn = host.querySelector<HTMLButtonElement>('#fb-submit');
+  const urlEl = host.querySelector<HTMLInputElement>('#fb-url');
+  const fetchUrlBtn = host.querySelector<HTMLButtonElement>('#fb-fetch-url');
   const textEl = host.querySelector<HTMLTextAreaElement>('#fb-text');
   const fmtEl = host.querySelector<HTMLSelectElement>('#fb-format');
   const platEl = host.querySelector<HTMLInputElement>('#fb-platform');
@@ -323,42 +334,57 @@ export function mountFeedbackPanel(
     });
   }
 
+  const applyImported = (res: FeedbackImportPayload): void => {
+    last = res;
+    const insights = Array.isArray(res.insights) ? res.insights : [];
+    const added = res.persisted?.added ?? 0;
+    if (resEl) {
+      resEl.innerHTML =
+        `<p class="action-hint">解析 ${res.total_raw ?? 0} 条，过滤噪声 ${res.filtered_noise ?? 0} 条，提取 ${insights.length} 个高频洞察${added ? `（已入库 ${added} 条）` : ''}${res.mode === 'ai' ? ' · AI 聚类' : ' · 确定性聚类'}。</p>` +
+        (insights.length
+          ? insights.map((ins, i) => insightCardHtml(ins, i, persistedIdFor(res, i))).join('')
+          : '<p class="action-hint">没有提取到可入库的洞察：换一批更聚焦的评论再试。</p>');
+    }
+    showToast(`已提取 ${insights.length} 个受众洞察`, 'ok');
+    opts.onImported?.(res);
+  };
+
+  const runUrlFetch = async (): Promise<void> => {
+    const sourceUrl = urlEl?.value.trim() || '';
+    if (!sourceUrl) { showToast('请先粘贴 B 站、HN 或公开评论/RSS 链接', 'err'); urlEl?.focus(); return; }
+    if (fetchUrlBtn) fetchUrlBtn.disabled = true;
+    try {
+      // 链接拉取由后端按 URL 识别平台（B 站/HN/RSS）；不透传手动粘贴用的 #fb-platform
+      //（其默认值 bilibili 会把 HN/RSS 误标为 bilibili）。
+      applyImported(await importAudienceFeedback({
+        source_url: sourceUrl,
+        use_ai: Boolean(aiEl?.checked), persist: persistEl ? persistEl.checked : true,
+      }));
+    } catch (err) {
+      showToast(`链接拉取失败：${err instanceof Error ? err.message : String(err)}`, 'err');
+    } finally { if (fetchUrlBtn) fetchUrlBtn.disabled = false; }
+  };
+  fetchUrlBtn?.addEventListener('click', () => { void runUrlFetch(); });
+  urlEl?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); void runUrlFetch(); } });
+
   if (submitBtn) {
     submitBtn.onclick = async () => {
       const text = textEl?.value.trim() || '';
-      if (!text) {
-        showToast('请先粘贴评论或弹幕内容（或选择文件）', 'err');
-        textEl?.focus();
-        return;
-      }
+      if (!text) { showToast('请先粘贴评论或弹幕内容（或选择文件）', 'err'); textEl?.focus(); return; }
       submitBtn.disabled = true;
       try {
-        const res = await importAudienceFeedback({
-          text,
-          format: (fmtEl?.value as FeedbackImportRequest['format']) || 'auto',
-          platform: platEl?.value.trim() || 'generic',
-          use_ai: Boolean(aiEl?.checked),
+        applyImported(await importAudienceFeedback({
+          text, format: (fmtEl?.value as FeedbackImportRequest['format']) || 'auto',
+          platform: platEl?.value.trim() || 'generic', use_ai: Boolean(aiEl?.checked),
           persist: persistEl ? persistEl.checked : true,
-        });
-        last = res;
-        const insights = Array.isArray(res.insights) ? res.insights : [];
-        const added = res.persisted?.added ?? 0;
-        if (resEl) {
-          resEl.innerHTML =
-            `<p class="action-hint">解析 ${res.total_raw ?? 0} 条，过滤噪声 ${res.filtered_noise ?? 0} 条，提取 ${insights.length} 个高频洞察${added ? `（已入库 ${added} 条）` : ''}${res.mode === 'ai' ? ' · AI 聚类' : ' · 确定性聚类'}。</p>` +
-            (insights.length
-              ? insights.map((ins, i) => insightCardHtml(ins, i, persistedIdFor(res, i))).join('')
-              : '<p class="action-hint">没有提取到可入库的洞察：换一批更聚焦的评论再试。</p>');
-        }
-        showToast(`已提取 ${insights.length} 个受众洞察`, 'ok');
-        opts.onImported?.(res);
+        }));
       } catch (err) {
         showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`, 'err');
-      } finally {
-        submitBtn.disabled = false;
-      }
+      } finally { submitBtn.disabled = false; }
     };
   }
+
+  mountFeedbackLoopSection(host, () => textEl?.value || '');
 }
 
 // ── `#insight` 选题雷达行「🧺 入篮」增强（实现在 insight_radar_tray，此处 re-export）──

@@ -40,7 +40,7 @@ from ...core.quality.checks import has_failures
 from ...core.quality.render_checks import _collect_image_srcs
 from ..fetch_actions import _action_fetch  # §十七 F21：微信文章 URL 抓取草稿
 from ...infra.sources import url_fetch
-from ...jobs.runner import JobFailure, JobRunner
+from ...jobs.runner import JobFailure, JobPaused, JobRunner
 from ..media_actions import (  # G1 文生图（2026-11-17 调研 §四/§七）：三动作
     _action_adopt_generated,
     _action_edit_image,  # 闭环收口 C2（2026-12-01 §10.1）：指令修图（同步，不建 job）
@@ -61,6 +61,7 @@ from ..media_prompt_actions import (  # W1 提示词中心（2026-11-29）：四
 from ..pipeline_actions import _action_pipeline  # E1 金路径（组合批 2026-11-17，契约 §3.7）
 from ...services import adapt_service, pack_service, publish_service
 from ..settings import _action_settings_ai, _action_settings_kb  # 第十八期 F46/F47
+from ..podcast_actions import action_podcast_render as _action_podcast_render  # Wave 2-2A 双人播客
 from ..tts_actions import _action_tts_generate  # G-T5 朗读（2026-11-19，契约 §3.16）
 from ..security import (
     _HttpError,
@@ -157,7 +158,7 @@ def _submit(
     def _run(job_id: str) -> dict[str, Any]:
         try:
             return body(job_id)
-        except JobFailure:
+        except (JobFailure, JobPaused):
             raise
         except Exception as exc:
             raise JobFailure(_sanitize_error(exc, ctx.root)) from None
@@ -241,6 +242,9 @@ def _action_pack(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
     overwrite = data.get("overwrite", False)  # D10：重打包删旧重建
     if not isinstance(overwrite, bool):
         raise _HttpError(400, "overwrite 必须是布尔值")
+    browser_draft = data.get("browser_draft", False)  # Phase 5B (HR-01)：可选浏览器半自动草稿填表
+    if not isinstance(browser_draft, bool):
+        raise _HttpError(400, "browser_draft 必须是布尔值")
     article_path = _resolve_file(ctx.root, article_rel)
     variant_path = str(_resolve_file(ctx.root, variant_rel)) if variant_rel else None
     try:
@@ -250,12 +254,38 @@ def _action_pack(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
     _assert_asset_bounds(ctx.root, article_path, article)  # 越界 → 400（提交期同步）
 
     def _body(_job_id: str) -> dict[str, Any]:
+        if platform == "interactive_essay":
+            from ...services.publish import site_service
+            res = site_service.export_interactive_essay(article_path)
+            rel_out = _rel(ctx.root, Path(res["output"]))
+            return {"dir": rel_out, "output": rel_out, "citations": res["citations"], "bytes": res["bytes"]}
         pack_dir = pack_service.build_pack_for(article_path, platform, variant=variant_path, overwrite=overwrite)
-        return {"dir": _rel(ctx.root, pack_dir)}
+        out: dict[str, Any] = {"dir": _rel(ctx.root, pack_dir)}
+        if browser_draft:
+            from ...services.publish import browser_draft_service
+
+            draft_res = browser_draft_service.fill_browser_draft(
+                article_path,
+                platform,
+                pack_dir=pack_dir,
+            )
+            out["browser_draft"] = {
+                "ok": draft_res.get("ok"),
+                "status": draft_res.get("status"),
+                "needs_login": bool(draft_res.get("needs_login", False)),
+                "auto_publish": False,
+                "message": draft_res.get("message", ""),
+                "receipt": _rel(ctx.root, Path(draft_res["receipt_path"]))
+                if draft_res.get("receipt_path")
+                else "",
+            }
+        return out
 
     params: dict[str, Any] = {"article": article_rel, "platform": platform}
     if variant_rel:
         params["variant"] = variant_rel
+    if browser_draft:
+        params["browser_draft"] = True
     return _submit(ctx, "pack", params, _body)
 
 
@@ -419,10 +449,10 @@ def _action_batch_check(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, 
 
 
 def _action_batch_pack(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/action/batch_pack（2026-11-24 W6）：多篇一次性打物料包。
+    """POST /api/action/batch_pack（W6 + v1.0.1 多平台 fan-out）：多篇/多平台一次性打物料包。
 
-    `{paths:[...], platform}` → 逐篇 build_pack_for（同步，非 job：pack 是本地
-    文件生成，无网络调用，单篇 <1s）。返回 `{ok, rows:[{path, dir|error}], totals}`。
+    支持 `{paths:[...], platform}`（旧单平台）或 `{paths:[...], platforms:[...]}`（多选 fan-out）。
+    逐项 build_pack_for（单目标失败不中断其余目标）。返回 `{ok, partial, rows:[{path, platform, dir|error}], totals}`。
     红线：**不做批量真发布**（微信频控 + 人工终发红线，沿 D4 裁决）。
     """
     from ...services import pack_service
@@ -432,27 +462,56 @@ def _action_batch_pack(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, A
         raise _HttpError(400, "paths 必须是非空数组（root 内相对路径）")
     if len(paths) > 200:
         raise _HttpError(400, f"一次最多 200 篇（当前 {len(paths)}）")
-    platform = _require_str(data, "platform")
+
+    raw_platforms = data.get("platforms")
+    target_platforms: list[str] = []
+    if raw_platforms is not None:
+        if not isinstance(raw_platforms, list) or not raw_platforms:
+            raise _HttpError(400, "platforms 必须是非空字符串数组")
+        for item in raw_platforms:
+            if not isinstance(item, str) or not item.strip():
+                raise _HttpError(400, "platforms 内每项必须是非空平台码")
+            code = item.strip()
+            if code not in target_platforms:
+                target_platforms.append(code)
+    else:
+        target_platforms.append(_require_str(data, "platform"))
+
+    if len(paths) * len(target_platforms) > 400:
+        raise _HttpError(400, f"单次批量打包上限 400 项（当前 {len(paths) * len(target_platforms)}）")
 
     rows: list[dict[str, Any]] = []
     for rel in paths:
         if not isinstance(rel, str) or not rel.strip():
             raise _HttpError(400, "paths 内每项必须是非空字符串")
-        row: dict[str, Any] = {"path": rel.strip()}
-        try:
-            article_path = _resolve_file(ctx.root, rel.strip())
-            pack_dir = pack_service.build_pack_for(article_path, platform)
-            row["dir"] = _rel(ctx.root, pack_dir)
-        except Exception as exc:  # noqa: BLE001
-            row["error"] = _sanitize_error(exc, ctx.root)
-        rows.append(row)
+        rel_clean = rel.strip()
+        for platform in target_platforms:
+            row: dict[str, Any] = {"path": rel_clean, "platform": platform}
+            try:
+                article_path = _resolve_file(ctx.root, rel_clean)
+                if platform == "interactive_essay":
+                    from ...services.publish import site_service
+                    res = site_service.export_interactive_essay(article_path)
+                    rel_out = _rel(ctx.root, Path(res["output"]))
+                    row["dir"] = rel_out
+                    row["output"] = rel_out
+                else:
+                    pack_dir = pack_service.build_pack_for(article_path, platform)
+                    row["dir"] = _rel(ctx.root, pack_dir)
+            except Exception as exc:  # noqa: BLE001
+                row["error"] = _sanitize_error(exc, ctx.root)
+            rows.append(row)
+    ok_n = sum(1 for r in rows if "dir" in r)
+    err_n = sum(1 for r in rows if "error" in r)
     return {
         "ok": True,
+        "partial": ok_n > 0 and err_n > 0,
         "rows": rows,
         "totals": {
             "n": len(rows),
-            "ok": sum(1 for r in rows if "dir" in r),
-            "error": sum(1 for r in rows if "error" in r),
+            "ok": ok_n,
+            "error": err_n,
+            "platforms": target_platforms,
         },
     }
 
@@ -471,6 +530,7 @@ ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = 
     "/api/action/media_verify": _action_media_verify,  # G1 A-4：连接验证（health 三态回写）
     "/api/action/pipeline": _action_pipeline,  # E1：一键金路径 → job（kind=pipeline；服务落地前可读降级）
     "/api/action/tts_generate": _action_tts_generate,  # G-T5 2026-11-19：朗读 → job tts_generate（调研吸收 §六）
+    "/api/action/podcast_render": _action_podcast_render,  # Wave 2-2A：双人对话播客 → job podcast_render
     "/api/settings/kb": _action_settings_kb,  # 第十八期 F46：KB 域写（存在性+越界 400）
     "/api/settings/ai": _action_settings_ai,  # 第十八期 F47：AI 域写（key write-only/守门）
     "/api/jobs/cancel": _action_job_cancel,  # 集成轮 2026-11-18：长任务协作式取消（R3.5 正典 §2.2）

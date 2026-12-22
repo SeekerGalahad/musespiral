@@ -102,7 +102,7 @@ def test_group_table_covers_every_task_disjointly() -> None:
     flat = [t for group in ROUTING_GROUPS for t in group["tasks"]]
     assert len(flat) == len(set(flat)), "分组表存在重复任务键"
     assert set(flat) == set(ai_profiles.TASKS)
-    assert len(ai_profiles.TASKS) == 47  # 46；P2 +evidence_extract（bulk_extract 组）
+    assert len(ai_profiles.TASKS) == 52  # 46；P2 +evidence_extract（bulk_extract 组）
     assert [g["id"] for g in ROUTING_GROUPS] == [
         "writing_core", "bulk_extract", "fast_assist", "analysis_reduce",
     ]
@@ -343,7 +343,7 @@ def test_settings_v2_read_extensions_shape(server, _isolate_home) -> None:
     code, d = _request(server, "GET", "/api/settings")
     assert code == 200
     groups = d["ai"]["profiles"]["routing_groups"]
-    assert sum(len(g["tasks"]) for g in groups) == len(ai_profiles.TASKS) == 47
+    assert sum(len(g["tasks"]) for g in groups) == len(ai_profiles.TASKS) == 52
     assert set().union(*(set(g["tasks"]) for g in groups)) == set(ai_profiles.TASKS)
     assert [g["id"] for g in groups] == [g["id"] for g in ROUTING_GROUPS]
     profiles = d["ai"]["profiles"]["profiles"]
@@ -352,6 +352,9 @@ def test_settings_v2_read_extensions_shape(server, _isolate_home) -> None:
     assert d["tts"] == {"engine": "edge_tts", "voices_count": 14, "local_endpoint": None}
     assert d["embedding"]["model"] == "bge-m3"
     assert d["embedding"]["host"].startswith("http://127.0.0.1")
+    # OPT-12：中性文案，不硬写「未运行」
+    assert "未运行" not in d["embedding"]["install_hint"]
+    assert "ollama pull bge-m3" in d["embedding"]["install_hint"]
     assert d["mcp_snippet"]["command"] == "musespiral"
     assert d["mcp_snippet"]["args_readonly"] == ["mcp", "serve", "--read-only"]
 

@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "description": "Playwright 视觉门禁受控豁免清单。每条豁免必须声明 selector、rule、reason 与 expires_on (YYYY-MM-DD)；超期条目自动失效并触发 Hard FAIL。",
+  "entries": []
+}

@@ -41,6 +41,9 @@ def generate(
     job_id: str | None = None,
     chat_fn=None,
     on_delta=None,
+    cancel_event=None,
+    feedback: str | None = None,
+    target_chars: int | None = None,
 ) -> dict:
     """按反馈再生成一轮（§2.3 编排动作；Studio 走 job compose_generate）。
 
@@ -50,20 +53,29 @@ def generate(
 
     chat_fn 仅供测试注入（缺省走 infra.ai.chat 真实入口）。on_delta（E-4
     流式骨架批，2026-11-19）：真流式路径的增量回调——chat_fn 未注入且
-    on_delta 给出时走 infra.ai.chat_stream（同请求体同错误面，SSE delta
-    到达即回调），供 Studio job 在生成期发布 partial 块；两者都缺省时
-    行为与本批之前逐字节一致。
+    on_delta 或 cancel_event 给出时走 infra.ai.chat_stream（同请求体同错误面，
+    SSE delta 到达即回调并支持协作式取消），供 Studio job 在生成期发布 partial 块；
+    两者都缺省时行为与本批之前逐字节一致。
     """
     session, d = _load_session(slug, root)
     if session.status != STATUS_COMPOSING:
         raise ComposeError(f"会话已采纳（{session.status}），不能再生成")
-    messages = build_messages(session)
+    messages = list(build_messages(session))
+    extra_hints: list[str] = []
+    if target_chars and int(target_chars) > 0:
+        t = int(target_chars)
+        low, high = max(100, int(t * 0.85)), int(t * 1.15)
+        extra_hints.append(f"正文目标篇幅严格控制在 {low}–{high} 字（目标约 {t} 字），不要超出上限。")
+    if feedback and feedback.strip():
+        extra_hints.append(f"本轮作者补充要求：{feedback.strip()}")
+    if extra_hints:
+        messages.append({"role": "user", "content": "\n".join(extra_hints)})
     # job_id 仅为 Studio job 闭包的接缝参数（服务层无 runner 依赖，不消费）
     if chat_fn is not None:
         content = chat_fn(messages, task="compose", temperature=0.6)
-    elif on_delta is not None:
+    elif on_delta is not None or cancel_event is not None:
         content = _chat_stream(
-            messages, task="compose", temperature=0.6, on_delta=on_delta)
+            messages, task="compose", temperature=0.6, on_delta=on_delta, cancel_event=cancel_event)
     else:
         content = _chat(messages, task="compose", temperature=0.6)
     if not isinstance(content, str) or not content.strip():
@@ -79,6 +91,11 @@ def generate(
     session.rounds.append(Round(n=n, blocks=blocks))
     _save_meta(session, d)
     _write_json_atomic(rounds_dir / f"{n}{DECISIONS_SUFFIX}", [])
+    from .. import feedback_loop_service
+
+    _c_sec, applied_constraint_ids = feedback_loop_service.active_constraints_for_prompt(
+        scope=f"persona:{session.voice_persona}" if session.voice_persona else None
+    )
     return {
         "round": n,
         "blocks": [b.to_dict() for b in blocks],
@@ -88,6 +105,8 @@ def generate(
         # FEAT-4 伏笔检查：未回收（planted/escalated）清单随结果回传——提示
         # 不拦截（同 conflicts 红线：账本是给作者看的，不拦生成不改文本）
         "foreshadowing": open_foreshadowing(session.foreshadowing),
+        # 轨道 C2：本次生成应用的读者反馈写作约束 ID 清单（供前端展示徽章）
+        "applied_constraint_ids": applied_constraint_ids,
     }
 
 

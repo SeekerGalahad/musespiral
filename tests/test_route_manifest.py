@@ -53,6 +53,7 @@ def test_dual_method_paths_are_known() -> None:
     """
     m = _manifest()
     assert set(m["dual_method_paths"]) == {
+        "/api/brand_kits",  # GET=视觉资产包清单/默认 / POST=save|delete|set_default（Wave 1-1B，2026-12-17）
         "/api/capture/config",  # GET=捕获状态（令牌掩码）/ POST=写 CORS 白名单（Wave E E-S2，2026-12-11）
         "/api/discover/star",
         "/api/materials/collections",

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>musespiral Studio</title>
+<link rel="icon" type="image/png" href="assets/mobile-icon-192.png">
 <!--BUILD:CSS-->
 </head>
 <body>
@@ -53,49 +54,43 @@
 <div class="app-shell" id="app-shell">
 <aside class="rail" id="rail" aria-label="全局导航">
 <div class="rail-head">
-<a class="brand" href="#publish"><span class="brand-mark" data-icon="publish"></span><span class="brand-name">musespiral Studio</span></a>
+<a class="brand" href="#home" title="musespiral Studio"><span class="brand-mark" data-icon="publish"></span><span class="brand-name">musespiral Studio</span></a>
 <button class="btn btn-ghost btn-icon" id="rail-fold" title="折叠导航轨" aria-label="折叠导航轨"><span data-icon="panel-left"></span></button>
 </div>
 <nav class="rail-nav" id="rail-nav" aria-label="视图导航">
 <div class="rail-group">
-<div class="rail-group-title">供给</div>
-<a class="nav-item" data-nav="sources" href="#sources"><span data-icon="settings"></span><span class="nav-label">源中枢</span><span class="nav-badge" id="nav-badge-sources" hidden title="异常源数：健康灯为 down 的启用源，点击去看源总表">0</span></a>
-<a class="nav-item" data-nav="material" href="#material"><span data-icon="search"></span><span class="nav-label">素材库</span><span class="nav-badge" id="nav-badge-material" hidden title="未读数：未读素材条数（全量口径），点击去看未读档">0</span></a>
-<a class="nav-item" data-nav="books" href="#books"><span data-icon="docs"></span><span class="nav-label">书籍</span></a>
-<a class="nav-item" data-nav="prompts" href="#prompts"><span data-icon="edit"></span><span class="nav-label">提示词</span></a>
+<div class="rail-group-title">工作台</div>
+<a class="nav-item" data-nav="home" href="#home" title="今日工作台"><span data-icon="clock"></span><span class="nav-label">今日工作台</span></a>
 </div>
 <div class="rail-group">
-<div class="rail-group-title">转化</div>
-<a class="nav-item" data-nav="design" href="#design"><span data-icon="image"></span><span class="nav-label">视觉编辑</span></a>
-<a class="nav-item" data-nav="compose" href="#compose"><span data-icon="edit"></span><span class="nav-label">创作工坊</span><span class="nav-badge" id="nav-badge-compose" hidden>0</span></a>
-<a class="nav-item" data-nav="book" href="#book"><span data-icon="book"></span><span class="nav-label">书稿</span></a>
+<div class="rail-group-title">创作流</div>
+<a class="nav-item" data-nav="material" href="#material" title="素材与源（素材库 / 源中枢 / 书籍）"><span data-icon="search"></span><span class="nav-label">素材与源</span><span class="nav-badge" id="nav-badge-material" hidden title="未读数：未读素材条数（全量口径），点击去看未读档">0</span></a>
+<a class="nav-item" data-nav="compose" href="#compose" title="创作与书稿（创作工坊 / 长篇书稿 / 提示词）"><span data-icon="edit"></span><span class="nav-label">创作与书稿</span><span class="nav-badge" id="nav-badge-compose" hidden>0</span></a>
+<a class="nav-item" data-nav="design" href="#design" title="视觉与视频（视觉编辑 / 讲解视频 / 风格基因）"><span data-icon="image"></span><span class="nav-label">视觉与视频</span></a>
+<a class="nav-item" data-nav="publish" href="#publish" title="发布中心"><span data-icon="file"></span><span class="nav-label">发布中心</span><span class="nav-badge" id="nav-badge-publish" hidden title="待审数：待审文章条数，点击去看待审档">0</span></a>
 </div>
 <div class="rail-group">
-<div class="rail-group-title">出口</div>
-<a class="nav-item" data-nav="publish" href="#publish"><span data-icon="file"></span><span class="nav-label">发布中心</span><span class="nav-badge" id="nav-badge-publish" hidden title="待审数：待审文章条数，点击去看待审档">0</span></a>
-</div>
-<div class="rail-group">
-<div class="rail-group-title">回看</div>
-<a class="nav-item" data-nav="insight" href="#insight"><span data-icon="star"></span><span class="nav-label">洞察</span></a>
-</div>
-<div class="rail-group">
-<div class="rail-group-title">工具</div>
-<a class="nav-item" data-nav="plugins" href="#plugins"><span data-icon="command"></span><span class="nav-label">插件</span></a>
-<a class="nav-item" data-nav="plugin-run" href="#plugin-run"><span data-icon="flow"></span><span class="nav-label">流水线</span></a>
+<div class="rail-group-title">复盘与自动</div>
+<a class="nav-item" data-nav="insight" href="#insight" title="洞察与复盘（洞察 / 流水线 / 插件）"><span data-icon="star"></span><span class="nav-label">洞察与复盘</span></a>
 </div>
 </nav>
 <div class="rail-foot">
-<a class="nav-item" id="settings-btn" data-nav="settings" href="#settings"><span data-icon="settings"></span><span class="nav-label">设置</span></a>
+<a class="nav-item" id="settings-btn" data-nav="settings" href="#settings" title="设置"><span data-icon="settings"></span><span class="nav-label">设置</span></a>
 </div>
 </aside>
 <div class="shell-main">
 <header class="topbar">
 <div class="topbar-inner">
-<div class="crumb"><span class="crumb-title" id="crumb-title">发布中心</span></div>
+<div class="crumb"><span class="crumb-title" id="crumb-title">今日工作台</span><nav class="domain-subtabs" id="domain-subtabs" aria-label="域内导航" hidden></nav></div>
 <div class="topbar-actions">
-<button class="btn btn-ghost btn-icon" id="cp-btn" title="命令面板（⌘K）" aria-label="命令面板"><span data-icon="command"></span></button>
+<button class="btn btn-ghost btn-icon" id="cp-btn" title="命令面板（⌘K）" aria-label="命令面板"><span data-icon="command"></span><span class="cp-btn-hint">⌘K</span></button>
 <button class="btn btn-ghost btn-icon" id="theme-toggle" title="主题：跟随系统（点击切换）" aria-label="切换主题"><span id="theme-icon" data-icon="monitor"></span></button>
+<span class="topbar-sep" aria-hidden="true"></span>
 <div class="sys-badge" id="sys-badge" role="status" hidden></div>
+<div class="ops-tray-wrap" id="ops-tray-wrap">
+<button class="btn btn-ghost ops-pill" id="ops-tray-btn" type="button" title="全局任务进度与今日 AI 用量" aria-label="全局任务与 AI 用量"><span id="ops-tray-label">运行中 0 · 今日 0 次</span></button>
+<div class="ops-pop" id="ops-tray-pop" hidden></div>
+</div>
 <div class="tray-wrap" id="tray-wrap">
 <button class="btn btn-ghost btn-icon" id="tray-btn" title="创作篮（跨视图暂存托盘）" aria-label="创作篮"><span data-icon="docs"></span></button>
 <span class="jobs-badge" id="tray-badge" role="status" hidden>0</span>
@@ -111,6 +106,7 @@
 </div>
 </header>
 <main class="container">
+<!--BUILD:VIEW:home-->
 <!--BUILD:VIEW:sources-->
 <!--BUILD:VIEW:material-->
 <!--BUILD:VIEW:books-->
@@ -133,6 +129,7 @@
 <span class="status-item" id="server-addr">127.0.0.1:8766</span>
 <span class="status-sep">·</span>
 <span class="status-item status-root">root: <span id="root-path">默认（服务 --root）</span></span>
+<span class="status-item status-kbd">? 快捷键 · ⌘K 命令 · / 搜索</span>
 </div>
 </footer>
 </div>

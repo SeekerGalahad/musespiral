@@ -10,6 +10,7 @@
  */
 
 export type StudioViewId =
+  | 'home'
   | 'article'
   | 'design'
   | 'material'
@@ -33,94 +34,31 @@ export interface StudioViewDescriptor {
   readonly esmFeatures: readonly string[];
 }
 
-const VIEW_SPECS = [
-  {
-    id: 'sources',
-    group: 'supply',
-    esmFeatures: ['sse-jobs'],
-  },
-  {
-    id: 'material',
-    group: 'supply',
-    esmFeatures: ['sse-media', 'media-cancel'],
-  },
-  {
-    id: 'books',
-    group: 'supply',
-    esmFeatures: ['sse-jobs'],
-  },
-  {
-    id: 'prompts',
-    group: 'supply',
-    esmFeatures: ['sse-media'],
-  },
-  {
-    id: 'design',
-    group: 'transform',
-    esmFeatures: ['draft-guard', 'sse-media', 'xhs-deck'],
-  },
-  {
-    id: 'compose',
-    group: 'transform',
-    esmFeatures: ['draft-guard', 'sse-jobs'],
-  },
-  {
-    id: 'publish',
-    group: 'publish',
-    esmFeatures: ['sse-jobs'],
-  },
-  {
-    id: 'article',
-    group: 'publish',
-    esmFeatures: [
-      'cm6-lazy',
-      'draft-guard',
-      'hunk-diff',
-      'editorial-board',
-      'citations',
-      'xhs-deck',
-      'video-render',
-    ],
-  },
-  {
-    id: 'insight',
-    group: 'insight',
-    esmFeatures: ['feedback-import'],
-  },
-  {
-    id: 'plugins',
-    group: 'tools',
-    esmFeatures: ['sse-jobs'],
-  },
-  {
-    id: 'plugin-run',
-    group: 'tools',
-    esmFeatures: ['sse-jobs'],
-  },
-  {
-    id: 'settings',
-    group: 'system',
-    esmFeatures: ['sse-status'],
-  },
-  {
-    id: 'reader',
-    group: 'supply',
-    esmFeatures: ['router-gen'],
-  },
-  {
-    // Tier C F0（2026-12-04）：#book 书稿视图——书架 + 三栏写作台。写作台本体
-    // （book_desk 块）懒加载，经典壳只背路由/书架/三对话框。
-    id: 'book',
-    group: 'transform',
-    esmFeatures: ['draft-guard', 'sse-jobs'],
-  },
-] as const;
+const G = { s: 'supply', t: 'transform', p: 'publish', i: 'insight', o: 'tools', y: 'system' } as const;
+const VIEW_TUPLES: ReadonlyArray<readonly [StudioViewId, keyof typeof G, string]> = [
+  ['sources', 's', 'sse-jobs'],
+  ['material', 's', 'sse-media,media-cancel'],
+  ['books', 's', 'sse-jobs'],
+  ['prompts', 's', 'sse-media'],
+  ['design', 't', 'draft-guard,sse-media,xhs-deck'],
+  ['compose', 't', 'draft-guard,sse-jobs'],
+  ['publish', 'p', 'sse-jobs'],
+  ['article', 'p', 'cm6-lazy,draft-guard,hunk-diff,editorial-board,citations,xhs-deck,video-render'],
+  ['insight', 'i', 'feedback-import'],
+  ['plugins', 'o', 'sse-jobs'],
+  ['plugin-run', 'o', 'sse-jobs'],
+  ['settings', 'y', 'sse-status'],
+  ['reader', 's', 'router-gen'],
+  ['book', 't', 'draft-guard,sse-jobs'],
+];
 
 export const STUDIO_VIEWS: readonly StudioViewDescriptor[] = Object.freeze(
-  VIEW_SPECS.map((v) => ({
-    ...v,
-    hash: `#${v.id}` as StudioViewDescriptor['hash'],
-    sectionId: `view-${v.id}` as StudioViewDescriptor['sectionId'],
+  VIEW_TUPLES.map(([id, g, f]) => ({
+    id,
+    group: G[g],
+    esmFeatures: f.split(','),
+    hash: `#${id}` as StudioViewDescriptor['hash'],
+    sectionId: `view-${id}` as StudioViewDescriptor['sectionId'],
   })),
 );
 

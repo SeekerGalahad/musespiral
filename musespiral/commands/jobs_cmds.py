@@ -14,7 +14,7 @@ from ..jobs.store import JobStore
 
 @click.group(name="jobs")
 def jobs() -> None:
-    """查看与清理任务队列（~/.musespiral/jobs.jsonl，Studio 后台动作的记录）。"""
+    """查看与清理任务队列（~/.musespiral/jobs.db，Studio 后台动作的记录）。"""
 
 
 @jobs.command("list")

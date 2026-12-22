@@ -19,20 +19,33 @@ import * as sse from './core/sse';
 import { stagingTray } from './core/staging_tray';
 import { studioStore } from './core/store';
 import * as workflowContext from './core/workflow_context';
-import { articleWorkbench, loadCm6Module } from './views/article_workbench';
+import type { ArticleWorkbench } from './views/article_workbench';
 import {
   loadBookDesk,
-  loadBooksBridge,
-  loadColumnWorkbench,
-  loadContextBanners,
   loadDeconstructPanel,
   loadFeedbackPanel,
-  loadMaterialBooksPanel,
   loadMultimodalPanel,
-  loadPipelineBridge,
   loadStagingTrayUI,
+  memoLoader,
   viewRegistry,
 } from './views/views_registry';
+
+const loadCm6Module = memoLoader(() => import('./editor/cm6_shell'));
+const loadWb = memoLoader(() => import('./views/article_workbench'));
+let wb: ArticleWorkbench | null = null;
+const ensureWb = () => loadWb().then((m) => (wb = m.articleWorkbench));
+
+const articleWorkbench = {
+  get lastSyncedBody() { return wb?.lastSyncedBody ?? ''; },
+  set lastSyncedBody(v: string) { if (wb) wb.lastSyncedBody = v; },
+  getShell: () => wb?.getShell() ?? null,
+  mount: (...a: Parameters<ArticleWorkbench['mount']>) => ensureWb().then((w) => w.mount(...a)),
+  openArticle: (...a: Parameters<ArticleWorkbench['openArticle']>) =>
+    wb ? wb.openArticle(...a) : void ensureWb().then((w) => w.openArticle(...a)),
+  applyAnnotationSuggestion: (...a: Parameters<ArticleWorkbench['applyAnnotationSuggestion']>) =>
+    ensureWb().then((w) => w.applyAnnotationSuggestion(...a)),
+  destroy: () => wb?.destroy(),
+} as unknown as ArticleWorkbench;
 
 export interface MsDistBridge {
   readonly version: string;
@@ -113,34 +126,10 @@ function bootDist(): void {
     void loadStagingTrayUI().then((m) => m.toggleTrayPopover());
   });
 
-  // 跨菜单工作流视图懒加载分派
+  // 跨菜单工作流视图懒加载分派（具体分派逻辑下沉 d1_panels.ts，守住 app.js 首屏门禁）
   const dispatchViewWorkflow = (view: string): void => {
-    if (view === 'books') {
-      void loadBooksBridge().then((m) => m.mountBooksBridge());
-    } else if (view === 'material') {
-      void loadMaterialBooksPanel().then((m) => m.mountMaterialBooksPanel());
-    } else if (view === 'plugin-run') {
-      void loadPipelineBridge().then((m) => m.mountPipelineBridge());
-    } else if (view === 'settings') {
-      // Studio 2.0 Phase 1 §4.2-Lane4：设置控制台 2.0（懒 chunk；经典 .set-grid 只隐藏）
-      void viewRegistry.loadD1Panels().then((p) => p.loadSettingsV2()).then((m) => m.mountSettingsV2());
-    } else if (view === 'article') {
-      void loadColumnWorkbench().then((m) => m.mountColumnWorkbench());
-    } else if (view === 'compose' || view === 'publish') {
-      // B2-S3：article 去噪 / 人设选单 / 入稿深链 / 发布队列就绪徽标
-      void viewRegistry.loadColumnComposeFocus(view);
-    }
-    if (view === 'compose' || view === 'design' || view === 'book') {
-      // B3-S2：多模工作台壳（single 模式原单图编辑器零回归）
-      if (view === 'design') void viewRegistry.loadDesignWorkbench().then((m) => m.mountDesignWorkbench());
-      if (workflowContext.parseWorkflowHash().from) {
-        void loadContextBanners().then((m) => m.applyContextBannerForView(view));
-      }
-    }
-    if (view === 'insight') {
-      // B3-S4：选题雷达行「🧺 入篮」无侵入增强（幂等；雷达重渲染由块内观察器跟随）
-      void loadFeedbackPanel().then((m) => m.enhanceInsightRadar());
-    }
+    const hasFrom = Boolean(workflowContext.parseWorkflowHash().from);
+    void viewRegistry.loadD1Panels().then((p) => p.dispatchViewWorkflow(view, hasFrom));
   };
   window.addEventListener('ms:view-enter', (ev) => {
     const detail = (ev as CustomEvent<{ view?: string }>).detail;

@@ -25,6 +25,14 @@ export const PROFILE_STATE_LABEL: Record<ProfileState, string> = {
   ok: '已配置',
 };
 
+/** 判定明显不可达/测试占位端点（如 127.0.0.1:9 discard 端口、0.0.0.0、*.invalid 等，OPT-12）。 */
+export function isPlaceholderEndpoint(baseUrl: unknown): boolean {
+  const raw = String(baseUrl ?? '').trim();
+  if (!raw) return false;
+  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(?:0|1|7|9)(?:\/|$)/i.test(raw)
+    || /^https?:\/\/(?:0\.0\.0\.0|(?:[^/]+\.)?invalid)(?:[:/]|$)/i.test(raw);
+}
+
 export interface ProfileRow {
   name: string;
   baseUrl: string;
@@ -32,6 +40,7 @@ export interface ProfileRow {
   state: ProfileState;
   local: boolean;
   isDefault: boolean;
+  stale: boolean;
 }
 
 export function profileRows(payload: SettingsPayload | null): ProfileRow[] {
@@ -39,13 +48,15 @@ export function profileRows(payload: SettingsPayload | null): ProfileRow[] {
   const profiles = ap?.profiles ?? {};
   return Object.keys(profiles).map((name) => {
     const p = profiles[name] ?? {};
+    const baseUrl = String(p.base_url ?? '');
     return {
       name,
-      baseUrl: String(p.base_url ?? ''),
+      baseUrl,
       model: String(p.model ?? ''),
       state: profileState(p),
       local: p.is_local === true,
       isDefault: name === ap?.default,
+      stale: isPlaceholderEndpoint(baseUrl),
     };
   });
 }
@@ -196,6 +207,8 @@ export interface HealthView {
   cookies?: Record<string, boolean>;
   disk_free_gb?: number;
   ai?: { configured?: boolean; model?: string };
+  dependencies?: Record<string, boolean>;
+  jobs_backend?: string;
 }
 
 export interface HealthLight { label: string; state: 'ok' | 'warn' | 'miss' | 'err'; detail: string }
@@ -204,7 +217,11 @@ const COOKIE_LABELS: Record<string, string> = {
   channels: '视频号', douyin: '抖音', xhs: '小红书', kuaishou: '快手',
 };
 
-/** 发布通道三态灯：凭证 / 四平台登录态 / 图床 / 磁盘（只读布尔与名称，零 secret）。 */
+const DEP_LABELS: Record<string, string> = {
+  ffmpeg: 'FFmpeg', playwright: 'Playwright', edge_tts: 'edge_tts', pillow: 'Pillow',
+};
+
+/** 发布通道三态灯：凭证 / 四平台登录态 / 图床 / 磁盘 / 可选重依赖体检（只读布尔与名称，零 secret）。 */
 export function healthLights(health: HealthView | null): HealthLight[] {
   if (!health) return [{ label: '环境', state: 'err', detail: '健康数据读取失败' }];
   const creds = health.credentials ?? {};
@@ -230,6 +247,15 @@ export function healthLights(health: HealthView | null): HealthLight[] {
     state: Number.isFinite(free) ? (free < 5 ? 'warn' : 'ok') : 'warn',
     detail: Number.isFinite(free) ? `${free} GB` : '未知',
   });
+  if (health.dependencies) {
+    for (const [id, label] of Object.entries(DEP_LABELS)) {
+      const ok = health.dependencies[id] === true;
+      lights.push({ label, state: ok ? 'ok' : 'miss', detail: ok ? '已就绪' : '未安装' });
+    }
+  }
+  if (health.jobs_backend) {
+    lights.push({ label: '任务后端', state: 'ok', detail: String(health.jobs_backend) });
+  }
   return lights;
 }
 

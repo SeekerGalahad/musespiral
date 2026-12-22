@@ -179,7 +179,7 @@ def test_return_shape(env):
     spy = Spy("abc")
     r = chat_policed([{"role": "user", "content": "12"}], task="t", chat_fn=spy,
                      now="2026-11-17T10:00:00")
-    assert set(r) == {"text", "cache_hit", "chars_in", "chars_out"}
+    assert set(r) == {"text", "cache_hit", "chars_in", "chars_out", "profile"}
     assert r["chars_in"] == 2 and r["chars_out"] == 3
 
 

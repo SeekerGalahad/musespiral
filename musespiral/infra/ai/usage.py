@@ -27,9 +27,12 @@ from ..storage.jsonl import read_rows
 
 USAGE_FILE = "ai_usage.jsonl"
 
-# 行键集（schema 断言面：绝不含 prompt/text/api_key 字段；run_id 可选）
+# 行键集（schema 断言面：绝不含 prompt/text/api_key 字段；run_id 与 token 四键可选）
 ROW_KEYS: tuple[str, ...] = (
     "ts", "task", "profile", "cache_hit", "chars_in", "chars_out", "run_id",
+)
+OPTIONAL_TOKEN_KEYS: tuple[str, ...] = (
+    "tokens_in", "tokens_out", "tokens_reasoning", "tokens_cached",
 )
 
 
@@ -47,11 +50,15 @@ def append(
     chars_in: int,
     chars_out: int,
     run_id: str | None = None,
+    tokens_in: int | None = None,
+    tokens_out: int | None = None,
+    tokens_reasoning: int | None = None,
+    tokens_cached: int | None = None,
 ) -> dict[str, Any]:
     """追加一行计量（**只接受计量字段**——正文与密钥无处可传，红线在签名上）。
 
-    `ts` 由调用方给（本模块无时钟）；`run_id` 省略时该键不落盘（编排步
-    才有关联 run 的必要）。
+    `ts` 由调用方给（本模块无时钟）；`run_id` 与 token 计数省略时不落盘（保持与
+    旧测试 `ROW_KEYS` 键集断言 100% 兼容）。
     """
     row: dict[str, Any] = {
         "ts": str(ts),
@@ -63,6 +70,14 @@ def append(
     }
     if run_id is not None:
         row["run_id"] = str(run_id)
+    for k, val in (
+        ("tokens_in", tokens_in),
+        ("tokens_out", tokens_out),
+        ("tokens_reasoning", tokens_reasoning),
+        ("tokens_cached", tokens_cached),
+    ):
+        if val is not None:
+            row[k] = max(int(val), 0)
     path = usage_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
@@ -176,3 +191,24 @@ def summarize(days: int = 7, *, today: str | None = None) -> dict[str, Any]:
         for field in totals:
             totals[field] += slot[field]
     return {"days": max(days, 0), "window": window, "rows": rows, "totals": totals}
+
+
+def run_summary(run_id: str) -> dict[str, int]:
+    """按 ``run_id`` 聚合实际消耗（calls / hits / chars_* / tokens_*），供长任务实耗展示。"""
+    target = str(run_id or "")
+    out: dict[str, int] = {"calls": 0, "hits": 0, "chars_in": 0, "chars_out": 0, **{f: 0 for f in OPTIONAL_TOKEN_KEYS}}
+    if not target:
+        return out
+    for row in read_all():
+        if str(row.get("run_id") or "") != target:
+            continue
+        if _is_hit(row):
+            out["hits"] += 1
+            continue
+        out["calls"] += 1
+        for field in ("chars_in", "chars_out", *OPTIONAL_TOKEN_KEYS):
+            try:
+                out[field] += int(row.get(field) or 0)
+            except (TypeError, ValueError):
+                continue
+    return out

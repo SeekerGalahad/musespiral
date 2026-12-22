@@ -221,27 +221,3 @@ def test_writing_stats_endpoint(tmp_path: Path, isolated_home) -> None:
 
 # ── 前端结构锚（写作节奏卡 + 空数据降级文案）──────────────────
 
-def test_insight_view_structural_anchors() -> None:
-    """洞察页写作节奏卡：骨架容器 + renderWriting/writingBars + 空数据引导文案
-    + 徽章/目标条 + 数据面走 /api/writing_stats（懒加载视图，壳零增量）。"""
-    root = Path(__file__).resolve().parent.parent / "musespiral" / "studio"
-    html = (root / "ui.views" / "insight.html").read_text(encoding="utf-8")
-    js = (root / "assets" / "views" / "insight.js").read_text(encoding="utf-8")
-    assert 'id="writing-card"' in html
-    assert 'id="writing-chart"' in html and 'id="writing-goal"' in html
-    assert 'id="writing-streak"' in html and "role=\"status\"" in html
-    assert "function writingBars(" in js and "function renderWriting(){" in js
-    # 空数据降级：无 w.empty / 无 daily → 引导文案而非报错
-    assert "还没有写作记录" in js
-    assert "近 30 天暂无字数增量" in js
-    # 连续徽章 + 周目标进度条
-    assert "🔥 " in js and "streak-badge" in js and "wr-goal" in js
-    # 数据面契约：loadWriting 归 core 段（load* 工具纪律），视图消费 state.writing
-    core = (root / "assets" / "core.js").read_text(encoding="utf-8")
-    assert "/api/writing_stats" in core and "async function loadWriting(" in core
-    assert "renderWriting();" in js  # 接入 renderInsight 渲染链
-    # 否向锚：写作卡不直连端点于视图（数据面归 core loadWriting）；壳不内联卡骨架
-    # （懒加载视图，壳零增量）——防「全塞壳/视图直连」的等价实现通过。
-    assert "/api/writing_stats" not in js
-    shell = (root / "ui.html").read_text(encoding="utf-8")
-    assert "writing-card" not in shell

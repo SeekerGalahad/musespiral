@@ -68,4 +68,27 @@ describe('settings_v2_dom：单屏最多 1 个朱砂红主按钮', () => {
     expect(ok.disabled).toBe(false);
     expect(scene.querySelectorAll('.ms-set2-mask').length).toBe(1);
   });
+
+  it('Escape 键可关闭弹窗并恢复焦点（IME 组合态忽略）', () => {
+    const doc = installFakeDocument() as unknown as Record<string, unknown>;
+    const listeners = new Set<(ev: KeyboardEvent) => void>();
+    const focusSpy = vi.fn();
+    doc.activeElement = { focus: focusSpy };
+    doc.addEventListener = (_t: string, fn: (ev: KeyboardEvent) => void) => listeners.add(fn);
+    doc.removeEventListener = (_t: string, fn: (ev: KeyboardEvent) => void) => listeners.delete(fn);
+
+    const scene = hostEl('view-settings');
+    openModal(scene as unknown as HTMLElement, {
+      title: 't', confirmLabel: '确认', build: () => undefined, onConfirm: () => undefined,
+    });
+    expect(scene.querySelectorAll('.ms-set2-mask').length).toBe(1);
+
+    for (const fn of [...listeners]) fn({ key: 'Escape', isComposing: true } as KeyboardEvent);
+    expect(scene.querySelectorAll('.ms-set2-mask').length).toBe(1);
+
+    for (const fn of [...listeners]) fn({ key: 'Escape', isComposing: false } as KeyboardEvent);
+    expect(scene.querySelectorAll('.ms-set2-mask').length).toBe(0);
+    expect(focusSpy).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
+  });
 });

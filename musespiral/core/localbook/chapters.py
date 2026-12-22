@@ -49,6 +49,36 @@ DEFAULT_CHUNK_CHARS = 5000
 
 _COMPILED: tuple[re.Pattern[str], ...] = tuple(re.compile(p, re.IGNORECASE) for p in CHAP_RE)
 
+# OPT-04 双级标题消歧：带副标题的「第X章」与纯序号分页符「第X节」
+_CHAPTER_WITH_SUBTITLE_RE = re.compile(rf"^第\s*{_CN_NUM}+\s*章\s*\S+")
+_BARE_SECTION_RE = re.compile(rf"^第\s*{_CN_NUM}+\s*节$")
+_DISAMBIG_MIN_CHAPTERS = 5
+_DISAMBIG_MIN_RATIO = 0.2
+
+
+def disambiguate_chapter_hits(
+    hits: Sequence[tuple[int, int, str]],
+) -> tuple[list[tuple[int, int, str]], int]:
+    """双级标题消歧（OPT-04，纯函数）：过滤盗版/爬取 TXT 中的 `第X节` 分页噪声。
+
+    触发条件：命中集中同时存在「带副标题的 `第X章`」（≥5 条且占比 ≥20%）与
+    「纯序号无副标题的 `第X节`」（占比 ≥20%）。满足时过滤所有纯序号 `第X节`
+    命中，返回 `(过滤后命中列表, 被过滤条数)`；不满足时原样返回 `(list(hits), 0)`。
+    """
+    total = len(hits)
+    if total == 0:
+        return [], 0
+    titled_chapters = sum(1 for _s, _e, title in hits if _CHAPTER_WITH_SUBTITLE_RE.match(title))
+    bare_sections = sum(1 for _s, _e, title in hits if _BARE_SECTION_RE.match(title))
+    if (
+        titled_chapters >= _DISAMBIG_MIN_CHAPTERS
+        and (titled_chapters / total) >= _DISAMBIG_MIN_RATIO
+        and (bare_sections / total) >= _DISAMBIG_MIN_RATIO
+    ):
+        filtered = [h for h in hits if not _BARE_SECTION_RE.match(h[2])]
+        return filtered, total - len(filtered)
+    return list(hits), 0
+
 
 def _iter_lines(text: str) -> Iterable[tuple[str, int]]:
     """逐行产出 `(行文本, 行首字符偏移)`——keepends 切分保证偏移与原串对齐。"""
@@ -75,11 +105,48 @@ def compile_rule_regex(pattern: str | None) -> tuple[re.Pattern[str], ...]:
     return (re.compile(str(pattern), re.IGNORECASE),)
 
 
+def _scan_hits(
+    text: str,
+    patterns: Sequence[re.Pattern[str]],
+    *,
+    disambiguate: bool = True,
+) -> tuple[list[tuple[int, int, str]], int]:
+    """逐行扫描章节标题 → `(hits[(start, line_end, title)], filtered_noise_count)`。
+
+    OPT-02：三元组显式记录标题行真实末尾 `start + len(line)`（含前导缩进与尾空白），
+    避免 `start + len(title)` 在缩进标题行少算字符而把标题尾字漏进正文。
+    """
+    hits: list[tuple[int, int, str]] = []
+    for line, start in _iter_lines(text):
+        stripped = line.strip()
+        if _heading_match(stripped, patterns):
+            hits.append((start, start + len(line), stripped))
+    if disambiguate:
+        return disambiguate_chapter_hits(hits)
+    return hits, 0
+
+
+def _build_chapters(text: str, hits: Sequence[tuple[int, int, str]]) -> list[dict[str, Any]]:
+    chapters: list[dict[str, Any]] = []
+    text_len = len(text)
+    for i, (start, match_end, title) in enumerate(hits):
+        end = hits[i + 1][0] if i + 1 < len(hits) else text_len
+        # D2 + OPT-02：正文起点直接取标题行真实末尾 match_end 再跳过 CRLF/LF；
+        # 末章标题后零内容时回退标题行起点，slice 得空正文。
+        title_end = match_end
+        while title_end < text_len and text[title_end] in "\r\n":
+            title_end += 1
+        body_start = title_end if title_end <= end else start
+        chapters.append({"n": i + 1, "title": title, "start": body_start, "end": end})
+    return chapters
+
+
 def parse_chapters(
     text: str,
     patterns: Sequence[re.Pattern[str]] | None = None,
     *,
     min_chapters: int = 3,
+    disambiguate: bool = True,
 ) -> list[dict[str, Any]]:
     """切章节 → `[{n, title, start, end}]`（**字符偏移**，end 为下一章起点）。
 
@@ -89,6 +156,7 @@ def parse_chapters(
       - `min_chapters`：命中数下限（设计缺省 3）——不足即返回 `[]`，由上层
         回退 `split_fixed` 并**如实标注「未识别章节结构」**（设计 §1.2 的
         诚实性承诺：宁可承认没认出来，也不把 2 个假标题当目录）。
+      - `disambiguate`：是否启用 OPT-04 双级标题消歧（缺省 True）。
 
     返回的 `n` 是**出现序（1 起）**而不是标题里的序号：真实 TXT 里跳号、
     重复号、卷与章混排都会出现，按标题解析数字会让 n 乱序/重号；出现序恒
@@ -99,26 +167,10 @@ def parse_chapters(
     前言留在 `preface_chars = chapters[0]["start"]` 供上层展示。
     """
     pats = tuple(patterns) if patterns is not None else _COMPILED
-    hits: list[tuple[int, str]] = []
-    for line, start in _iter_lines(text):
-        stripped = line.strip()
-        if _heading_match(stripped, pats):
-            hits.append((start, stripped))
+    hits, _filtered = _scan_hits(text, pats, disambiguate=disambiguate)
     if len(hits) < max(1, int(min_chapters)):
         return []
-    chapters: list[dict[str, Any]] = []
-    for i, (start, title) in enumerate(hits):
-        end = hits[i + 1][0] if i + 1 < len(hits) else len(text)
-        # D2 修复（2026-11-26）：start 跳过标题行本身——读章正文不带「第N章
-        # XXX」首行（阅读 app 惯例：标题独立于正文渲染，rd 渲染已自带章名）。
-        # title_end = 标题行 + 行尾（CRLF/LF）；start 超 end 时（末章标题后
-        # 零内容）回退标题行起点，slice 得空正文。
-        title_end = start + len(title)
-        while title_end < len(text) and text[title_end] in "\r\n":
-            title_end += 1
-        body_start = title_end if title_end <= end else start
-        chapters.append({"n": i + 1, "title": title, "start": body_start, "end": end})
-    return chapters
+    return _build_chapters(text, hits)
 
 
 def split_fixed(
@@ -147,35 +199,48 @@ def split_fixed(
     return chapters
 
 
-def parse_with_rule(
-    text: str, rule: dict[str, Any]
-) -> tuple[list[dict[str, Any]], str, int]:
-    """按规则 profile 切章 → `(chapters, structure, hits)`。
+def parse_with_rule_stats(
+    text: str,
+    rule: dict[str, Any],
+    *,
+    disambiguate: bool = True,
+) -> tuple[list[dict[str, Any]], str, int, int]:
+    """按规则 profile 切章 → `(chapters, structure, hits, filtered_noise_headings)`。
 
     `structure` ∈ `{"chapters", "fixed"}`：`chapters`=规则正则命中够数（真章）；
     `fixed`=未识别章节结构 → 定长块（上层须如实标注——设计 §1.2 的诚实性承诺）。
-    `hits` 是正则**原始命中数**（含未达 min_chapters 的短命中）——服务层写进
-    meta 供「规则调优」观察（命中 2 章走回退时，用户能看到为什么）。
-
-    split 模式（`plain-split`）与「正则命中不足」走同一回退路径，但 `hits`
-    分别是 0 与实测数——两者在 meta 里可区分，不混成一句「没识别」。
+    `hits` 是消歧后的命中数；`filtered_noise_headings` 是 OPT-04 双级标题消歧
+    剔除的 `第X节` 噪声条数（便于写入 meta 供排障与复核）。
     """
     pattern = str(rule.get("chapter_regex") or "")
     if str(rule.get("mode")) == "split" or not pattern.strip():
         chunks = split_fixed(
             text, chars_per_block=int(rule.get("chunk_chars") or DEFAULT_CHUNK_CHARS)
         )
-        return chunks, "fixed", 0
+        return chunks, "fixed", 0, 0
     patterns = compile_rule_regex(pattern)
     min_chapters = max(1, int(rule.get("min_chapters") or 3))
-    # 先按 min_chapters=1 数原始命中，再看够不够——两次数同一份规则，不重复实现
-    raw_hits = parse_chapters(text, patterns, min_chapters=1)
-    if len(raw_hits) >= min_chapters:
-        return raw_hits, "chapters", len(raw_hits)
+    effective_disambig = disambiguate and bool(rule.get("disambiguate", True))
+    hits, filtered = _scan_hits(text, patterns, disambiguate=effective_disambig)
+    if len(hits) >= min_chapters:
+        return _build_chapters(text, hits), "chapters", len(hits), filtered
     chunks = split_fixed(
         text, chars_per_block=int(rule.get("chunk_chars") or DEFAULT_CHUNK_CHARS)
     )
-    return chunks, "fixed", len(raw_hits)
+    return chunks, "fixed", len(hits), filtered
+
+
+def parse_with_rule(
+    text: str,
+    rule: dict[str, Any],
+    *,
+    disambiguate: bool = True,
+) -> tuple[list[dict[str, Any]], str, int]:
+    """按规则 profile 切章 → `(chapters, structure, hits)`（向后兼容三元组）。"""
+    chapters, structure, hit_count, _filtered = parse_with_rule_stats(
+        text, rule, disambiguate=disambiguate
+    )
+    return chapters, structure, hit_count
 
 
 __all__ = [
@@ -188,7 +253,9 @@ __all__ = [
     "MAX_TITLE_CHARS",
     "PROSE_ENDINGS",
     "compile_rule_regex",
+    "disambiguate_chapter_hits",
     "parse_chapters",
     "parse_with_rule",
+    "parse_with_rule_stats",
     "split_fixed",
 ]

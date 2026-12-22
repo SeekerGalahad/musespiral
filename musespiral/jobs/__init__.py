@@ -10,15 +10,33 @@ re-export 垫片（Phase C 收尾删除）。
 from __future__ import annotations
 
 from .runner import JobFailure, JobRunner
-from .store import JOBS_FILE, KINDS, STATUSES, JobStore, jobs_path, now_iso, sanitize_error
+from .store import (
+    JOBS_DB_FILE,
+    JOBS_FILE,
+    KINDS,
+    STATUSES,
+    JobStore,
+    JsonlJobStore,
+    SqliteJobStore,
+    backend_name,
+    jobs_db_path,
+    jobs_path,
+    now_iso,
+    sanitize_error,
+)
 
 __all__ = [
+    "JOBS_DB_FILE",
     "JOBS_FILE",
     "KINDS",
     "STATUSES",
     "JobFailure",
     "JobRunner",
     "JobStore",
+    "JsonlJobStore",
+    "SqliteJobStore",
+    "backend_name",
+    "jobs_db_path",
     "jobs_path",
     "now_iso",
     "sanitize_error",

@@ -192,6 +192,7 @@ def test_chat_stream_empty_raises_and_request_shape_shared(monkeypatch, tmp_path
     assert bodies["http://l/v1/chat/completions"] == json.dumps({
         "model": "m", "messages": [{"role": "user", "content": "x"}],
         "temperature": 0.6, "stream": True,
+        "stream_options": {"include_usage": True},
     }).encode("utf-8")
 
 

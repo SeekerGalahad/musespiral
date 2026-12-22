@@ -279,6 +279,7 @@ DIALECT_SCAN_FILES: tuple[str, ...] = (
     "services/attribution_service.py",  # Wave D-1 M2（2026-12-10）：归因简报模板
     "services/materials/enrich_service.py",  # P1-2（2026-12-10）：素材预加工提示词
                                      # 组装点（task=material_enrich；TASKS 扩键已于收口入表）
+    "services/publish/podcast_service.py",  # Wave 2-2A（2026-12-17）：双人播客对谈脚本模板
 )
 
 
@@ -409,7 +410,7 @@ CONTRACT_GET_EXACT = {
     "/api/articles", "/api/article", "/api/article/html", "/api/article/review",
     "/api/article/body", "/api/annotations", "/api/platforms", "/api/stats",
     "/api/meta", "/api/health", "/api/jobs", "/api/discover", "/api/discover/star",
-    "/api/materials", "/api/materials/detail",
+    "/api/materials", "/api/materials/facets", "/api/materials/detail",
     "/api/materials/render",  # 素材查看器批（2026-11-26）：md→HTML 沙箱渲染
     "/api/settings", "/api/sources",
     "/api/compose", "/api/compose/session", "/asset",
@@ -430,7 +431,13 @@ CONTRACT_GET_EXACT = {
     # §3.7 新增（G1 批 2026-11-17：F1 AI 治理两读面 + G1 预览字节流——
     # usage 与 CLI ai usage 同数同口径；media/preview 是 A-2 服务端临时文件
     # 的消费面，前端 <img> 直指不经 b64）
-    "/api/ai/usage", "/api/ai/budget", "/api/media/preview",
+    "/api/ai/usage", "/api/ai/usage/summary", "/api/ai/budget", "/api/media/preview",
+    # v1.1 Wave 2（2026-12-20）：今日工作台 #home 单次聚合读面
+    "/api/studio/home",
+    "/api/style-dna",
+    "/api/feedback/constraints",
+    "/api/radar/dates",
+    "/api/radar/preview",
     # §3.9 新增（R0 书源功能 2026-11-18：四读面——索引/单源详情/订阅清单/引擎状态）
     "/api/booksource", "/api/booksource/one", "/api/booksource/subs",
     "/api/booksource/engine",
@@ -512,6 +519,7 @@ CONTRACT_GET_EXACT = {
     # 与确定性讲解视频状态读面（GET 63→65）。
     "/api/xhs_deck",
     "/api/video/status",
+    "/api/video/storyboard",
     # Tier C C0（2026-12-04，正典=musespiral-TierC-01 §0.5/§二）：书稿树四读面
     # ——书架 / 总览（book.yaml+tree.yaml+stats 一次取齐）/ 节点读面（正文+
     # 元数据+sha256+场景锚解析）/ 快照清单（纯读）。/api/book 的既有书源域
@@ -549,6 +557,15 @@ CONTRACT_GET_EXACT = {
     # 设计-2026-12-06》§5.1）：拆解 run 列表 + 模板列表（?run= 回单 run 详情；
     # 纯读零 LLM，产物在 `<root>/_deconstruct/` 不属于任何书目录）。GET 78→79。
     "/api/deconstruct",
+    # SB-M3 百万级长篇逆向设定集读面（2026-12-12，契约 §3.33，正典=《musespiral-百万级长篇
+    # 逆向设定集详细设计-2026-12-12》§4.2/§5.2）：?section=overview（六栏索引 + 体检卡）/
+    # resolution（消歧表原文）/ card（单卡 YAML）/ matrix（PlotMatrixInput 同构——前端零改造
+    # 复用 openPlotMatrix）。纯读零 LLM。GET 93→94。
+    "/api/deconstruct/bible",
+    # Wave 1-1B（2026-12-17）：持久化 Brand Kit 视觉资产包读面
+    "/api/brand_kits",
+    # Wave 2-2A（2026-12-17）：文章 → 双人对话播客状态读面
+    "/api/podcast/status",
     # 跨菜单工作流打通（2026-12-07）：素材库整书折叠聚合投影 + 已注册本地书 UTF-8 TXT 下载流。
     # GET 79→81。
     "/api/materials/books",
@@ -592,7 +609,12 @@ CONTRACT_GET_EXACT = {
 CONTRACT_POST_EXACT = {
     # §3.1 既有 27 条
     "/api/action/adapt", "/api/action/pack", "/api/action/publish", "/api/action/batch_adapt",
-    "/api/action/status", "/api/article/save", "/api/annotations/add", "/api/annotations/delete",
+    "/api/action/status", "/api/article/save", "/api/article/import_local",
+    "/api/style-dna/save", "/api/style-dna/delete", "/api/style-dna/bind",
+    "/api/feedback/distill_actions", "/api/feedback/promote_constraints", "/api/feedback/promote_topics",
+    "/api/feedback/constraints/update", "/api/feedback/constraints/delete",
+    "/api/radar/import", "/api/radar/draft",
+    "/api/annotations/add", "/api/annotations/delete",
     "/api/action/annotate_rewrite", "/api/action/fetch", "/api/action/discover_draft",
     "/api/discover/star", "/api/action/sync_stats", "/api/settings/kb", "/api/settings/ai",
     "/api/materials/triage", "/api/materials/delete", "/api/sources/verify",
@@ -699,6 +721,7 @@ CONTRACT_POST_EXACT = {
     "/api/materials/spark",
     "/api/materials/from-article",
     "/api/sources/internal/refresh",
+    "/api/sources/favvault/push",
     # §3.19 修订 3 新增（AI-1 三态裁决 2026-11-21，正典=《mdpub-AI产物裁决机制
     # 设计-2026-11-21》§二/§五）：裁决动作 adopt/discard——**动态段 POST**
     # （run_id 在 URL 段内，server._handle 裁决分流先于 GET 面判定），
@@ -800,6 +823,7 @@ CONTRACT_POST_EXACT = {
     "/api/xhs_deck/render",
     "/api/xhs_deck/render_slide",
     "/api/action/video_render",
+    "/api/video/storyboard/override",
     "/api/video/attach",
     "/api/feedback/import",
     # Tier C C0（2026-12-04，正典=musespiral-TierC-01 §0.5/§二）：书稿树十一动
@@ -874,6 +898,13 @@ CONTRACT_POST_EXACT = {
     "/api/deconstruct/run",
     "/api/deconstruct/template/save",
     "/api/deconstruct/discard",
+    # SB-M3 百万级长篇逆向设定集（2026-12-12，契约 §3.33，正典=《musespiral-百万级长篇逆向
+    # 设定集详细设计-2026-12-12》§3.2.3/§4.2）：resolve（人工校正消歧表落盘 + resume 续跑
+    # Phase 3/4，Phase 1/2 复用）/ adopt（勾选设定卡幂等入 #material）。两条均强制 confirm:true；
+    # 首跑复用 /api/deconstruct/plan & /run（不新增 run 目录形态）。POST 163→165。
+    "/api/deconstruct/bible/resolve",
+    "/api/deconstruct/bible/adopt",
+    "/api/deconstruct/bible/import-book",
     # 跨菜单工作流打通（2026-12-07）：网络书整本导出 UTF-8 TXT（job book_export_txt，KINDS 36→37）
     # + 流水线运行产物一键存入素材库。POST 147→149。
     "/api/book/export_txt",
@@ -887,6 +918,10 @@ CONTRACT_POST_EXACT = {
     # Wave D-1 M1（2026-12-10）：文风蒸馏（样本不足不建 job）与保存。POST 151→153。
     "/api/voice/distill",
     "/api/voice/save",
+    # Wave 1-1B（2026-12-17）：持久化 Brand Kit 视觉资产包写面（save/set_default/delete）
+    "/api/brand_kits",
+    # Wave 2-2A（2026-12-17）：文章 → 双人对话播客异步渲染动作
+    "/api/action/podcast_render",
     "/api/insight/attribution_brief",
     "/api/backup/run",
     # 拆书与素材架构补强（2026-12-11）：JSONL 压缩维护（同步零 job，confirm 闸门）
@@ -1294,9 +1329,9 @@ def test_detector_reports_current_tree_clean() -> None:
         f"  [{it['verdict']}] {it['fn']} {it['home']} → {','.join(it['consumers'])}"
         for it in offenders
     )
-    # 视图块解析必须真读到东西（解析器失效同样要红，而不是「零发现=绿」）
-    assert result["summary"]["views"], "视图块解析为空——@view 标记消失或解析器失效"
-    assert result["summary"]["view_defined_functions"] > 0
+    # ENG-03 Slice 4 已将全部 14 个旧 @view 块物理退役至 TS；此处锁死不再回涨旧视图块
+    assert result["summary"]["views"] == []
+    assert result["summary"]["view_defined_functions"] == 0
 
 
 # ── B 采集扩展（第二十一期 §三）：三条新架构规则 ──────────────────

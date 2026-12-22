@@ -432,6 +432,26 @@ describe('S4②③ 透明预检卡 + 人话节点卡 + 运行按钮门', () => {
     card.querySelector('[data-pf-detail]')!.click();
     expect(doc.getElementById('ms-plx-pf')!.text()).toContain('封面图0.png');
     expect(doc.getElementById('ms-plx-pf')!.text()).toContain('首节点仅支持 .srt/.vtt');
+    // 工程详情在 can_run=false 时默认展开，方便用户直接查看配置/选文件
+    expect(flow.querySelector('[data-plx-eng]')?.textContent).toContain('工程详情 ▲');
+    expect(flow.querySelector('[data-ms-plx-nodes]')?.text()).toContain('in: file/path');
+    handle?.destroy();
+  });
+
+  it('can_run=false 且无绑定素材：不显示矛盾的「可直接运行」文案并默认展开工程详情', async () => {
+    const pfEmptyBlocked: PreflightPayload = {
+      ...PF_BLOCKED,
+      input_check: { total: 0, compatible: [], skipped: [] },
+      block_reason: '尚未勾选上游文档，也未指定本地文件',
+    };
+    const { doc, flow, get } = scene(pfEmptyBlocked);
+    const handle = mountPipelinePreflight([], { doc, get, storage: null });
+    await flush();
+    const card = doc.getElementById('ms-plx-pf') as FakeEl;
+    expect(card.text()).toContain('尚未勾选上游文档');
+    expect(card.text()).not.toContain('可直接运行');
+    expect(card.querySelector('.ms-plx-pf-label')).toBeNull();
+    expect(flow.querySelector('[data-plx-eng]')?.textContent).toContain('工程详情 ▲');
     handle?.destroy();
   });
 
@@ -498,6 +518,7 @@ describe('S4②③ 透明预检卡 + 人话节点卡 + 运行按钮门', () => {
     expect(runButtonState(PF_OK).disabled).toBe(false);
     expect(runButtonState(PF_BLOCKED)).toMatchObject({ disabled: true, label: '暂不可运行' });
     expect(inputCheckLabel({ can_run: true })).toContain('未绑定上游素材');
+    expect(inputCheckLabel({ can_run: false })).toBe('');
     expect(computeLabel({ can_run: true })).toContain('纯本地处理');
     expect(computeLabel({ can_run: true, compute: { uses_ai: true, ai_nodes_count: 3 } }))
       .toBe('含 3 个 AI 节点');

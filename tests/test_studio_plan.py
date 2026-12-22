@@ -97,12 +97,13 @@ TODAY = date(2026, 11, 16)
 
 def test_plan_range_items_three_states(server, studio_root: Path) -> None:
     """?range=30：三态各归位，条目五键形状齐全。"""
-    _article(studio_root, "planned.md", publish_at=str(TODAY + timedelta(days=3)))
+    today = date.today()
+    _article(studio_root, "planned.md", publish_at=str(today + timedelta(days=3)))
     _log(
         studio_root,
         [
             {
-                "ts": f"{TODAY}T10:00:00",
+                "ts": f"{today}T10:00:00",
                 "action": "draft",
                 "article": "planned.md",
                 "title": "已交付篇",
@@ -110,7 +111,7 @@ def test_plan_range_items_three_states(server, studio_root: Path) -> None:
                 "media_id": "M1",
             },
             {
-                "ts": f"{TODAY}T11:00:00",
+                "ts": f"{today}T11:00:00",
                 "action": "publish",
                 "article": "planned.md",
                 "title": "已发布篇",
@@ -128,9 +129,9 @@ def test_plan_range_items_three_states(server, studio_root: Path) -> None:
         assert set(item) == {"article", "title", "status", "publish_at", "date"}
         assert item["article"] == "planned.md"  # root 相对 posix
     planned = next(i for i in payload["items"] if i["status"] == "planned")
-    assert planned["publish_at"] == str(TODAY + timedelta(days=3))
+    assert planned["publish_at"] == str(today + timedelta(days=3))
     delivered = next(i for i in payload["items"] if i["status"] == "delivered")
-    assert delivered["publish_at"] is None and delivered["date"] == str(TODAY)
+    assert delivered["publish_at"] is None and delivered["date"] == str(today)
 
 
 def test_plan_range_enum_strict(server) -> None:

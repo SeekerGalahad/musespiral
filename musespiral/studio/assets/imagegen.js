@@ -107,6 +107,7 @@ s.miss=miss;mgSlots(s);if(miss.length){toast('缺少变量：'+miss.join('、'),
 // 挑自库且正文未改 → 按记录发（服务端渲染）；改过=本地渲染后手写发
 var b=s.pid&&body===s.pbody.trim()?{prompt_id:s.pid,values:s.vals}:{prompt:renderSlots(body,s.vals)};
 if(s.ctx!=='prompts'){b.size=s.size;if(s.profile)b.profile=s.profile;}b.confirm=true;   // prompts 参数区不可见：不覆盖记录
+if(typeof state!=='undefined'&&state&&state.detailPath)b.article=state.detailPath;
 s.st='gen';s.err='';
 run(s,GEN,b,function(d,sec){
 s.meta[d.preview_id]={model:d.model,sec:sec,url:d.url};

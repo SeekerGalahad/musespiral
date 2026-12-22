@@ -46,7 +46,8 @@ from musespiral.services.pack_service import (
 STUDIO = Path(__file__).resolve().parent.parent / "musespiral" / "studio"
 UI_JS = STUDIO / "ui.js"
 TMPL = STUDIO / "ui.tmpl.html"
-ARTICLE_JS = STUDIO / "assets" / "views" / "article.js"
+# ENG-03 Slice 3：views/article.js 迁 TS（frontend/src/views/article/）；节点行为断言 import TS 源
+ARTICLE_TS_DIR = Path(__file__).resolve().parent.parent / "frontend" / "src" / "views" / "article"
 
 _ORIG = "原文第一段，讲一个完整的观点。\n原文第二段，收束上文。\n"
 _VAR = "描述：小红书口播描述\n\n小红书第一段，完全不同的改写稿。\n原文第二段，收束上文。\n"
@@ -350,14 +351,17 @@ def _run_node(frag: str) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("node 不可用——JS 行为断言需真实执行（结构/回环仍随全量跑）")
-    # 标记区只存在于 ui.js 源（构建产物剥块注释；versions.js 先例为独立文件
-    # 不经压缩，故从产物抽；@view:article 块经压缩，须从开发态正典抽）。
-    src = UI_JS.read_text(encoding="utf-8")
-    begin, end = "/*__SBS_BEGIN__*/", "/*__SBS_END__*/"
-    pure = src.split(begin, 1)[1].split(end, 1)[0]
+    # ENG-03 Slice 3：SBS 纯函数迁 TS（article/pure.ts）——node ≥23 原生剥离类型直接 import。
+    pure_ts = ARTICLE_TS_DIR / "pure.ts"
+    assert pure_ts.is_file(), f"缺少 article pure.ts: {pure_ts}"
+    script = (
+        "import * as P from " + json.dumps(pure_ts.as_uri()) + ";\n"
+        "const {sbsOptions, sbsEsc, sbsMeta, sbsEmptyNote} = P;\n"
+        + frag
+    )
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "probe.js"
-        path.write_text(pure + "\n" + frag, encoding="utf-8")
+        path = Path(tmp) / "probe.mjs"
+        path.write_text(script, encoding="utf-8")
         proc = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, f"node 行为断言失败:\n{proc.stdout}\n{proc.stderr}"
     return json.loads(proc.stdout)
@@ -402,27 +406,31 @@ console.log(JSON.stringify({
 def test_sbs_js_structure_and_loader() -> None:
     """结构锚：article 视图骨架的平台适配 tab（原「变体」改名；ARCH-1 起骨架源
     在 ui.views/article.html，壳内为懒注入占位）+ panel-variants；
-    构建产物 article.js 含 SBS 函数与端点字面量（压缩剥注释不剥函数）。"""
+    SBS 函数与端点字面量在 TS（ENG-03 Slice 3 迁至 frontend/src/views/article/）。"""
     tmpl = (STUDIO / "ui.views" / "article.html").read_text(encoding="utf-8")
     assert 'data-tab="variants"' in tmpl
     assert "平台适配" in tmpl  # tab 标签（N-5 改名）
     assert 'id="panel-variants"' in tmpl
-    built = ARTICLE_JS.read_text(encoding="utf-8")
+    ops = (ARTICLE_TS_DIR / "panels_ops.ts").read_text(encoding="utf-8")
+    pure = (ARTICLE_TS_DIR / "pure.ts").read_text(encoding="utf-8")
     for anchor in (
-        "function sbsMount", "function sbsEnsure", "function sbsRender",
-        "function sbsOptions", "id=\"sbs-grid\"", "id=\"sbs-left\"", "id=\"sbs-right\"",
+        "export function sbsMount", "function sbsRender", "function sbsLoad",
+        "function sbsFillPlatforms",
+        "id=\"sbs-grid\"", "id=\"sbs-left\"", "id=\"sbs-right\"",
         "id=\"sbs-diff\"", "id=\"sbs-platform\"",
     ):
-        assert anchor in built, anchor
-    assert "/api/article/pack" in built  # 前端消费端点（契约 §3.22）
+        assert anchor in ops, anchor
+    assert "export function sbsOptions" in pure
+    assert "/api/article/pack" in ops  # 前端消费端点（契约 §3.22）
     assert 'data-panel="variants"' in tmpl
 
 
 def test_sbs_js_no_external_refs() -> None:
-    """零外联：views/article.js 源只用相对 /api 路径，无 http(s)/协议相对引用。"""
-    src = ARTICLE_JS.read_text(encoding="utf-8")
-    assert "http://" not in src and "https://" not in src
-    assert "/api/article/pack" in src
+    """零外联：article TS 源只用相对 /api 路径，无 http(s)/协议相对引用。"""
+    for name in ("panels_ops.ts", "pure.ts"):
+        src = (ARTICLE_TS_DIR / name).read_text(encoding="utf-8")
+        assert "http://" not in src and "https://" not in src, name
+    assert "/api/article/pack" in (ARTICLE_TS_DIR / "panels_ops.ts").read_text(encoding="utf-8")
 
 
 def test_shell_anchor_untouched_by_sbs() -> None:

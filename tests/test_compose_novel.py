@@ -273,7 +273,7 @@ def test_novel_summary_task_key_is_chat_whitelisted() -> None:
     """TASKS 含 novel_summary（22→23）：routing/覆盖/ai check 自动继承。"""
     from musespiral.infra.ai.profiles import TASKS
 
-    assert "novel_summary" in TASKS and len(TASKS) == 47  # 拆书后 43；D1-M0 43→45（voice_distill/attribution_brief）；P1-2 +material_enrich；P2 +evidence_extract
+    assert "novel_summary" in TASKS and len(TASKS) == 52  # +Wave3(feedback_distill)
 
 
 def test_prompt_slots_include_novel_and_characters() -> None:
@@ -693,8 +693,8 @@ def test_contract_lock_membership() -> None:
     # 闭环收口 C3（2026-12-01，同上 §10.1）：POST 100→101（/api/article/apply 应用改写稿）
     # Wave 1（2026-12-03）：B2 GET 60→61（/api/events SSE）；A1.4 POST 101→102（/api/action/media_cancel）
     # TierC C0（2026-12-04，契约 §3.29）：POST 110→122（书稿树十一动作 + C1 compile）；GET 65→69（书稿树四读面）
-    assert len(CONTRACT_POST_EXACT) == 163  # 157；P2 +1（materials/highlights）；WaveE +5
-    assert len(CONTRACT_GET_EXACT) == 93  # 89；P2 +1（materials/highlights）；WaveE +3
+    assert len(CONTRACT_POST_EXACT) == 181  # +v1.4(favvault/push +1)
+    assert len(CONTRACT_GET_EXACT) == 104  # +v1.4(radar/dates +1)
 
 
 def test_kind_field_backward_compatible_with_legacy_session(root: Path) -> None:
