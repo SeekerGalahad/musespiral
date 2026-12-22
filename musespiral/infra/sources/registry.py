@@ -32,7 +32,16 @@ SOURCES_FILE = "sources.json"
 # N-2 2026-11-21 增 internal——musespiral 自产文章库，scan_root 指文章根，
 # 刷新经 materials_service.refresh_internal_articles 扫目录产素材；
 # v1.4 F1 增 favvault_nexus——本地/Tailscale FavVault-Nexus 知识总线）
-SOURCE_TYPES: tuple[str, ...] = ("radar_hub", "kb", "dir", "rss", "internal", "favvault_nexus")
+SOURCE_TYPES: tuple[str, ...] = (
+    "radar_hub",
+    "kb",
+    "dir",
+    "rss",
+    "internal",
+    "favvault_nexus",
+    "http_bus",
+    "digest_dir",
+)
 
 # rss 源 config 缺省（B 正典 §二 F65-C-1：interval 360 分钟/max_items 50）
 RSS_DEFAULT_INTERVAL_MINUTES = 360
@@ -176,19 +185,16 @@ def normalize_source(row: Any) -> dict[str, Any] | None:
     health.setdefault("last_refresh", None)
     health.setdefault("crawl_delay", None)
     out["health"] = health
-    if out.get("type") == "rss":
-        cfg = out.get("config")
-        if isinstance(cfg, dict):
-            cfg.setdefault("interval_minutes", RSS_DEFAULT_INTERVAL_MINUTES)
-            cfg.setdefault("max_items", RSS_DEFAULT_MAX_ITEMS)
-    elif out.get("type") == "favvault_nexus":
-        cfg = out.get("config")
-        if isinstance(cfg, dict):
-            cfg.setdefault("limit", FAVVAULT_DEFAULT_LIMIT)
+    cfg = out.get("config")
+    cfg_dict = dict(cfg) if isinstance(cfg, dict) else {}
+    from ..connectors.registry import get_connector_registry
+
+    connector = get_connector_registry().resolve(str(out.get("type") or ""))
+    if connector is not None:
+        cfg_dict = connector.normalize_config(cfg_dict, alias=str(out.get("type") or ""))
+    out["config"] = cfg_dict
     subs = out.get("subscriptions")
     out["subscriptions"] = list(subs) if isinstance(subs, list) else []
-    cfg = out.get("config")
-    out["config"] = dict(cfg) if isinstance(cfg, dict) else {}
     # N-3：源级 AI 配置读侧归一（缺失/坏值 → {} 回落全局）
     out["ai_config"] = clean_ai_config(out.get("ai_config"))
     return out
@@ -265,46 +271,17 @@ def validate_source(source: dict[str, Any]) -> None:
     if sid != sid.lower():
         raise ValueError(f"源 id 必须小写: {sid!r}")
     stype = source.get("type")
-    if stype not in SOURCE_TYPES:
-        raise ValueError(f"源 type 必须是 {SOURCE_TYPES} 之一: {stype!r}")
+    from ..connectors.registry import get_connector_registry
+
+    reg = get_connector_registry()
+    connector = reg.resolve(str(stype or "")) if isinstance(stype, str) else None
+    if connector is None:
+        raise ValueError(f"源 type 必须是 {reg.all_type_ids()} 之一: {stype!r}")
     cfg = source.get("config") or {}
-    if stype == "radar_hub":
-        base = cfg.get("base")
-        if not isinstance(base, str) or not base.strip():
-            raise ValueError("radar_hub 源必须配置 config.base")
-        validate_base_url(base)
-    elif stype == "rss":
-        validate_rss_url(str(cfg.get("url") or ""))
-        for key, (low, high) in (
-            ("interval_minutes", RSS_INTERVAL_BOUNDS),
-            ("max_items", RSS_MAX_ITEMS_BOUNDS),
-        ):
-            value = cfg.get(key)
-            if value is None:
-                continue  # 缺省 normalize_source 补
-            if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
-                raise ValueError(f"{key} 必须是 {low}-{high} 的整数")
-    elif stype == "favvault_nexus":
-        if "token" in cfg and str(cfg.get("token") or "").strip():
-            raise ValueError(
-                "FavVault-Nexus 令牌不得写入 sources.json，请通过环境变量 "
-                "FAVVAULT_NEXUS_TOKEN 或 ~/.config/favvault/musespiral.token 提供"
-            )
-        base = cfg.get("base")
-        if base is not None and str(base).strip():
-            from . import favvault_nexus as _fvn
-            _fvn.validate_nexus_base(str(base))
-        limit = cfg.get("limit")
-        if limit is not None:
-            lo, hi = FAVVAULT_LIMIT_BOUNDS
-            if not isinstance(limit, int) or isinstance(limit, bool) or not lo <= limit <= hi:
-                raise ValueError(f"favvault_nexus limit 必须是 {lo}-{hi} 的整数")
-    elif "base" in cfg:
-        raise ValueError(f"type={stype} 源不接受 config.base（回环钉死只属 radar_hub）")
-    elif stype == "dir":
-        path = cfg.get("path")
-        if not isinstance(path, str) or not path.strip():
-            raise ValueError("dir 源必须配置 config.path（本地目录绝对路径）")
+    from ..connectors.spec import reject_plaintext_secrets
+
+    reject_plaintext_secrets(cfg)
+    connector.validate_config(cfg, alias=str(stype))
     subs = source.get("subscriptions")
     if subs is not None:
         if not isinstance(subs, list):

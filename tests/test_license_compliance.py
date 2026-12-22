@@ -39,8 +39,10 @@ _FORBIDDEN_MARKERS: tuple[str, ...] = (
 # 弱传染（允许）：LGPL 必须先于 GPL 检查排除，否则 "LGPL" 会命中 "GPL"
 _ALLOWED_WEAK: tuple[str, ...] = ("LGPL", "LESSER GENERAL PUBLIC")
 
-# 元数据缺失但已人工确认合规的包（谨慎使用，且需注明理由）
-_ALLOWLIST: dict[str, str] = {}
+# 元数据缺失或构建期多许可工具包已人工确认合规的豁免清单（须注明理由）
+_ALLOWLIST: dict[str, str] = {
+    "docutils": "构建/文档工具链传递依赖（非 musespiral 运行时依赖）；核心为 Public Domain / BSD-2-Clause，GPL 分类器仅覆盖未使用的可选 contrib 脚本。",
+}
 
 
 def _license_text(dist: md.Distribution) -> str:

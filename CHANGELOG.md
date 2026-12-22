@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.5.0] - 2026-12-22
+
+### 架构解耦与连接器插件化 · 通用 Digest Dir 引擎 · Schema 驱动前端 · MCP 2.2（v1.5 Wave 1–4，2026-12-22）
+
+设计正典 = `docs/项目方案/musespiral/musespiral-v1.5架构解耦与连接器插件化详细设计-2026-12-22.md`。本版经四层宿主机真机全链路验收通过 **GO**（Python 3.13 `5,182 passed` / Python 3.10 `5,175 passed` / Vitest `59 files / 697 passed` / Playwright 视觉门 `58 checks / 0 fails / 0 warns` / `release.sh --from-head` `EXIT=0`）。**契约终值五元组**：`CONTRACT_GET_EXACT` 104→**105** / `CONTRACT_POST_EXACT` 181→**182** / `KINDS` **42**（+0）/ `TASKS` **52**（+0）/ MCP 工具 35→**37**（+2）；首屏体积硬门全绿（`core.css = 37,672 B ≤ 37,672 B`、`dist/app.js` gzip-9 `= 9,889 B ≤ 9,890 B`）。
+
+- **Wave 1（连接器 SPI v1 + 通用 `http_bus` 协议 + 安全基础设施）**：新增 `infra/connectors/spec.py`（纯 stdlib SPI 协议，由 `core/connectors/spec.py` 向下重导出）、`infra/connectors/http_client.py`（`SafeHttpClient`：loopback / Tailscale `100.64.0.0/10` / 显式允许域白名单、禁 3xx 重定向、禁系统代理、2 MiB 响应上限）、`infra/connectors/secrets.py`（`SecretResolver`：`env:` / `file:` / `keychain:` 凭证解析，拒绝明文落盘）、`infra/connectors/registry.py`（`ConnectorRegistry`）、`infra/connectors/builtin_adapters.py`（5 个内置连接器适配）及 `infra/connectors/http_bus.py`（通用 `musespiral-bus/v1` 协议连接器，以配置预设承接 `favvault_nexus` 历史类型并保持存量磁盘配置零改写）；新增 `GET /api/sources/schema` 与 `POST /api/sources/push`（`confirm: true` 闸门 + `is_sensitive_radar_path` 隔离），保留 `/api/sources/favvault/push` 兼容别名。
+- **Wave 2（通用 `Digest Dir` 引擎 + 多源 `#home` 简报后端）**：新增 `infra/connectors/digest_engine.py`（纯 stdlib 通用日期目录扫描/标题提取/HTML 实体还原/敏感路径隔离引擎，`core/digest_engine.py` 与 `core/radar_bridge.py` 保持薄封装兼容）、`infra/connectors/digest_dir.py` 与 `services/brief_resolver.py`；扩展 `/api/radar/{dates,preview,import,draft}` 与 `home_payload.py` 支持可选 `source_id` 多源切换，保持 `MUSESPIRAL_RADAR_DIR` 默认零回归。
+- **Wave 3（前端 Schema 驱动 `#sources` + 通用 `#home` 简报卡 + v1.4 P2 根治）**：`frontend/src/views/sources/` 改造为从 `GET /api/sources/schema` 驱动的连接器注册与推送表单（零硬编码特定产品分支，含 `schema_form.ts` 零外链校验与自动 kebab-case 源 ID 生成）；`home_radar_card.ts` 支持多 `digest_dir` 简报源下拉切换及无简报源空态引导卡（`[data-brief-empty-guide]`）；顺带根治 v1.4 遗留三项 P2（**D-05** 雷达卡起稿单飞锁完成后防重窗口、**D-06** 历史日期切换加载期下拉不回弹、**D-07** `#book` 空章进入写作台零 400 红字）。
+- **Wave 4（外部连接器插件 + MCP 2.2 + Formal Model 6 + 契约与版本收口）**：`ConnectorRegistry` 支持 Channel A（`entry_points` `musespiral.connectors`）与 Channel B（`~/.musespiral/connectors/<name>/` + `connectors.json` AR-2 白名单）外置插件加载及 `load_errors` 隔离；新增 `commands/mcp/tools_v15.py`（`list_connectors` L0 只读 + `sync_connector` L1 默认 `confirm=false` dry-run 与 `--read-only` 拒绝，MCP 35→37）；新增 `tests/test_formal_connector_spi.py`（Formal Model 6 状态机与 AR-1..AR-7 安全不变量验证）；完成全仓 14 个契约锁测试文件同步与 `1.5.0` 版本收口。
+
 ## [1.4.0] - 2026-12-21
 
 ### FavVault 知识总线闭环 · 雷达历史日期与防重锁 · 工程可靠性加固 · MCP 35（v1.4 Wave 1–4，2026-12-21）

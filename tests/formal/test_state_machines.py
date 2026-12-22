@@ -355,8 +355,9 @@ def test_formal_model_5_favvault_nexus_bridge_bfs() -> None:
     src_ingest = inspect.getsource(ing_mod._refresh_favvault_nexus)
     assert "skipped_loop" in src_ingest
     assert '"musespiral"' in src_ingest or "'musespiral'" in src_ingest
-    src_bridge = inspect.getsource(fv_bridge.push_article_to_favvault)
+    src_bridge = inspect.getsource(fv_bridge)
     assert "is_sensitive_radar_path" in src_bridge
+    assert "push_article_to_favvault" in src_bridge
 
     # State: (nexus_up, is_loop_item, is_sensitive, confirm, imported_cnt, pushed_cnt, crashed, leaked)
     init_states = [

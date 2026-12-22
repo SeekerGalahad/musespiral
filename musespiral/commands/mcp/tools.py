@@ -23,6 +23,7 @@ from .tools_media import MEDIA_HANDLERS, MEDIA_TOOL_DEFINITIONS
 from .tools_v12 import V12_HANDLERS, V12_TOOL_DEFINITIONS
 from .tools_v13 import V13_HANDLERS, V13_TOOL_DEFINITIONS
 from .tools_v14 import V14_HANDLERS, V14_TOOL_DEFINITIONS
+from .tools_v15 import V15_HANDLERS, V15_TOOL_DEFINITIONS
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = (
     CONTENT_TOOL_DEFINITIONS
@@ -33,6 +34,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = (
     + V12_TOOL_DEFINITIONS
     + V13_TOOL_DEFINITIONS
     + V14_TOOL_DEFINITIONS
+    + V15_TOOL_DEFINITIONS
 )
 
 _TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
@@ -51,6 +53,7 @@ _HANDLERS = {
     **V12_HANDLERS,
     **V13_HANDLERS,
     **V14_HANDLERS,
+    **V15_HANDLERS,
 }
 
 

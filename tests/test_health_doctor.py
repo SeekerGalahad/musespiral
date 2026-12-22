@@ -173,7 +173,7 @@ def test_healthz_in_contract_get_exact() -> None:
     assert lock is not None
     assert "/api/healthz" in lock
     assert "/api/health" in lock  # 两个面并存不混
-    assert len(lock) == 104  # 103；v1.4 +1（/api/radar/dates）
+    assert len(lock) == 105  # 104；v1.5 +1（/api/sources/schema）
 
 
 # ── ② doctor 五项预检 ─────────────────────────────────────────

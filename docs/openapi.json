@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "musespiral Studio local API",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "本地回环 API（127.0.0.1:8766）。全部 POST 动作需 confirm:true。本规格由 scripts/gen_openapi.py 从路由自省清单生成。"
  },
  "servers": [
@@ -6068,6 +6068,45 @@
     "responses": {
      "200": {
       "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/sources/push": {
+   "post": {
+    "summary": "POST /api/sources/push（动作接口，必须带 confirm:true）",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean",
+          "description": "人审闸门，必须 true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK（{ok:true} 或 {ok:false} 业务层语义）"
+     }
+    }
+   }
+  },
+  "/api/sources/schema": {
+   "get": {
+    "summary": "GET /api/sources/schema",
+    "responses": {
+     "200": {
+      "description": "OK（JSON 或字节流）"
      }
     }
    }

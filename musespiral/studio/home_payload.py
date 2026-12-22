@@ -64,12 +64,23 @@ def _safe_radar_summary() -> dict[str, Any]:
             "available": True,
             "date": str(res.get("date") or ""),
             "source_file": str(res.get("source_file") or ""),
+            "source_id": str(res.get("source_id") or ""),
+            "source_label": str(res.get("source_label") or ""),
             "selected": int(res.get("selected") or 0),
             "already_imported": int(res.get("already_imported") or 0),
             "would_import": int(res.get("would_import") or 0),
         }
     except Exception:  # noqa: BLE001
-        return {"available": False, "date": "", "source_file": "", "selected": 0, "already_imported": 0, "would_import": 0}
+        return {
+            "available": False,
+            "date": "",
+            "source_file": "",
+            "source_id": "",
+            "source_label": "",
+            "selected": 0,
+            "already_imported": 0,
+            "would_import": 0,
+        }
 
 
 def _home_payload(ctx: _StudioContext) -> dict[str, Any]:

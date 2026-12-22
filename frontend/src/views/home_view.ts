@@ -119,7 +119,6 @@ function renderHome(host: HTMLElement, data: HomePayload): void {
   const jobs = (data.active_jobs || []).length ? data.active_jobs : (data.recent_jobs || []).slice(0, 5);
   const articlesTotal = c.articles_total ?? c.total_articles ?? articles.length;
   const activeJobsCount = c.active_jobs ?? (data.active_jobs || []).length;
-  const hasRadar = Boolean(data.radar_summary?.available && (data.radar_summary?.selected ?? 0) > 0);
 
   host.innerHTML = `
 <div class="home-shell" style="display:flex;flex-direction:column;gap:20px">
@@ -160,7 +159,7 @@ function renderHome(host: HTMLElement, data: HomePayload): void {
     </a>
   </div>
 
-  ${hasRadar ? '<section class="action-group" style="margin:0" data-home-radar-host></section>' : ''}
+  <section class="action-group" style="margin:0" data-home-radar-host></section>
 
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">
     <section class="action-group" style="margin:0">

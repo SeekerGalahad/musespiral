@@ -395,7 +395,7 @@ def test_contract_lock_membership() -> None:
     # TierC C5（2026-12-04）：GET +1（derive）；POST +8（storyboard/{build,save,render,approve} + audiobook/{speakers,script/save,cast,render}）
     # TierC F3（2026-12-05）：GET 77→78（derive/file 关键帧图）；POST 142→143（storyboard/animatic）
     # Studio 2.0 Phase 1（2026-12-10，契约 §3.34）：GET 86→88（pipelines/recipes、pipelines/preflight）
-    assert len(CONTRACT_GET_EXACT) == 104 and len(CONTRACT_POST_EXACT) == 181  # +v1.4(radar/dates + favvault/push)
+    assert len(CONTRACT_GET_EXACT) == 105 and len(CONTRACT_POST_EXACT) == 182  # +v1.5(sources/schema + sources/push)
 
 
 def test_job_kind_and_provenance_op_registered() -> None:

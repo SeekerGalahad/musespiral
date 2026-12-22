@@ -122,18 +122,30 @@ def refresh_source(source_id: str, *, articles_root: str | Path | None = None) -
             raise ValueError(f"源不存在: {source_id!r}")
         if source.get("enabled") is not True:
             return {"source_id": source_id, "status": "disabled", "added": 0, "skipped": 0}
-        stype = source.get("type")
-        if stype == "kb":
-            return _refresh_kb(source)
-        if stype == "radar_hub":
-            return _refresh_radar(source, articles_root=articles_root)
-        if stype == "rss":
-            return _refresh_rss(source)
-        if stype == "dir":
-            return _refresh_dir(source)
-        if stype == "favvault_nexus":
-            return _refresh_favvault_nexus(source)
-        raise ValueError(f"源类型 {stype!r} 暂不支持刷新（支持 kb / dir / radar_hub / rss / favvault_nexus）")
+        stype = str(source.get("type") or "")
+        from ..infra.connectors.registry import get_connector_registry
+
+        reg = get_connector_registry()
+        connector = reg.resolve(stype)
+        if connector is None or "pull" not in connector.spec.capabilities:
+            raise ValueError(f"源类型 {stype!r} 暂不支持刷新")
+        cid = connector.spec.type_id
+        if connector.spec.origin == "builtin":
+            if cid == "rss":
+                return _refresh_rss(source)
+            if cid == "kb":
+                return _refresh_kb(source)
+            if cid == "dir":
+                return _refresh_dir(source)
+            if cid == "radar_hub":
+                return _refresh_radar(source, articles_root=articles_root)
+            if cid == "digest_dir":
+                return _refresh_digest_dir(source)
+            if cid == "http_bus":
+                return _refresh_http_bus(source, connector, reg.build_context(connector))
+            if cid == "internal":
+                raise ValueError("源类型 'internal' 暂不支持刷新（请使用 /api/sources/internal/refresh）")
+        return connector.pull(source, reg.build_context(connector), articles_root=articles_root)
 
 
 def refresh_all(*, articles_root: str | Path | None = None) -> list[dict[str, Any]]:
@@ -756,4 +768,62 @@ def _refresh_favvault_nexus(source: dict[str, Any]) -> dict[str, Any]:
         "added": result["added"],
         "skipped": result["skipped"] + stale,
         "skipped_loop": skipped_loop,
+    }
+
+
+def _refresh_digest_dir(source: dict[str, Any]) -> dict[str, Any]:
+    """digest_dir 源刷新：委托 radar_bridge_service 导入最新简报并回写健康态。"""
+    from . import radar_bridge_service
+
+    sid = str(source["id"])
+    try:
+        res = radar_bridge_service.import_radar_digest(None, source_id=sid, limit=30)
+        sources_service.mark_health(sid, "ok")
+        return {
+            "source_id": sid,
+            "status": "ok",
+            "added": int(res.get("imported") or 0),
+            "skipped": int(res.get("skipped_dup") or 0),
+        }
+    except ValueError as exc:
+        sources_service.mark_health(sid, "down")
+        return {"source_id": sid, "status": "down", "added": 0, "skipped": 0, "detail": str(exc)}
+
+
+def _refresh_http_bus(source: dict[str, Any], connector: Any, ctx: Any) -> dict[str, Any]:
+    """http_bus / favvault_nexus 源刷新：纯传输拉取后在服务层构造素材并幂等落库。"""
+    sid = str(source["id"])
+    fetched = connector.fetch_feed(source, ctx)
+    if fetched.get("status") != "ok":
+        sources_service.mark_health(sid, "down")
+        return {
+            "source_id": sid,
+            "status": "down",
+            "added": 0,
+            "skipped": 0,
+            "skipped_loop": 0,
+            "detail": str(fetched.get("detail") or ""),
+        }
+    sources_service.mark_health(sid, "ok")
+    fetched_at = _now_iso()
+    rows = [
+        model.make_material(
+            mtype="text",
+            source_id=sid,
+            uri=str(it["uri"]),
+            title=str(it["title"]),
+            payload=dict(it["payload"]),
+            fetched_at=fetched_at,
+        )
+        for it in (fetched.get("items") or [])
+    ]
+    existing = {m["id"]: m for m in materials_service.list_materials()}
+    fresh, stale, _drifted = _split_stale(rows, existing, drift_policy="drift")
+    result = materials_service.add_many(fresh)
+    return {
+        "source_id": sid,
+        "status": "ok",
+        "added": result["added"],
+        "skipped": result["skipped"] + stale,
+        "skipped_loop": int(fetched.get("skipped_loop") or 0),
     }

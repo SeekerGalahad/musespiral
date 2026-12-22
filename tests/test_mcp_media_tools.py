@@ -50,7 +50,7 @@ def test_media_tools_registered_with_24_total() -> None:
         "xhs_deck_build",
         "video_status",
     } <= names
-    assert len(names) == 35
+    assert len(names) == 37
 
 
 def test_material_highlights_single_and_all_in_read_only(

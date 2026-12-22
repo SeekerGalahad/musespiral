@@ -560,9 +560,9 @@ def test_contract_get_exact_81_to_82_with_video_export() -> None:
             if isinstance(target, ast.Name) and target.id.startswith("CONTRACT_"):
                 consts[target.id] = ast.literal_eval(node.value)
     get_exact = consts["CONTRACT_GET_EXACT"]
-    assert len(get_exact) == 104, f"GET 契约锁应为 104（含 v1.4 +1），实为 {len(get_exact)}"
+    assert len(get_exact) == 105, f"GET 契约锁应为 105（含 v1.5 +1），实为 {len(get_exact)}"
     assert "/api/video/export" in get_exact
-    assert len(consts["CONTRACT_POST_EXACT"]) == 181, "含 v1.4 +1"
+    assert len(consts["CONTRACT_POST_EXACT"]) == 182, "含 v1.5 +1"
     # 运行时真值与锁一致（同 test_architecture 口径）
     assert set(get_exact) == set(_GET_ROUTES) | set(_SSE_GET_ROUTES)
     assert "/api/video/export" in _GET_ROUTES
@@ -579,7 +579,7 @@ def test_route_manifest_and_openapi_snapshot_carry_video_export() -> None:
     assert [p["name"] for p in entry["get"]["parameters"]] == ["article"]
     assert entry["get"]["parameters"][0]["required"] is True
     n_get = sum(1 for v in spec["paths"].values() if "get" in v)
-    assert n_get == 104, f"openapi.json GET 面应为 104，实为 {n_get}"
+    assert n_get == 105, f"openapi.json GET 面应为 105，实为 {n_get}"
 
 
 def test_kinds_and_tasks_zero_increment() -> None:

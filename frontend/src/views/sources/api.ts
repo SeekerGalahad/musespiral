@@ -1,5 +1,6 @@
 /**
- * `#sources` 源中枢强类型 API 客户端（复用 `/api/materials/facets` 替代全量素材拉取，零瀑布流）。
+ * `#sources` 源中枢强类型 API 客户端（复用 `/api/materials/facets` 替代全量素材拉取，零瀑布流；
+ * v1.5 新增 `GET /api/sources/schema` 驱动 Schema 表单与能力徽标）。
  */
 
 import { getJSON, postJSON, type RequestOptions } from '../../core/api';
@@ -27,6 +28,54 @@ export interface SourceItem {
   subscriptions?: string[];
   health?: SourceHealth;
   ai_config?: SourceAiConfig;
+}
+
+export type ConnectorFieldKind = 'text' | 'url' | 'path' | 'number' | 'textarea' | 'select' | 'secret_ref';
+export type ConnectorCapability = 'pull' | 'push' | 'brief' | 'tick';
+export type ConnectorSecurityPolicy = 'local_fs' | 'loopback_only' | 'loopback_or_tailscale' | 'public_egress';
+
+export interface ConnectorFieldSpec {
+  key: string;
+  label: string;
+  kind: ConnectorFieldKind;
+  required?: boolean;
+  default?: string | number | null;
+  placeholder?: string;
+  help?: string;
+  min_value?: number | null;
+  max_value?: number | null;
+  options?: string[];
+  advanced?: boolean;
+}
+
+export interface ConnectorPresetSpec {
+  id: string;
+  label: string;
+  description?: string;
+  defaults: Record<string, string | number | boolean | null | undefined>;
+}
+
+export interface ConnectorSchemaItem {
+  type_id: string;
+  aliases?: string[];
+  name: string;
+  gets: string;
+  hint: string;
+  net: boolean;
+  mtype: string;
+  addable: boolean;
+  capabilities: ConnectorCapability[];
+  security_policy: ConnectorSecurityPolicy;
+  origin?: 'builtin' | 'entrypoint' | 'local' | string;
+  fields: ConnectorFieldSpec[];
+  presets?: ConnectorPresetSpec[];
+}
+
+export interface SourcesSchemaResponse {
+  ok: boolean;
+  types: ConnectorSchemaItem[];
+  disabled_local?: Array<{ id: string; version?: string; description?: string; security_policy?: string }>;
+  load_errors?: Array<{ id?: string; error?: string }>;
 }
 
 export interface SourcesListResponse {
@@ -75,6 +124,7 @@ export interface SourceMaterialMatch {
 
 export interface SourcesApiClient {
   listSources(opts?: RequestOptions): Promise<SourcesListResponse>;
+  getSchema?(opts?: RequestOptions): Promise<SourcesSchemaResponse>;
   getFacetsSummary(opts?: RequestOptions): Promise<SourcesFacetsSummary>;
   getArticlesCount(opts?: RequestOptions): Promise<{ loaded: boolean; count: number }>;
   getEngineStatus(opts?: RequestOptions): Promise<SourceEngineInfo>;
@@ -102,6 +152,16 @@ export function createSourcesApiClient(): SourcesApiClient {
       );
       const list = Array.isArray(res.list) ? res.list : Array.isArray(res.sources) ? res.sources : [];
       return { list, counts: res.counts ?? {} };
+    },
+
+    async getSchema(opts) {
+      const res = await getJSON<SourcesSchemaResponse>('/api/sources/schema', opts);
+      return {
+        ok: Boolean(res.ok),
+        types: Array.isArray(res.types) ? res.types : [],
+        disabled_local: Array.isArray(res.disabled_local) ? res.disabled_local : [],
+        load_errors: Array.isArray(res.load_errors) ? res.load_errors : [],
+      };
     },
 
     async getFacetsSummary(opts) {

@@ -61,11 +61,14 @@ def get_source(source_id: str) -> dict[str, Any] | None:
 
 
 def auto_source_id(stype: str) -> str:
-    """按类型生成 kebab-case 源 id（如 rss-a1b2c3）。短哈希降低碰撞概率。"""
+    """按类型生成 kebab-case 源 id（如 rss-a1b2c3 / http-bus-a1b2c3）。短哈希降低碰撞概率。"""
     import hashlib as _h
     import time as _t
+    prefix = str(stype).strip().lower().replace("_", "-")
+    if not prefix or not prefix[0].isalpha():
+        prefix = "src"
     seed = f"{stype}|{_t.time()}|{_h.sha1(stype.encode()).hexdigest()}"
-    return f"{stype}-{_h.sha1(seed.encode()).hexdigest()[:6]}"
+    return f"{prefix}-{_h.sha1(seed.encode()).hexdigest()[:6]}"
 
 
 def register_source(source: dict[str, Any]) -> dict[str, Any]:
@@ -193,71 +196,25 @@ def remove_source(source_id: str) -> dict[str, Any]:
 # ── 健康三态（显式探测回写）─────────────────────────────────────────
 
 
-def probe_source(stype: str, config: dict[str, Any]) -> dict[str, Any]:
-    """登记前「测试连接」：只探测不入库、零落盘（2026-11-24 源中枢重设计批）。
+def sources_schema_payload() -> dict[str, Any]:
+    """返回全部已注册源连接器的自描述 Schema（供 GET /api/sources/schema 消费）。"""
+    from ..infra.connectors.registry import get_connector_registry
 
-    与 check_health 的分工：那个探测**已注册**的源并回写 health；本函数探测
-    尚未注册的输入，回答「这样填能不能通」。探测失败是**信息不是错误**——
-    返回 state=down + 人话原因，不 raise（对话框里要能显示）。
-    """
+    return get_connector_registry().schema_payload()
+
+
+def probe_source(stype: str, config: dict[str, Any]) -> dict[str, Any]:
+    """登记前「测试连接」：只探测不入库、零落盘（委托给 ConnectorRegistry）。"""
+    from ..infra.connectors.registry import get_connector_registry
+
     stype = str(stype or "").strip()
     cfg = config if isinstance(config, dict) else {}
-    detail_extra = ""
-    try:
-        if stype == "radar_hub":
-            base = cfg.get("base")
-            registry.validate_base_url(str(base or ""))
-            health = radarhub.RadarHubClient(str(base)).health()
-            ok = health.get("ok") is True
-            return {"ok": True, "state": "ok" if ok else "down", "checked": "雷达服务探活",
-                    "detail": "雷达枢纽在线，可以读。" if ok else f"雷达服务没有响应（{base}）"}
-        if stype == "favvault_nexus":
-            if "token" in cfg and str(cfg.get("token") or "").strip():
-                raise ValueError(
-                    "FavVault-Nexus 令牌不得写入 sources.json，请通过环境变量 "
-                    "FAVVAULT_NEXUS_TOKEN 或 ~/.config/favvault/musespiral.token 提供"
-                )
-            raw_base = cfg.get("base")
-            base_str = str(raw_base).strip() if isinstance(raw_base, str) and raw_base.strip() else None
-            client = favvault_nexus.FavVaultNexusClient(base_url=base_str)
-            health = client.healthz()
-            ok = not favvault_nexus.is_down(health)
-            return {
-                "ok": True,
-                "state": "ok" if ok else "down",
-                "checked": "FavVault-Nexus 探活",
-                "detail": (
-                    f"FavVault-Nexus 在线（{client.base_url}）。"
-                    if ok
-                    else f"FavVault-Nexus 未响应（{client.base_url}）：{health.get('error') or 'down'}"
-                ),
-            }
-        if stype == "rss":
-            registry.validate_rss_url(str(cfg.get("url") or ""))
-            from ..infra import fetcher as _fetcher
-            from ..infra.sources import rss as _rss
-            fr = _fetcher.fetch(str(cfg["url"]))
-            feed = _rss.parse_feed(fr.body)
-            n = len(feed.get("items") or [])
-            return {"ok": True, "state": "ok", "checked": "拉取并解析订阅",
-                    "detail": f"连接成功：读到订阅，{n} 篇文章。"}
-        if stype in ("kb", "dir", "internal"):
-            key = {"kb": "root", "dir": "path", "internal": "scan_root"}[stype]
-            raw = cfg.get(key)
-            if not isinstance(raw, str) or not raw.strip():
-                return {"ok": True, "state": "down", "checked": "目录存在性",
-                        "detail": f"还没填目录（config.{key}）"}
-            path = Path(raw).expanduser()
-            if not path.is_dir():
-                return {"ok": True, "state": "down", "checked": "目录存在性",
-                        "detail": f"找不到这个目录：{raw}"}
-            try:
-                n_md = sum(1 for _ in path.rglob("*.md"))
-            except OSError:
-                n_md = 0
-            return {"ok": True, "state": "ok", "checked": "目录存在性",
-                    "detail": f"目录存在，里面有 {n_md} 篇 .md 文档。" + detail_extra}
+    reg = get_connector_registry()
+    connector = reg.resolve(stype)
+    if connector is None:
         return {"ok": True, "state": "down", "checked": "类型", "detail": f"不支持探测的类型：{stype}"}
+    try:
+        return connector.probe(cfg, reg.build_context(connector), alias=stype)
     except ValueError as exc:
         return {"ok": True, "state": "down", "checked": "参数格式", "detail": str(exc)}
     except Exception as exc:  # 网络/解析失败一律转「信息」，不 500
@@ -265,50 +222,23 @@ def probe_source(stype: str, config: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_health(source_id: str) -> dict[str, Any]:
-    """探测一条源并回写健康快照（返回回写后的 health 对象）。
+    """探测一条源并回写健康快照（委托给 ConnectorRegistry，返回回写后的 health 对象）。"""
+    from ..infra.connectors.registry import get_connector_registry
 
-    - kb：config.root 存在 → ok（回写 last_ok）；未配置/缺失 → down
-      （保留 last_ok——上次正常时间不因本次失败抹掉）；
-    - dir：config.path 存在性同上；
-    - internal（N-2 2026-11-21）：config.scan_root 存在性同上（本地零
-      HTTP——文章根目录探活，刷新面另经 refresh_internal_articles）；
-    - radar_hub：四端点客户端探测 /api/health（M2 接驳）——载荷 ok 即 ok、
-      down/宕机即 down；未配置 base 是注册面不可能态（validate_source 拒收），
-      宽容按 down 处理不回写。
-    down 是返回值不是异常——宕机=灰灯+上次快照，不阻塞其他源（正典 F55）。
-    """
     source = get_source(source_id)
     if source is None:
         raise ValueError(f"源不存在: {source_id!r}")
-    if source["type"] == "radar_hub":
-        base = (source.get("config") or {}).get("base")
-        if not isinstance(base, str) or not base.strip():
-            return dict(source["health"])  # 不可能态：宽容保持快照不回写
-        health = radarhub.RadarHubClient(base).health()
-        return mark_health(source_id, "ok" if health.get("ok") is True else "down")
-    if source["type"] == "favvault_nexus":
-        raw_base = (source.get("config") or {}).get("base")
-        base_str = str(raw_base).strip() if isinstance(raw_base, str) and raw_base.strip() else None
-        try:
-            health = favvault_nexus.FavVaultNexusClient(base_url=base_str).healthz()
-        except ValueError:
-            return mark_health(source_id, "down")
-        return mark_health(source_id, "down" if favvault_nexus.is_down(health) else "ok")
-    # 本地目录型探活键（kb→root / dir→path / internal→scan_root；其余类型
-    # 落 "path" 兜底——既有行为零变更）
-    key = {"kb": "root", "dir": "path", "internal": "scan_root"}.get(source["type"], "path")
-    raw = (source.get("config") or {}).get(key)
-    path = Path(str(raw)) if isinstance(raw, str) and raw.strip() else None
-    ok = path is not None and path.is_dir()
-    health = dict(source["health"])
-    if ok:
-        health["status"] = "ok"
-        health["last_ok"] = _now_iso()
-    else:
-        health["status"] = "down"  # last_ok 保留
-    source["health"] = health
-    register_source(source)
-    return dict(health)
+    stype = str(source.get("type") or "")
+    reg = get_connector_registry()
+    connector = reg.resolve(stype)
+    if connector is not None:
+        if stype == "radar_hub":
+            base = (source.get("config") or {}).get("base")
+            if not isinstance(base, str) or not base.strip():
+                return dict(source["health"])  # 不可能态：宽容保持快照不回写
+        status = connector.check_health(source, reg.build_context(connector))
+        return mark_health(source_id, "ok" if status == "ok" else "down")
+    return mark_health(source_id, "down")
 
 
 def mark_health(source_id: str, status: str) -> dict[str, Any]:

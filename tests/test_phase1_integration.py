@@ -131,12 +131,12 @@ def test_contract_lock_matches_runtime_surface() -> None:
     from tests.test_architecture import CONTRACT_GET_EXACT, CONTRACT_POST_EXACT
 
     actual_get = set(_GET_ROUTES) | set(_SSE_GET_ROUTES)
-    assert len(CONTRACT_GET_EXACT) == 104 and len(actual_get) == 104  # v1.4 +1（/api/radar/dates）
+    assert len(CONTRACT_GET_EXACT) == 105 and len(actual_get) == 105  # v1.5 +1（/api/sources/schema）
     assert actual_get == CONTRACT_GET_EXACT
     assert {"recipes", "preflight"} <= {
         p.rsplit("/", 1)[-1] for p in CONTRACT_GET_EXACT if p.startswith("/api/pipelines/")
     }
-    assert len(CONTRACT_POST_EXACT) == 181  # 180；v1.4 +1（/api/sources/favvault/push）
+    assert len(CONTRACT_POST_EXACT) == 182  # 181；v1.5 +1（/api/sources/push）
 
 
 # ── ③ 快照同步：route_manifest 字面量 + openapi.json ───────────────────────
@@ -158,7 +158,7 @@ def test_openapi_snapshot_carries_phase1_routes() -> None:
     params = preflight["get"]["parameters"]
     assert [(p["name"], p["required"]) for p in params] == [("id", True)]
     n_get = sum(1 for v in spec["paths"].values() if "get" in v)
-    assert n_get == 104  # v1.4 +1（/api/radar/dates）
+    assert n_get == 105  # v1.5 +1（/api/sources/schema）
 
 
 # ── ④ 前端字节门（唯一允许的静态面增量：main.ts 一行分派） ─────────────────

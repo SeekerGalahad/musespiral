@@ -1,9 +1,9 @@
 /**
- * `#sources` 源中枢现代 TS 主视图（Strangler Fig 迁移）：
+ * `#sources` 源中枢现代 TS 主视图（Strangler Fig 迁移 + v1.5 Schema 驱动插件化）：
  * - 非破坏式接管 `#view-sources`（旧壳子节点加 `.ms-src2-legacy-hidden` 隐藏，`?legacy_sources=1` 或 `destroy()` 原样恢复）
  * - 独立懒 chunk（经 `d1_panels.ts` 按需加载，不进首屏 `app.js`）
- * - 使用 `/api/materials/facets` 替代旧版全量 `loadMaterials()` 拉取，首开零瀑布流、零大包阻塞
- * - 完整闭环：我的源总览 + 范围筛选 + 还能接什么目录 + 源详情抽屉/添加源/AI 配置 + 统一搜索（书籍/素材/网址）+ SSE 300ms 防抖刷新
+ * - 使用 `/api/materials/facets` + `/api/sources/schema` 驱动源卡片能力徽标与动态连接器目录
+ * - 支持 `#sources?add=<type_id>&preset=<preset_id>` 深链自动打开对应连接器添加弹窗
  */
 
 import { isAbortError } from '../../core/api';
@@ -12,12 +12,12 @@ import { escHtml, showToast } from '../../core/dom';
 import { on as sseOn, type SseHandler } from '../../core/sse';
 import { createSourcesApiClient, type SourceItem, type SourcesApiClient } from './api';
 import { createSourceModals, type SourceModalsHandle } from './modals';
+import { DEFAULT_BUILTIN_SCHEMAS, renderCapabilityBadges, resolveConnectorSpec } from './schema_form';
 import { createUnifiedSearch, openReaderWeb, type UnifiedSearchController, type UnifiedSearchResult } from './search';
 import {
   isSourcesRefreshJob,
   parseSourcesHash,
   SourcesStore,
-  SRC_CATALOG,
   SRC_TYPES,
   srcGives,
   srcInScope,
@@ -48,6 +48,8 @@ export interface SourcesViewHandle {
 let activeHandle: SourcesViewHandle | null = null;
 let activeHost: HTMLElement | null = null;
 let activePendingRefresh = false;
+
+const HTTP_URL_RE = /^https?:\/\//i;
 
 function isHostVisible(host: HTMLElement): boolean {
   if (!host.isConnected) return false;
@@ -148,7 +150,7 @@ export function mountSourcesView(
     `<div data-s2-mine></div>` +
     `</section>` +
     `<section style="margin-top:16px">` +
-    `<div class="ms-src2-sec-h"><h2>还能接什么</h2><span class="ms-src2-hint">每种源只需要你告诉它一件事：去哪里取。</span></div>` +
+    `<div class="ms-src2-sec-h"><h2>还能接什么</h2><span class="ms-src2-hint">每种连接器只需要你告诉它一件事：去哪里取。</span></div>` +
     `<div class="ms-src2-cat-grid" data-s2-cat></div>` +
     `</section>` +
     `</div>` +
@@ -179,8 +181,12 @@ export function mountSourcesView(
     if (!force && store.isFresh()) return;
     store.patch({ loading: store.getSnapshot().sources.length === 0, error: '' });
     try {
-      const [srcRes, facets, artRes, engRes] = await Promise.all([
+      const schemaPromise = typeof api.getSchema === 'function'
+        ? api.getSchema({ abortKey: 'src2:schema' }).catch(() => null)
+        : Promise.resolve(null);
+      const [srcRes, schemaRes, facets, artRes, engRes] = await Promise.all([
         api.listSources({ abortKey: 'src2:list' }),
+        schemaPromise,
         api.getFacetsSummary({ abortKey: 'src2:facets' }).catch(() => store.getSnapshot().facets),
         api.getArticlesCount({ abortKey: 'src2:arts' }),
         api.getEngineStatus({ abortKey: 'src2:eng' }).catch(() => ({ ok: false })),
@@ -189,6 +195,7 @@ export function mountSourcesView(
       store.markFresh();
       store.patch({
         sources: srcRes.list,
+        schemas: schemaRes && schemaRes.types.length ? schemaRes.types : store.getSnapshot().schemas,
         sourceCounts: srcRes.counts,
         facets,
         engine: engRes,
@@ -244,6 +251,7 @@ export function mountSourcesView(
   const modals: SourceModalsHandle = createSourceModals(root, {
     api,
     getSources: () => store.getSnapshot().sources,
+    getSchemas: () => store.getSnapshot().schemas,
     onChanged: async () => {
       await loadAll(true);
       window.dispatchEvent(new CustomEvent('ms:materials-changed', { detail: { source: 'sources' } }));
@@ -285,7 +293,11 @@ export function mountSourcesView(
 
   const renderSourceCard = (s: SourceItem): string => {
     const snap = store.getSnapshot();
+    const spec = resolveConnectorSpec(snap.schemas, s.type);
     const meta = SRC_TYPES[s.type] ?? { name: s.type, gets: '内容', net: false, mtype: '', hint: '' };
+    const typeName = spec?.name || meta.name;
+    const gets = spec?.gets || meta.gets;
+    const isNet = spec ? spec.net : meta.net;
     const off = s.enabled === false;
     const h = s.health?.status || 'unknown';
     const down = !off && h === 'down';
@@ -306,13 +318,14 @@ export function mountSourcesView(
       `<h3 class="ms-src2-card-name">${escHtml(s.label || s.id)}</h3>` +
       `<div class="ms-src2-card-meta">` +
       `<span class="ms-src2-dot ${off ? '' : h === 'ok' ? 'is-ok' : h === 'down' ? 'is-down' : 'is-warn'}"></span>` +
-      `<span>${escHtml(srcStatusText(s))}</span>·<span>${escHtml(meta.name)}</span>` +
-      `<span class="badge">${meta.net ? '会访问外网' : '只在本机'}</span>` +
+      `<span>${escHtml(srcStatusText(s))}</span>·<span>${escHtml(typeName)}</span>` +
+      `<span class="badge">${isNet ? '会访问外网' : '只在本机'}</span>` +
+      renderCapabilityBadges(spec?.capabilities) +
       `</div>` +
       `</div>` +
       `<button type="button" class="btn btn-ghost" data-s2-card-act="drawer" data-sid="${escHtml(s.id)}" aria-label="设置">⚙</button>` +
       `</div>` +
-      `<p class="ms-src2-io">读 <b>${escHtml(srcGives(s))}</b> → 得 <b>${escHtml(meta.gets)}</b></p>` +
+      `<p class="ms-src2-io">读 <b>${escHtml(srcGives(s, snap.schemas))}</b> → 得 <b>${escHtml(gets)}</b></p>` +
       (down ? `<div class="ms-src2-err">${escHtml(s.health?.last_error || '连接失败，点击设置验证原因')}</div>` : '') +
       `<div class="ms-src2-kv-row">` +
       `<span>素材 <b>${count}</b></span>` +
@@ -332,7 +345,6 @@ export function mountSourcesView(
 
     syncSourcesNavBadge(bad);
 
-    // 1. Stats chips
     if (list.length > 0) {
       let sh = `<span class="ms-src2-chip">${on.length}/${list.length} 个源在用</span>`;
       if (bad > 0) {
@@ -351,21 +363,17 @@ export function mountSourcesView(
       statsEl.innerHTML = '';
     }
 
-    // 2. Onboarding guide (only when articles loaded and count === 0)
     guideEl.hidden = !(snap.articlesLoaded && snap.articlesCount === 0);
     foldPlBtn.textContent = snap.pipelineFolded ? '展开说明' : '精简';
 
-    // 3. Search mode chips
     const curMode = searchCtrl.getMode();
     root.querySelectorAll<HTMLElement>('[data-s2-smode]').forEach((b) => {
       b.classList.toggle('is-active', b.getAttribute('data-s2-smode') === curMode);
     });
 
-    // 4. Engine status line
     renderEngineLine();
 
-    // 5. My sources & scope filter
-    const shown = list.filter((s) => srcInScope(s, snap.scope));
+    const shown = list.filter((s) => srcInScope(s, snap.scope, snap.schemas));
     mineSubEl.textContent = list.length
       ? `${list.length} 个${snap.scope !== 'all' ? `，当前显示 ${shown.length} 个` : ''}`
       : '';
@@ -400,7 +408,7 @@ export function mountSourcesView(
       mineEl.innerHTML =
         `<div class="ms-src2-empty">` +
         `<p><b>还没有接上任何源</b></p>` +
-        `<p class="ms-src2-hint">从下方挑一种源，告诉它去哪里取内容，点「刷新」后素材就会进入素材库。</p>` +
+        `<p class="ms-src2-hint">从下方挑一种连接器，告诉它去哪里取内容，点「刷新」后素材就会进入素材库。</p>` +
         `<button type="button" class="btn btn-primary" data-s2-add-type="rss" style="margin-top:8px">+ 添加源</button>` +
         `</div>`;
     } else if (shown.length === 0) {
@@ -413,24 +421,20 @@ export function mountSourcesView(
       mineEl.innerHTML = `<div class="ms-src2-grid">${shown.map(renderSourceCard).join('')}</div>`;
     }
 
-    // 6. Catalogue ("还能接什么")
-    const haveByType = new Map<string, SourceItem>();
-    for (const s of list) haveByType.set(s.type, s);
-    catEl.innerHTML = SRC_CATALOG.map((t) => {
+    // Dynamic catalogue ("还能接什么"): special entries (web, booksource) + addable connector schemas
+    const schemas = snap.schemas.length ? snap.schemas : DEFAULT_BUILTIN_SCHEMAS;
+    const findExistingForSpec = (typeId: string, aliases: readonly string[] = []): SourceItem | undefined =>
+      list.find((s) => s.type === typeId || aliases.includes(s.type));
+
+    const specialTiles = (['web', 'booksource'] as const).map((t) => {
       const meta = SRC_TYPES[t];
-      const existing = haveByType.get(t);
-      let act = '';
-      if (t === 'web') {
-        act = `<button type="button" class="btn" data-s2-cat-act="web">读一篇网页</button>`;
-      } else if (t === 'booksource') {
-        act = existing
-          ? `<button type="button" class="btn" data-s2-card-act="focus-search">去搜索</button><a class="btn btn-ghost" href="#books?tab=subs">管理</a>`
-          : `<a class="btn" href="#books?tab=subs">去订阅</a>`;
-      } else if (existing) {
-        act = `<button type="button" class="btn btn-ghost" data-s2-card-act="drawer" data-sid="${escHtml(existing.id)}">查看</button>`;
-      } else {
-        act = `<button type="button" class="btn" data-s2-add-type="${escHtml(t)}">接上</button>`;
-      }
+      const existing = list.find((s) => s.type === t);
+      const act =
+        t === 'web'
+          ? `<button type="button" class="btn" data-s2-cat-act="web">读一篇网页</button>`
+          : existing
+            ? `<button type="button" class="btn" data-s2-card-act="focus-search">去搜索</button><a class="btn btn-ghost" href="#books?tab=subs">管理</a>`
+            : `<a class="btn" href="#books?tab=subs">去订阅</a>`;
       return (
         `<article class="ms-src2-tile">` +
         `<div class="ms-src2-tile-top"><span>${escHtml(meta.name)}</span>${existing ? '<span class="badge pass">已接</span>' : ''}<span class="badge">${meta.net ? '外网' : '本机'}</span></div>` +
@@ -438,7 +442,26 @@ export function mountSourcesView(
         `<div class="ms-src2-acts">${act}</div>` +
         `</article>`
       );
-    }).join('');
+    });
+
+    const schemaTiles = schemas
+      .filter((item) => item.addable !== false)
+      .map((item) => {
+        const existing = findExistingForSpec(item.type_id, item.aliases);
+        const act = existing
+          ? `<button type="button" class="btn btn-ghost" data-s2-card-act="drawer" data-sid="${escHtml(existing.id)}">查看</button>` +
+            `<button type="button" class="btn" data-s2-add-type="${escHtml(item.type_id)}">再接一个</button>`
+          : `<button type="button" class="btn" data-s2-add-type="${escHtml(item.type_id)}">接上</button>`;
+        return (
+          `<article class="ms-src2-tile">` +
+          `<div class="ms-src2-tile-top"><span>${escHtml(item.name)}</span>${existing ? '<span class="badge pass">已接</span>' : ''}<span class="badge">${item.net ? '外网' : '本机'}</span>${renderCapabilityBadges(item.capabilities)}</div>` +
+          `<p class="ms-src2-hint">${escHtml(item.hint)}</p>` +
+          `<div class="ms-src2-acts">${act}</div>` +
+          `</article>`
+        );
+      });
+
+    catEl.innerHTML = [...specialTiles, ...schemaTiles].join('');
   };
 
   const unsubscribe = store.subscribe(renderFromSnapshot);
@@ -477,7 +500,7 @@ export function mountSourcesView(
         placeholder: '粘贴完整文章网页地址',
         hint: '输入完整的 HTTP/HTTPS 网页地址',
         confirmText: '打开阅读',
-        validate: (v) => (/^https?:\/\//i.test(v) ? null : '请输入有效的 HTTP/HTTPS 网页地址'),
+        validate: (v) => (HTTP_URL_RE.test(v) ? null : '请输入有效的 HTTP/HTTPS 网页地址'),
       }).then((u) => {
         if (u) void openReaderWeb(u);
       });
@@ -605,13 +628,29 @@ export function mountSourcesView(
     }),
   ];
 
+  const applyHashIntent = (hash: string): void => {
+    if (!hash.startsWith('#sources')) return;
+    const parsed = parseSourcesHash(hash);
+    if (parsed.scope !== 'all') store.patch({ scope: parsed.scope });
+    if (parsed.q) {
+      qInput.value = parsed.q;
+      void searchCtrl.search(parsed.q);
+    }
+    if (parsed.add) {
+      modals.openAddModal(parsed.add, parsed.preset);
+    }
+  };
+
   const onSourcesChanged = (): void => {
     scheduleSilentRefresh();
   };
   const onHashChange = (): void => {
-    if (/[?&]legacy_sources=(1|true)\b/i.test(window.location.hash)) {
+    const h = window.location.hash;
+    if (/[?&]legacy_sources=(1|true)\b/i.test(h)) {
       handle.destroy();
+      return;
     }
+    applyHashIntent(h);
   };
 
   root.addEventListener('click', onRootClick);
@@ -621,16 +660,8 @@ export function mountSourcesView(
   window.addEventListener('hashchange', onHashChange);
 
   const initHash = typeof window !== 'undefined' ? window.location.hash : '';
-  if (initHash.startsWith('#sources')) {
-    const parsed = parseSourcesHash(initHash);
-    if (parsed.scope !== 'all') store.patch({ scope: parsed.scope });
-    if (parsed.q) {
-      qInput.value = parsed.q;
-      void searchCtrl.search(parsed.q);
-    }
-  }
-
   renderFromSnapshot();
+  applyHashIntent(initHash);
   void loadAll();
 
   const handle: SourcesViewHandle = {

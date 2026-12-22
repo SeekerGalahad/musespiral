@@ -125,6 +125,18 @@ def context_payload(ctx: _StudioContext, query: dict[str, list[str]]) -> dict[st
             style_text=_style_text(ctx, slug),
         )
     except context_service.ContextError as exc:
+        if scene_id is None and "没有场景围栏" in str(exc):
+            return {
+                "ok": True,
+                "slug": slug,
+                "node_id": node_id,
+                "empty_scene": True,
+                "context": None,
+                "manifest": None,
+                "layers": {},
+                "entities": [],
+                "foreshadows": [],
+            }
         raise _HttpError(400, str(exc)) from None
     except BookNotFoundError as exc:
         raise _HttpError(404, str(exc)) from None

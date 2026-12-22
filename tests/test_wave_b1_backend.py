@@ -101,8 +101,8 @@ def _write_ledger(root: Path, slug: str, rows: list[dict[str, object]]) -> None:
 def test_contract_zero_delta() -> None:
     # Phase1 收口（2026-12-10）：GET 86→88 是 Phase1 本轨的增量（+2 配方/预检），
     # 本门语义仍为「本批零增」的反向锚：KINDS/TASKS/POST 三项不动。
-    assert len(CONTRACT_GET_EXACT) == 104  # 103；v1.4 +1（/api/radar/dates）
-    assert len(CONTRACT_POST_EXACT) == 181  # 180；v1.4 +1（/api/sources/favvault/push）
+    assert len(CONTRACT_GET_EXACT) == 105  # 104；v1.5 +1（/api/sources/schema）
+    assert len(CONTRACT_POST_EXACT) == 182  # 181；v1.5 +1（/api/sources/push）
     assert len(KINDS) == 42  # D1-M1 +voice_distill；P1-2 +material_enrich
     assert len(TASKS) == 52  # D1-M0 43→45（voice_distill / attribution_brief）；P1-2 +material_enrich；P2 +evidence_extract
 

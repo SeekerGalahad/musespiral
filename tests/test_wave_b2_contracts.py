@@ -417,8 +417,8 @@ def test_b2_s0_contract_zero_delta() -> None:
 
     get_exact = consts["CONTRACT_GET_EXACT"]
     post_exact = consts["CONTRACT_POST_EXACT"]
-    assert len(get_exact) == 104, f"GET 契约锁应为 104（含 v1.4 +1），实为 {len(get_exact)}"
-    assert len(post_exact) == 181, f"POST 契约锁应为 181（含 v1.4 +1），实为 {len(post_exact)}"
+    assert len(get_exact) == 105, f"GET 契约锁应为 105（含 v1.5 +1），实为 {len(get_exact)}"
+    assert len(post_exact) == 182, f"POST 契约锁应为 182（含 v1.5 +1），实为 {len(post_exact)}"
     assert len(KINDS) == 42, f"KINDS 应为 42，实为 {len(KINDS)}"
     assert len(TASKS) == 52, f"TASKS 应为 52（含 Wave3 +1 feedback_distill），实为 {len(TASKS)}"
     # 锁与运行时真值一致（口径同 test_architecture.py::test_route_surface_matches_api_contract）

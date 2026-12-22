@@ -237,6 +237,19 @@ def test_context_get_errors(ctx: _StudioContext) -> None:
     assert e.value.code == 404  # 书不存在
 
 
+def test_context_get_empty_chapter_returns_200_empty_scene(ctx: _StudioContext) -> None:
+    """D-07 根因修复：空章无场景围栏且未传 scene 参数时返回 200 empty_scene，消除控制台 400 噪声。"""
+    store.create_book(ctx.root, "emptybook", "空章演示")
+    node = store.create_node(ctx.root, "emptybook", None, NodeMeta(id="", title="空白章"))
+    out = fiction_actions.context_payload(ctx, _query(slug="emptybook", node=node["node_id"]))
+    assert out["ok"] is True
+    assert out["empty_scene"] is True
+    assert out["context"] is None
+    assert out["manifest"] is None
+    assert out["entities"] == []
+    assert out["foreshadows"] == []
+
+
 def test_context_scene_without_pov_does_no_knowledge_filtering(ctx: _StudioContext, monkeypatch: pytest.MonkeyPatch) -> None:
     """验收 #22 的装配面：场景未设视角 → 不做知识过滤。"""
     monkeypatch.setattr("musespiral.infra.embedding.embed_available", lambda *_a, **_k: False)

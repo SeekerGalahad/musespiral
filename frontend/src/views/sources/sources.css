@@ -669,3 +669,38 @@ a.ms-src2-chip {
   border: 1px dashed var(--line-1);
   border-radius: 10px;
 }
+
+.ms-src2-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ms-src2-presets-lbl {
+  font-size: 12px;
+  color: var(--ink-2, #666);
+}
+
+.ms-src2-adv {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--line-1);
+  border-radius: 8px;
+}
+
+.ms-src2-adv > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ink-2, #666);
+  user-select: none;
+}
+
+.ms-src2-adv-b {
+  margin-top: 10px;
+}
+
+.ms-src2-cap {
+  font-size: 11px;
+}

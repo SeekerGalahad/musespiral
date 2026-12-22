@@ -239,6 +239,8 @@ def test_tools_list_has_exact_20_tools(mcp_env: tuple[Path, Path]) -> None:
         "manage_writing_constraint",
         "list_radar_dates",
         "sync_favvault_sparks",
+        "list_connectors",
+        "sync_connector",
     ]
     for t in tools:
         assert t["inputSchema"]["type"] == "object"
@@ -740,7 +742,7 @@ def test_subprocess_stdio_e2e(mcp_env: tuple[Path, Path]) -> None:
     # P1-3（2026-12-11）+2 拆书只读树工具；SB-M3（2026-12-12）+2 设定集只读工具；
     # Wave 1-1A（2026-12-17）+4 高阶媒体与研究工具（material_highlights/evidence_matrix_run/xhs_deck_build/video_status）
     # v1.2 轨道 D1+D2（2026-12-20）+7 工具（24→31）；v1.3 +2（33）；v1.4 +2（35）
-    assert responses[1]["id"] == 2 and len(responses[1]["result"]["tools"]) == 35
+    assert responses[1]["id"] == 2 and len(responses[1]["result"]["tools"]) == 37
     assert responses[2]["id"] == 3 and len(responses[2]["result"]["resources"]) == 3
     assert responses[3]["id"] == 4 and responses[3]["result"]["isError"] is True
 

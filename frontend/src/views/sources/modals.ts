@@ -1,24 +1,28 @@
 /**
- * `#sources` 源中枢弹窗与抽屉模块：
- * - 源详情抽屉（查看边界 / 编辑配置 / 验证 / 启停 / 打开源级 AI 配置）
- * - 添加源对话框（左选类型 → 右填配置 + 失焦校验 → 测试连接 `/api/sources/probe` → 接上）
+ * `#sources` 源中枢弹窗与抽屉模块（v1.5 Wave 3：全面接入 Schema 表单与预设）：
+ * - 源详情抽屉（按 ConnectorSchema 动态渲染字段 / 验证 / 启停 / 源级 AI 配置）
+ * - 添加源对话框（左选连接器 → 右侧预设 chips + Schema 字段 + 高级折叠区 + 失焦校验 → probe → 接上）
  * - 源级 AI 配置弹窗（profile / model / temperature 0-2 / prompt_override）
  */
 
 import { escHtml, showToast } from '../../core/dom';
-import type { SourceItem, SourcesApiClient } from './api';
+import type { ConnectorSchemaItem, SourceItem, SourcesApiClient } from './api';
 import {
-  SRC_ADD_TYPES,
-  SRC_FIELDS,
-  SRC_TYPES,
-  srcStatusText,
-  validateSourceField,
-  type SourceAddType,
-} from './store';
+  applyPresetToContainer,
+  DEFAULT_BUILTIN_SCHEMAS,
+  readSchemaConfig,
+  renderCapabilityBadges,
+  renderPresetChips,
+  renderSchemaFields,
+  resolveConnectorSpec,
+  validateSchemaField,
+} from './schema_form';
+import { SRC_TYPES, srcStatusText, type SourceAddType } from './store';
 
 export interface SourceModalsDeps {
   api: SourcesApiClient;
   getSources: () => readonly SourceItem[];
+  getSchemas: () => readonly ConnectorSchemaItem[];
   onChanged: () => Promise<void>;
   onToggleEnabled: (id: string, nextEnabled: boolean) => Promise<void>;
   onVerify: (id: string) => Promise<void>;
@@ -27,7 +31,7 @@ export interface SourceModalsDeps {
 export interface SourceModalsHandle {
   openDrawer(id: string): void;
   closeDrawer(): void;
-  openAddModal(type?: SourceAddType): void;
+  openAddModal(type?: SourceAddType, presetId?: string): void;
   openAiModal(id: string): Promise<void>;
   closeAll(): void;
   isAnyOpen(): boolean;
@@ -37,7 +41,8 @@ export interface SourceModalsHandle {
 export function createSourceModals(host: HTMLElement, deps: SourceModalsDeps): SourceModalsHandle {
   let disposed = false;
   let drawerId = '';
-  let addType: SourceAddType = 'rss';
+  let addType = 'rss';
+  let activePresetId = '';
   let aiSourceId = '';
 
   const wrap = document.createElement('div');
@@ -51,7 +56,7 @@ export function createSourceModals(host: HTMLElement, deps: SourceModalsDeps): S
     `<div class="ms-src2-modal" role="dialog" aria-modal="true" aria-label="添加源">` +
     `<header class="ms-src2-modal-h"><h3>添加源</h3><button type="button" class="btn btn-ghost" data-s2-mact="close-add">✕</button></header>` +
     `<div class="ms-src2-modal-b">` +
-    `<p class="ms-src2-hint">先选一种源，再告诉它去哪里取内容。名字可以不改，会自动起。</p>` +
+    `<p class="ms-src2-hint">先选一种连接器，再按表单填写或点快速预设。名字可以不改，会自动起。</p>` +
     `<div class="ms-src2-add-grid">` +
     `<div class="ms-src2-add-types" role="radiogroup" data-s2-add-types></div>` +
     `<div class="ms-src2-add-fields" data-s2-add-fields></div>` +
@@ -104,41 +109,45 @@ export function createSourceModals(host: HTMLElement, deps: SourceModalsDeps): S
 
   const findSource = (id: string): SourceItem | undefined => deps.getSources().find((s) => s.id === id);
 
+  const allSchemas = (): readonly ConnectorSchemaItem[] => {
+    const s = deps.getSchemas();
+    return s.length ? s : DEFAULT_BUILTIN_SCHEMAS;
+  };
+
+  const addableSchemas = (): ConnectorSchemaItem[] => allSchemas().filter((s) => s.addable !== false);
+
+  const currentAddSpec = (): ConnectorSchemaItem => {
+    const addable = addableSchemas();
+    return resolveConnectorSpec(addable, addType) ?? addable[0] ?? DEFAULT_BUILTIN_SCHEMAS[0];
+  };
+
   const renderDrawer = (s: SourceItem): void => {
-    const cfg = s.config ?? {};
+    const spec = resolveConnectorSpec(allSchemas(), s.type);
     const meta = SRC_TYPES[s.type];
-    const field = (k: string, label: string, val: string | number | undefined, help: string) =>
-      `<label class="ms-src2-field"><span>${label}</span><input class="input" data-s2-df="${k}" value="${escHtml(val == null ? '' : String(val))}"><small>${help}</small></label>`;
+    const typeName = spec?.name || meta?.name || s.type;
+    const isNet = spec ? spec.net : Boolean(meta?.net);
+    const gets = spec?.gets || meta?.gets || '';
+    const mtype = spec?.mtype || meta?.mtype || '';
 
     let readFields = '<p class="ms-src2-hint">这个源不需要额外配置。</p>';
-    if (s.type === 'radar_hub') {
-      readFields =
-        field('base', '雷达服务地址', cfg.base, '只认本机地址（127.0.0.1）。') +
-        `<label class="ms-src2-field"><span>订阅筛选</span><textarea class="input" rows="3" data-s2-df="subs">${escHtml((s.subscriptions ?? []).join('\n'))}</textarea><small>每行一条；留空就全部拉取。</small></label>`;
-    } else if (s.type === 'kb') {
-      readFields = field('root', '知识库文件夹', cfg.root, '目录里的文档会登记成素材；正文不复制，只记引用。');
-    } else if (s.type === 'dir') {
-      readFields = field('path', '本地文件夹', cfg.path, '扫描其中的 .md 文档；只记路径，不复制正文。');
-    } else if (s.type === 'rss') {
-      readFields = field('url', '订阅地址', cfg.url, 'RSS 或 Atom 地址。');
-    } else if (s.type === 'favvault_nexus') {
-      readFields =
-        field('base', '服务地址', cfg.base, '仅限本机回环或 Tailscale 地址；令牌请用环境变量或 ~/.config/favvault/musespiral.token。') +
-        field('limit', '每次拉取上限', cfg.limit == null ? '20' : String(cfg.limit), '1–100 的整数（默认 20）。');
-    } else if (s.type === 'booksource') {
+    if (s.type === 'booksource') {
       readFields = '<p class="ms-src2-hint">订阅在「<a href="#books?tab=subs">书籍 → 订阅与书源</a>」里管理。</p>';
+    } else if (spec) {
+      const initVals: Record<string, unknown> = { ...(s.config ?? {}) };
+      if (Array.isArray(s.subscriptions)) initVals.subscriptions = s.subscriptions;
+      readFields = renderSchemaFields(spec, initVals, 'drawer');
     }
 
     drawerTitle.textContent = s.label || s.id;
     drawerBody.innerHTML =
       `<dl class="ms-src2-kv">` +
-      `<div><dt>类型</dt><dd>${escHtml(meta?.name || s.type)}</dd></div>` +
+      `<div><dt>类型</dt><dd>${escHtml(typeName)} ${renderCapabilityBadges(spec?.capabilities)}</dd></div>` +
       `<div><dt>状态</dt><dd>${escHtml(srcStatusText(s))}</dd></div>` +
-      `<div><dt>边界</dt><dd>${meta?.net ? '会访问外网（仅手动刷新/搜索时）' : '只读本机内容，不出网'}</dd></div>` +
+      `<div><dt>边界</dt><dd>${isNet ? '会访问外网（仅手动刷新/搜索时）' : '只读本机或安全内网，不出公网'}</dd></div>` +
       `</dl>` +
-      `<div class="ms-src2-sec-t">读什么</div>${readFields}` +
+      `<div class="ms-src2-sec-t">配置参数</div>${readFields}` +
       `<div class="ms-src2-sec-t">得什么</div>` +
-      `<p class="ms-src2-hint">${escHtml(meta?.gets || '')}${meta?.mtype ? `（素材类型 ${escHtml(meta.mtype)}）` : ''}</p>` +
+      `<p class="ms-src2-hint">${escHtml(gets)}${mtype ? `（素材类型 ${escHtml(mtype)}）` : ''}</p>` +
       (s.type === 'booksource' || s.type === 'web'
         ? ''
         : `<div class="ms-src2-sec-t">AI 加工</div><button type="button" class="btn" data-s2-mact="open-ai" data-sid="${escHtml(s.id)}">源级 AI 配置（只影响该源素材）</button>`) +
@@ -151,67 +160,42 @@ export function createSourceModals(host: HTMLElement, deps: SourceModalsDeps): S
 
   const renderAddModal = (): void => {
     const existing = deps.getSources();
-    addTypesEl.innerHTML = SRC_ADD_TYPES.map((t) => {
-      const meta = SRC_TYPES[t];
-      const has = existing.some((s) => s.type === t);
-      return (
-        `<button type="button" class="ms-src2-type-btn${addType === t ? ' is-active' : ''}" role="radio" aria-checked="${addType === t}" data-s2-pick="${t}">` +
-        `<span class="t">${escHtml(meta.name)}${has ? ' · 已接' : ''}</span>` +
-        `<span class="d">得「${escHtml(meta.gets)}」</span>` +
-        `</button>`
-      );
-    }).join('');
+    const addable = addableSchemas();
+    const spec = currentAddSpec();
+    addType = spec.type_id;
 
-    const fields = SRC_FIELDS[addType];
+    addTypesEl.innerHTML = addable
+      .map((item) => {
+        const aliases = item.aliases ?? [];
+        const has = existing.some((s) => s.type === item.type_id || aliases.includes(s.type));
+        return (
+          `<button type="button" class="ms-src2-type-btn${addType === item.type_id ? ' is-active' : ''}" role="radio" aria-checked="${addType === item.type_id}" data-s2-pick="${escHtml(item.type_id)}">` +
+          `<span class="t">${escHtml(item.name)}${has ? ' · 已接' : ''}</span>` +
+          `<span class="d">得「${escHtml(item.gets)}」</span>` +
+          `</button>`
+        );
+      })
+      .join('');
+
     addFieldsEl.innerHTML =
       `<label class="ms-src2-field"><span>起个名字（可不填）</span>` +
-      `<input class="input" data-s2-af="label" placeholder="${escHtml(SRC_TYPES[addType].name)}" autocomplete="off">` +
-      `<small>留空就叫「${escHtml(SRC_TYPES[addType].name)}」，源 id 会自动生成。</small></label>` +
-      fields
-        .map(
-          (f) =>
-            `<label class="ms-src2-field"><span>${escHtml(f.label)}${f.req ? ' *' : ''}</span>` +
-            (f.ta
-              ? `<textarea class="input" rows="3" data-s2-af="${f.k}"></textarea>`
-              : `<input class="input" data-s2-af="${f.k}" value="${escHtml(f.value || '')}" placeholder="${escHtml(f.ph || '')}" autocomplete="off">`) +
-            `<small>${escHtml(f.help)}</small>` +
-            `<span class="ms-src2-ferr" data-s2-aerr="${f.k}"></span>` +
-            `</label>`,
-        )
-        .join('');
+      `<input class="input" data-s2-af="label" placeholder="${escHtml(spec.name)}" autocomplete="off">` +
+      `<small>留空就叫「${escHtml(spec.name)}」，源 id 会自动生成。</small></label>` +
+      renderPresetChips(spec, activePresetId) +
+      renderSchemaFields(spec, {}, 'add');
+
+    if (activePresetId) {
+      applyPresetToContainer(spec, activePresetId, addFieldsEl, 'add');
+    }
     probeResEl.innerHTML = '';
   };
 
   const readAddValues = (): { label: string; config: Record<string, string | number>; subs: string[]; ok: boolean } => {
-    const getVal = (k: string): string =>
-      (addFieldsEl.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-s2-af="${k}"]`)?.value || '').trim();
-    let ok = true;
-    for (const f of SRC_FIELDS[addType]) {
-      const msg = validateSourceField(addType, f.k, getVal(f.k));
-      const errEl = addFieldsEl.querySelector<HTMLElement>(`[data-s2-aerr="${f.k}"]`);
-      if (errEl) errEl.textContent = msg;
-      if (msg) ok = false;
-    }
-    const config: Record<string, string | number> = {};
-    if (addType === 'rss') config.url = getVal('url');
-    else if (addType === 'radar_hub') config.base = getVal('base');
-    else if (addType === 'kb') config.root = getVal('root');
-    else if (addType === 'dir') config.path = getVal('path');
-    else if (addType === 'favvault_nexus') {
-      const base = getVal('base');
-      if (base) config.base = base;
-      const lim = getVal('limit');
-      if (lim) config.limit = Number(lim);
-    }
-    const subs =
-      addType === 'radar_hub'
-        ? getVal('subs')
-            .split('\n')
-            .map((x) => x.trim())
-            .filter(Boolean)
-        : [];
-    const label = getVal('label') || SRC_TYPES[addType].name;
-    return { label, config, subs, ok };
+    const spec = currentAddSpec();
+    const res = readSchemaConfig(spec, addFieldsEl, 'add');
+    const labelEl = addFieldsEl.querySelector<HTMLInputElement>('[data-s2-af="label"]');
+    const label = (labelEl?.value || '').trim() || spec.name;
+    return { label, config: res.config, subs: res.subscriptions, ok: res.ok };
   };
 
   const openDrawer = (id: string): void => {
@@ -227,8 +211,11 @@ export function createSourceModals(host: HTMLElement, deps: SourceModalsDeps): S
     drawerEl.hidden = true;
   };
 
-  const openAddModal = (type?: SourceAddType): void => {
-    addType = type && SRC_FIELDS[type] ? type : 'rss';
+  const openAddModal = (type?: SourceAddType, presetId?: string): void => {
+    const addable = addableSchemas();
+    const resolved = type ? resolveConnectorSpec(addable, type) : undefined;
+    addType = resolved ? resolved.type_id : (addable[0]?.type_id || 'rss');
+    activePresetId = presetId || (type === 'favvault_nexus' ? 'favvault_nexus' : '');
     renderAddModal();
     addOv.hidden = false;
   };
@@ -257,6 +244,19 @@ export function createSourceModals(host: HTMLElement, deps: SourceModalsDeps): S
     aiOv.hidden = true;
   };
 
+  const onFocusOut = (ev: FocusEvent): void => {
+    const target = ev.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
+    if (!target || addOv.hidden) return;
+    const fieldKey = target.getAttribute('data-s2-af');
+    if (!fieldKey || fieldKey === 'label') return;
+    const spec = currentAddSpec();
+    const field = spec.fields.find((f) => f.key === fieldKey);
+    if (!field) return;
+    const msg = validateSchemaField(spec, field, String(target.value ?? ''));
+    const errEl = addFieldsEl.querySelector<HTMLElement>(`[data-s2-aerr="${fieldKey}"]`);
+    if (errEl) errEl.textContent = msg;
+  };
+
   const onClick = (ev: MouseEvent): void => {
     const t = ev.target as HTMLElement | null;
     if (!t) return;
@@ -271,8 +271,22 @@ export function createSourceModals(host: HTMLElement, deps: SourceModalsDeps): S
 
     const pick = t.closest<HTMLElement>('[data-s2-pick]');
     if (pick) {
-      addType = pick.getAttribute('data-s2-pick') as SourceAddType;
+      addType = pick.getAttribute('data-s2-pick') || 'rss';
+      activePresetId = '';
       renderAddModal();
+      return;
+    }
+
+    const presetBtn = t.closest<HTMLElement>('[data-s2-preset]');
+    if (presetBtn) {
+      const pid = presetBtn.getAttribute('data-s2-preset') || '';
+      const spec = currentAddSpec();
+      if (applyPresetToContainer(spec, pid, addFieldsEl, 'add')) {
+        activePresetId = pid;
+        addFieldsEl.querySelectorAll<HTMLElement>('[data-s2-preset]').forEach((el) => {
+          el.classList.toggle('is-active', el.getAttribute('data-s2-preset') === pid);
+        });
+      }
       return;
     }
 
@@ -304,25 +318,21 @@ export function createSourceModals(host: HTMLElement, deps: SourceModalsDeps): S
     } else if (act === 'save-drawer' && sid) {
       const s = findSource(sid);
       if (!s) return;
-      const cfg: Record<string, string | number | undefined> = { ...(s.config ?? {}) };
-      const readD = (k: string): string | null => {
-        const el = drawerBody.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-s2-df="${k}"]`);
-        return el ? el.value.trim() : null;
-      };
-      for (const k of ['base', 'root', 'path', 'url']) {
-        const v = readD(k);
-        if (v !== null) cfg[k] = v;
+      const spec = resolveConnectorSpec(allSchemas(), s.type);
+      let cfg: Record<string, string | number | undefined> = { ...(s.config ?? {}) };
+      let subs = s.subscriptions ?? [];
+      if (spec) {
+        const parsed = readSchemaConfig(spec, drawerBody, 'drawer');
+        if (!parsed.ok) {
+          const firstErr = Object.values(parsed.errors).find(Boolean) || '配置校验未通过';
+          showToast(firstErr, 'err');
+          return;
+        }
+        cfg = { ...cfg, ...parsed.config };
+        if (spec.fields.some((f) => f.key === 'subscriptions' || f.key === 'subs')) {
+          subs = parsed.subscriptions;
+        }
       }
-      const limitRaw = readD('limit');
-      if (limitRaw !== null && limitRaw !== '') cfg.limit = Number(limitRaw);
-      const subsRaw = readD('subs');
-      const subs =
-        subsRaw !== null
-          ? subsRaw
-              .split('\n')
-              .map((x) => x.trim())
-              .filter(Boolean)
-          : (s.subscriptions ?? []);
       void deps.api
         .saveSource({
           id: s.id,
@@ -359,7 +369,7 @@ export function createSourceModals(host: HTMLElement, deps: SourceModalsDeps): S
     } else if (act === 'submit-add') {
       const vals = readAddValues();
       if (!vals.ok) {
-        showToast('请先补全标有 * 的必填项', 'err');
+        showToast('请先修正表单中的校验提示', 'err');
         return;
       }
       void deps.api
@@ -413,6 +423,7 @@ export function createSourceModals(host: HTMLElement, deps: SourceModalsDeps): S
   };
 
   wrap.addEventListener('click', onClick);
+  wrap.addEventListener('focusout', onFocusOut);
 
   return {
     openDrawer,
@@ -424,6 +435,7 @@ export function createSourceModals(host: HTMLElement, deps: SourceModalsDeps): S
     destroy() {
       disposed = true;
       wrap.removeEventListener('click', onClick);
+      wrap.removeEventListener('focusout', onFocusOut);
       wrap.remove();
     },
   };

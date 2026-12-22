@@ -263,9 +263,9 @@ export function createBookPanelIo(deps: BookPanelIoDeps) {
       const q = new URLSearchParams({ slug, node: curNodeId });
       const curScene = deps.getCurScene();
       if (curScene) q.set('scene', curScene);
-      const res = await getJSON<ContextView>(`/api/book/context?${q.toString()}`);
+      const res = await getJSON<ContextView & { empty_scene?: boolean }>(`/api/book/context?${q.toString()}`);
       if (seq !== ctxSeq || deps.isDestroyed()) return;
-      ctx = res;
+      ctx = res.empty_scene || !res.manifest ? null : res;
       ctxState = 'ok';
     } catch (err) {
       if (seq !== ctxSeq || deps.isDestroyed()) return;

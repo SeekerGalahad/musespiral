@@ -693,8 +693,8 @@ def test_contract_lock_membership() -> None:
     # 闭环收口 C3（2026-12-01，同上 §10.1）：POST 100→101（/api/article/apply 应用改写稿）
     # Wave 1（2026-12-03）：B2 GET 60→61（/api/events SSE）；A1.4 POST 101→102（/api/action/media_cancel）
     # TierC C0（2026-12-04，契约 §3.29）：POST 110→122（书稿树十一动作 + C1 compile）；GET 65→69（书稿树四读面）
-    assert len(CONTRACT_POST_EXACT) == 181  # +v1.4(favvault/push +1)
-    assert len(CONTRACT_GET_EXACT) == 104  # +v1.4(radar/dates +1)
+    assert len(CONTRACT_POST_EXACT) == 182  # +v1.5(sources/push +1)
+    assert len(CONTRACT_GET_EXACT) == 105  # +v1.5(sources/schema +1)
 
 
 def test_kind_field_backward_compatible_with_legacy_session(root: Path) -> None:

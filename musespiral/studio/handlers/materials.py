@@ -366,25 +366,28 @@ def _action_sources_register(ctx: _StudioContext, data: dict[str, Any]) -> dict[
         data["id"] = sid
     stype = data.get("type")
     if not isinstance(stype, str) or not stype.strip():
-        raise _HttpError(400, "缺少必填字段 type（radar_hub/kb/dir/rss）")
+        raise _HttpError(
+            400,
+            "缺少必填字段 type（必须是 radar_hub/kb/dir/rss/internal/http_bus/digest_dir 之一）",
+        )
     cfg = data.get("config")
     if not isinstance(cfg, dict):
         raise _HttpError(400, "缺少必填字段 config（对象）")
-    if stype == "dir" and not (isinstance(cfg.get("path"), str) and cfg["path"].strip()):
-        raise _HttpError(400, "dir 源必须配置 config.path（目录绝对路径）")
-    if stype == "kb" and not (isinstance(cfg.get("root"), str) and cfg["root"].strip()):
-        raise _HttpError(400, "kb 源必须配置 config.root（知识库根绝对路径）")
-    if stype == "rss" and not (isinstance(cfg.get("url"), str) and cfg["url"].strip()):
-        raise _HttpError(400, "rss 源必须配置 config.url（http(s) 订阅地址）")
-    if stype == "internal" and not (
-        isinstance(cfg.get("scan_root"), str) and cfg["scan_root"].strip()
-    ):
-        raise _HttpError(400, "internal 源必须配置 config.scan_root（文章根目录绝对路径）")
+    from ...infra.connectors.registry import get_connector_registry
+
+    clean_type = stype.strip()
+    connector = get_connector_registry().resolve(clean_type)
+    if connector is not None:
+        for fspec in connector.spec.fields:
+            if fspec.required:
+                val = cfg.get(fspec.key)
+                if not isinstance(val, str) or not val.strip():
+                    raise _HttpError(400, f"{clean_type} 源必须配置 config.{fspec.key}（{fspec.label}）")
     label = data.get("label")
     subscriptions = data.get("subscriptions")
     row = {
         "id": sid,  # None → service 层 auto_source_id 生成（A5）
-        "type": stype.strip(),
+        "type": clean_type,
         "label": label.strip() if isinstance(label, str) and label.strip() else None,
         "enabled": data["enabled"] if isinstance(data.get("enabled"), bool) else True,
         "config": cfg,
@@ -420,26 +423,41 @@ def _action_materials_reindex(ctx: _StudioContext, data: dict[str, Any]) -> dict
     return {"ok": True, **result}
 
 
-def _action_sources_favvault_push(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
-    """POST /api/sources/favvault/push {confirm:true, article_path, source_id?, tags?}（v1.4 F1）。"""
+def _do_sources_push(
+    ctx: _StudioContext, data: dict[str, Any], *, require_source_id: bool
+) -> dict[str, Any]:
     _require_confirm(data)
     article_path = _require_str(data, "article_path")
     resolved = _resolve_file(ctx.root, article_path)
-    raw_sid = data.get("source_id")
-    source_id = raw_sid.strip() if isinstance(raw_sid, str) and raw_sid.strip() else None
+    if require_source_id:
+        source_id: str | None = _require_str(data, "source_id")
+    else:
+        raw_sid = data.get("source_id")
+        source_id = raw_sid.strip() if isinstance(raw_sid, str) and raw_sid.strip() else None
     raw_tags = data.get("tags")
     if raw_tags is not None and (not isinstance(raw_tags, list) or not all(isinstance(t, str) for t in raw_tags)):
         raise _HttpError(400, "tags 必须是字符串列表")
     from ...services import favvault_bridge_service
 
     with _http_400_on(ValueError):
-        return favvault_bridge_service.push_article_to_favvault(
+        return favvault_bridge_service.push_article_to_source(
             ctx.root,
             resolved,
             article_rel=article_path,
             source_id=source_id,
             tags=raw_tags,
+            allow_default_favvault=not require_source_id,
         )
+
+
+def _action_sources_push(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/sources/push {confirm:true, article_path, source_id, tags?}（v1.5 通用反哺）。"""
+    return _do_sources_push(ctx, data, require_source_id=True)
+
+
+def _action_sources_favvault_push(ctx: _StudioContext, data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/sources/favvault/push {confirm:true, article_path, source_id?, tags?}（v1.4 兼容别名）。"""
+    return _do_sources_push(ctx, data, require_source_id=False)
 
 
 # ---- 域内路由片段（actions._ACTION_ROUTES 合并面之一）----
@@ -474,6 +492,8 @@ ROUTES: dict[str, Callable[[_StudioContext, dict[str, Any]], dict[str, Any]]] = 
     # 幂等重嵌 + 清理残留行；embedding 缺位 200 ok:false 安装引导）。
     # 契约锁 POST 73→74。
     "/api/materials/reindex": _action_materials_reindex,
-    # v1.4 F1：文章显式反哺 FavVault-Nexus（confirm:true + producer=musespiral）
+    # v1.5 Wave 1：通用文章反哺端点（按 source_id 路由任意 push 能力连接器）
+    "/api/sources/push": _action_sources_push,
+    # v1.4 F1 兼容别名：文章显式反哺 FavVault-Nexus（confirm:true + producer=musespiral）
     "/api/sources/favvault/push": _action_sources_favvault_push,
 }

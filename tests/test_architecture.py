@@ -412,7 +412,7 @@ CONTRACT_GET_EXACT = {
     "/api/meta", "/api/health", "/api/jobs", "/api/discover", "/api/discover/star",
     "/api/materials", "/api/materials/facets", "/api/materials/detail",
     "/api/materials/render",  # 素材查看器批（2026-11-26）：md→HTML 沙箱渲染
-    "/api/settings", "/api/sources",
+    "/api/settings", "/api/sources", "/api/sources/schema",
     "/api/compose", "/api/compose/session", "/asset",
     # §3.23 新增（FEAT-P1B 2026-11-23：写作节奏读面——纯读，rounds 历史现算）
     "/api/writing_stats",
@@ -722,6 +722,7 @@ CONTRACT_POST_EXACT = {
     "/api/materials/from-article",
     "/api/sources/internal/refresh",
     "/api/sources/favvault/push",
+    "/api/sources/push",
     # §3.19 修订 3 新增（AI-1 三态裁决 2026-11-21，正典=《mdpub-AI产物裁决机制
     # 设计-2026-11-21》§二/§五）：裁决动作 adopt/discard——**动态段 POST**
     # （run_id 在 URL 段内，server._handle 裁决分流先于 GET 面判定），

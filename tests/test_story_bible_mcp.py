@@ -99,7 +99,7 @@ def test_mcp_tools_registered_and_read_only_overview(bible: dict[str, Any]) -> N
     srv.handle_message(_rpc("initialize", {"protocolVersion": "2024-11-05"}, 1))
     listing = srv.handle_message(_rpc("tools/list", {}, 2))["result"]["tools"]
     names = {t["name"] for t in listing}
-    assert {"bible_overview", "bible_query"} <= names and len(names) == 35
+    assert {"bible_overview", "bible_query"} <= names and len(names) == 37
 
     result = _call(srv, "bible_overview", {"book_hash": BOOK_HASH})
     data = json.loads(result["content"][0]["text"])

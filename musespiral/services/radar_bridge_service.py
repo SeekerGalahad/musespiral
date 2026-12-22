@@ -1,53 +1,46 @@
-"""轨道 D2：knowledge-hub 资讯雷达 → musespiral 素材池与半自动草稿编排服务（L3 Service）。
+"""通用简报目录 & 资讯雷达 → musespiral 素材池与半自动草稿编排服务（L3 Service）。
 
 红线：
-  1. 敏感域绝对隔离：任何命中 `is_sensitive_radar_path()` 的文件或目录（如 `99-敏感归档.md`）
-     在解析前硬拒绝抛出 ValueError，绝不读取内容、绝不入库、绝不送入任何 LLM；
-  2. 只读消费 `docs/资讯雷达/`：绝不修改 `knowledge-hub` 源码或其 Markdown 产物；
-  3. 幂等入池：复用 `materials_service.add_material` 与 `type="radar_signal"` 内容寻址去重，
-     重复导入同一份雷达日报零追加；
+  1. 敏感域绝对隔离：任何命中基线防敏或符号链接逃逸的路径硬拒绝抛出 ValueError；
+  2. 多源解析序：显式 source_id → 首个启用 brief 源 → MUSESPIRAL_BRIEF_DIR → MUSESPIRAL_RADAR_DIR → docs/资讯雷达；
+  3. 幂等入池：复用 `materials_service.add_material` 内容寻址去重，重复导入零追加；
   4. 草稿门控：`draft_from_radar()` 仅生成 `status: draft` 文章初稿，永不自动发布。
 """
 from __future__ import annotations
 
-import os
 import re
 import threading
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from ..core.materials import model as mat_model
-from ..core.radar_bridge import (
+from ..core.digest_engine import (
     DEFAULT_TIERS,
     RADAR_SOURCE_ID,
     VALID_TIERS,
-    filter_radar_items,
-    is_sensitive_radar_path,
-    parse_radar_markdown,
+    filter_digest_items,
+    is_sensitive_digest_path,
+    is_sensitive_digest_path as is_sensitive_radar_path,
+    parse_digest_markdown,
 )
+from ..core.materials import model as mat_model
 from ..infra.ai import AIError, ai_configured
 from ..infra.ai.gateway import chat_policed
 from ..infra.storage.filesystem import atomic_write_bytes
 from ..jobs.store import now_iso as _now_iso
 from . import feedback_loop_service, materials_service, style_dna_service
+from .brief_resolver import (
+    BriefTarget,
+    default_radar_dir,
+    default_radar_profile as _default_radar_profile,
+    list_brief_sources,
+    list_radar_dates,
+    resolve_brief_target,
+    resolve_radar_file,
+    validate_brief_source_id,
+)
 
-_RADAR_FILE_RE = re.compile(r"^资讯雷达-(\d{4}-\d{2}-\d{2})\.md$")
 _SLUG_BAD_RE = re.compile(r"[^0-9A-Za-z\u4e00-\u9fff_-]+")
 _DRAFT_WRITE_LOCK = threading.RLock()
-
-
-def default_radar_dir() -> Path:
-    """默认定位 monorepo 下的 `docs/资讯雷达`（可通过 MUSESPIRAL_RADAR_DIR 覆盖）。"""
-    env_dir = os.environ.get("MUSESPIRAL_RADAR_DIR", "").strip()
-    if env_dir:
-        return Path(env_dir).expanduser()
-    # modules/musespiral/musespiral/services/radar_bridge_service.py -> parents[4] = repo root
-    here = Path(__file__).resolve()
-    if len(here.parents) >= 5:
-        candidate = here.parents[4] / "docs" / "资讯雷达"
-        if candidate.is_dir():
-            return candidate
-    return Path.cwd() / "docs" / "资讯雷达"
 
 
 def _normalize_tiers(tiers: Sequence[str] | None) -> tuple[str, ...]:
@@ -65,95 +58,10 @@ def _normalize_tiers(tiers: Sequence[str] | None) -> tuple[str, ...]:
     return tuple(out) or DEFAULT_TIERS
 
 
-def resolve_radar_file(
-    path_or_dir: str | Path | None = None,
-    *,
-    date: str | None = None,
-) -> Path:
-    """解析目标雷达 Markdown 文件路径，并强制执行敏感路径硬拒绝。"""
-    target = Path(path_or_dir).expanduser() if path_or_dir else default_radar_dir()
-    if is_sensitive_radar_path(str(target)):
-        raise ValueError(f"敏感归档路径已硬拒绝，禁止读取或导入: {target.name}")
-
-    if target.is_file():
-        resolved = target.resolve()
-        if is_sensitive_radar_path(str(resolved)):
-            raise ValueError(f"敏感归档路径已硬拒绝，禁止读取或导入: {resolved.name}")
-        return resolved
-
-    if not target.is_dir():
-        raise ValueError(f"资讯雷达路径不存在: {target}")
-
-    if date:
-        day = str(date).strip()
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
-            raise ValueError(f"date 须为 YYYY-MM-DD 格式: {day!r}")
-        exact = target / f"资讯雷达-{day}.md"
-        if not exact.is_file():
-            raise ValueError(f"未找到指定日期的资讯雷达文件: {exact.name}")
-        resolved = exact.resolve()
-        if is_sensitive_radar_path(str(resolved)):
-            raise ValueError(f"敏感归档路径已硬拒绝: {resolved.name}")
-        return resolved
-
-    candidates: list[tuple[str, Path]] = []
-    for entry in sorted(target.iterdir()):
-        if not entry.is_file() or is_sensitive_radar_path(str(entry)):
-            continue
-        m = _RADAR_FILE_RE.match(entry.name)
-        if m:
-            candidates.append((m.group(1), entry))
-    if not candidates:
-        raise ValueError(f"目录内未找到标准资讯雷达日报（资讯雷达-YYYY-MM-DD.md）: {target}")
-    candidates.sort(key=lambda pair: pair[0], reverse=True)
-    chosen = candidates[0][1].resolve()
-    if is_sensitive_radar_path(str(chosen)):
-        raise ValueError(f"敏感归档路径已硬拒绝: {chosen.name}")
-    return chosen
-
-
-def list_radar_dates(
-    path_or_dir: str | Path | None = None,
-    *,
-    limit: int = 30,
-) -> dict[str, Any]:
-    """列出受控资讯雷达目录内可用的历史日报日期（降序，硬过滤敏感归档）。"""
-    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 90:
-        raise ValueError("limit 须为 1–90 之间的整数")
-    target = Path(path_or_dir).expanduser() if path_or_dir else default_radar_dir()
-    if is_sensitive_radar_path(str(target)):
-        raise ValueError(f"敏感归档路径已硬拒绝，禁止读取或导入: {target.name}")
-    if not target.is_dir():
-        return {
-            "ok": True,
-            "available": False,
-            "reason": f"资讯雷达路径不存在: {target}",
-            "count": 0,
-            "latest": "",
-            "dates": [],
-        }
-    rows: list[tuple[str, str]] = []
-    for entry in sorted(target.iterdir()):
-        if not entry.is_file() or is_sensitive_radar_path(str(entry)):
-            continue
-        m = _RADAR_FILE_RE.match(entry.name)
-        if m:
-            rows.append((m.group(1), entry.name))
-    rows.sort(key=lambda pair: pair[0], reverse=True)
-    sliced = rows[:limit]
-    dates = [{"date": day, "source_file": fname} for day, fname in sliced]
-    return {
-        "ok": True,
-        "available": len(dates) > 0,
-        "count": len(dates),
-        "latest": dates[0]["date"] if dates else "",
-        "dates": dates,
-    }
-
-
 def _build_material_row(
     item: dict[str, Any],
     *,
+    source_id: str = RADAR_SOURCE_ID,
     extra_tags: Sequence[str] = (),
     fetched_at: str,
 ) -> dict[str, Any]:
@@ -175,20 +83,18 @@ def _build_material_row(
     url = str(item.get("url") or "").strip()
     body_lines = [f"# {title}"]
     if summary:
-        body_lines.append("")
-        body_lines.append(summary)
+        body_lines.extend(["", summary])
     if url:
-        body_lines.append("")
-        body_lines.append(f"来源链接：{url}")
+        body_lines.extend(["", f"来源链接：{url}"])
 
     payload: dict[str, Any] = {
         "text": "\n".join(body_lines).strip(),
         "meta": {
             "radar_tier": tier,
             "radar_date": date,
-            "radar_source": str(item.get("source") or "info_radar"),
+            "radar_source": str(item.get("source") or source_id),
             "radar_category": category,
-            "license_note": "knowledge-hub internal radar digest",
+            "license_note": "local digest dir",
         },
     }
     if url:
@@ -198,7 +104,7 @@ def _build_material_row(
 
     return mat_model.make_material(
         mtype="radar_signal",
-        source_id=RADAR_SOURCE_ID,
+        source_id=source_id,
         uri=str(item["uri"]),
         title=title,
         license="UNKNOWN",
@@ -215,24 +121,44 @@ def _build_material_row(
     )
 
 
+def _load_parsed_brief(
+    path_or_dir: str | Path | None,
+    *,
+    date: str | None,
+    source_id: str | None,
+) -> tuple[Path, dict[str, Any], str, str]:
+    if path_or_dir is not None:
+        prof = _default_radar_profile()
+        radar_file = resolve_radar_file(path_or_dir, date=date, profile=prof)
+        sid, slabel = RADAR_SOURCE_ID, "资讯雷达"
+    else:
+        bt = resolve_brief_target(source_id)
+        prof, sid, slabel = bt.profile, bt.source_id, bt.source_label
+        radar_file = resolve_radar_file(bt.base_dir, date=date, profile=prof)
+    raw_text = radar_file.read_text(encoding="utf-8")
+    parsed = parse_digest_markdown(raw_text, source_name=radar_file.name, source_id=sid, profile=prof)
+    return radar_file, parsed, sid, slabel
+
+
 def preview_radar_digest(
     path_or_dir: str | Path | None = None,
     *,
     date: str | None = None,
     tiers: Sequence[str] | None = None,
     limit: int = 15,
+    source_id: str | None = None,
 ) -> dict[str, Any]:
-    """只读预览资讯雷达日报的候选条目与去重状态（零落盘）。"""
+    """只读预览简报日报的候选条目与去重状态（零落盘）。"""
     tier_tuple = _normalize_tiers(tiers)
-    radar_file = resolve_radar_file(path_or_dir, date=date)
-    raw_text = radar_file.read_text(encoding="utf-8")
-    parsed = parse_radar_markdown(raw_text, source_name=radar_file.name)
-    selected = filter_radar_items(parsed["items"], tiers=tier_tuple, limit=limit)
+    radar_file, parsed, sid, slabel = _load_parsed_brief(path_or_dir, date=date, source_id=source_id)
+    selected = filter_digest_items(
+        parsed["items"], tiers=tier_tuple, limit=limit, parser_used=str(parsed.get("parser_used") or "tiered_cn")
+    )
 
     preview_items: list[dict[str, Any]] = []
     already_count = 0
     for item in selected:
-        mid = mat_model.make_material_id(RADAR_SOURCE_ID, "radar_signal", str(item["uri"]))
+        mid = mat_model.make_material_id(sid, "radar_signal", str(item["uri"]))
         exists = materials_service.get_material(mid) is not None
         if exists:
             already_count += 1
@@ -253,6 +179,8 @@ def preview_radar_digest(
     return {
         "ok": True,
         "source_file": radar_file.name,
+        "source_id": sid,
+        "source_label": slabel,
         "date": parsed["date"],
         "tiers": list(tier_tuple),
         "total_parsed": len(parsed["items"]),
@@ -272,15 +200,16 @@ def import_radar_digest(
     dry_run: bool = False,
     tags: Sequence[str] | None = None,
     only_uris: Sequence[str] | None = None,
+    source_id: str | None = None,
 ) -> dict[str, Any]:
-    """将资讯雷达日报的合规条目幂等导入 musespiral 素材池。"""
+    """将简报日报的合规条目幂等导入 musespiral 素材池。"""
     tier_tuple = _normalize_tiers(tiers)
     extra_tags = tuple(str(t).strip() for t in (tags or ()) if str(t).strip())
     uri_filter = {str(u).strip() for u in (only_uris or ()) if str(u).strip()}
-    radar_file = resolve_radar_file(path_or_dir, date=date)
-    raw_text = radar_file.read_text(encoding="utf-8")
-    parsed = parse_radar_markdown(raw_text, source_name=radar_file.name)
-    selected = filter_radar_items(parsed["items"], tiers=tier_tuple, limit=limit)
+    radar_file, parsed, sid, slabel = _load_parsed_brief(path_or_dir, date=date, source_id=source_id)
+    selected = filter_digest_items(
+        parsed["items"], tiers=tier_tuple, limit=limit, parser_used=str(parsed.get("parser_used") or "tiered_cn")
+    )
     if uri_filter:
         selected = [it for it in selected if str(it.get("uri") or "") in uri_filter]
 
@@ -291,10 +220,9 @@ def import_radar_digest(
     out_items: list[dict[str, Any]] = []
 
     for item in selected:
-        row = _build_material_row(item, extra_tags=extra_tags, fetched_at=fetched_at)
+        row = _build_material_row(item, source_id=sid, extra_tags=extra_tags, fetched_at=fetched_at)
         mid = row["id"]
-        existing = materials_service.get_material(mid)
-        if existing is not None:
+        if materials_service.get_material(mid) is not None:
             skipped_dup += 1
             material_ids.append(mid)
             out_items.append(
@@ -324,6 +252,8 @@ def import_radar_digest(
     return {
         "ok": True,
         "source_file": radar_file.name,
+        "source_id": sid,
+        "source_label": slabel,
         "date": parsed["date"],
         "tiers": list(tier_tuple),
         "dry_run": dry_run,
@@ -337,9 +267,7 @@ def import_radar_digest(
 
 def _safe_slug(title: str, fallback: str) -> str:
     cleaned = _SLUG_BAD_RE.sub("-", title.strip()).strip("-")
-    if not cleaned:
-        return fallback
-    return cleaned[:36].strip("-") or fallback
+    return (cleaned[:36].strip("-") or fallback) if cleaned else fallback
 
 
 def draft_from_radar(
@@ -353,8 +281,9 @@ def draft_from_radar(
     style_dna_id: str | None = None,
     use_ai: bool = False,
     chat_fn: Callable[..., str] | None = None,
+    source_id: str | None = None,
 ) -> dict[str, Any]:
-    """串联雷达导入 → Style DNA + 历史反馈约束 → 生成 `status: draft` 初稿。"""
+    """串联简报导入 → Style DNA + 历史反馈约束 → 生成 `status: draft` 初稿。"""
     target_uri = str(uri or "").strip()
     imp = import_radar_digest(
         path_or_dir,
@@ -363,11 +292,12 @@ def draft_from_radar(
         limit=max(50 if target_uri else 15, topic_index + 1),
         dry_run=False,
         only_uris=(target_uri,) if target_uri else None,
+        source_id=source_id,
     )
     if not imp["items"]:
         if target_uri:
-            raise ValueError(f"资讯雷达日报内未找到指定条目 uri: {target_uri}")
-        raise ValueError("资讯雷达日报内没有可起稿的合规条目")
+            raise ValueError(f"简报日报内未找到指定条目 uri: {target_uri}")
+        raise ValueError("简报日报内没有可起稿的合规条目")
     if target_uri:
         chosen = imp["items"][0]
     else:
@@ -381,31 +311,19 @@ def draft_from_radar(
     dna_list = style_dna_service.list_style_dna()
     resolved_dna: dict[str, Any] | None = None
     if style_dna_id:
-        for d in dna_list.get("items") or []:
-            if isinstance(d, dict) and d.get("id") == style_dna_id:
-                resolved_dna = d
-                break
+        resolved_dna = next((d for d in dna_list.get("items") or [] if isinstance(d, dict) and d.get("id") == style_dna_id), None)
         if resolved_dna is None:
             raise ValueError(f"未找到指定 Style DNA: {style_dna_id!r}")
     else:
         default_id = dna_list.get("default_id")
-        for d in dna_list.get("items") or []:
-            if isinstance(d, dict) and d.get("id") == default_id:
-                resolved_dna = d
-                break
+        resolved_dna = next((d for d in dna_list.get("items") or [] if isinstance(d, dict) and d.get("id") == default_id), None)
 
-    constraints_res = feedback_loop_service.list_constraints(enabled_only=True)
-    constraints = constraints_res.get("items") or []
-    applied_constraint_ids = [
-        str(c.get("id")) for c in constraints if isinstance(c, dict) and c.get("id")
-    ]
+    constraints = (feedback_loop_service.list_constraints(enabled_only=True).get("items") or [])
+    applied_constraint_ids = [str(c.get("id")) for c in constraints if isinstance(c, dict) and c.get("id")]
 
     title = str(chosen["title"]).strip()
     radar_date = str(imp.get("date") or "undated")
-    mat_text = str((mat.get("payload") or {}).get("text") or "").strip()
-
-    # 剥离素材正文首行与主标题重复的 `# <title>`，防止确定性骨架与提示词重复标题
-    mat_body = mat_text
+    mat_body = str((mat.get("payload") or {}).get("text") or "").strip()
     if mat_body.startswith("# "):
         first_line, _, rest = mat_body.partition("\n")
         if first_line[2:].strip() == title:
@@ -421,66 +339,46 @@ def draft_from_radar(
         )
         dna_lines: list[str] = []
         if isinstance(resolved_dna, dict):
-            if resolved_dna.get("name"):
-                dna_lines.append(f"- 风格档案：{resolved_dna['name']}")
-            if resolved_dna.get("tone"):
-                dna_lines.append(f"- 语气基调：{resolved_dna['tone']}")
-            if resolved_dna.get("description"):
-                dna_lines.append(f"- 风格说明：{resolved_dna['description']}")
+            for k, lbl in (("name", "风格档案"), ("tone", "语气基调"), ("description", "风格说明")):
+                if resolved_dna.get(k):
+                    dna_lines.append(f"- {lbl}：{resolved_dna[k]}")
             for rule in (resolved_dna.get("rhetoric_rules") or resolved_dna.get("rules") or [])[:6]:
                 if str(rule).strip():
                     dna_lines.append(f"- 风格规则：{str(rule).strip()}")
         prompt = (
-            f"请基于以下资讯雷达素材撰写一篇中文技术专栏初稿（Markdown 正文，不含 frontmatter，以 `# {title}` 开头）。\n"
-            f"主题：{title}\n\n"
-            f"素材内容：\n{mat_body or title}\n"
+            f"请基于以下简报素材撰写一篇中文技术专栏初稿（Markdown 正文，不含 frontmatter，以 `# {title}` 开头）。\n"
+            f"主题：{title}\n\n素材内容：\n{mat_body or title}\n"
         )
         if dna_lines:
             prompt += "\n风格基因要求：\n" + "\n".join(dna_lines) + "\n"
         if constraint_lines:
             prompt += f"\n必须遵守的读者反馈写作约束：\n{constraint_lines}\n"
-
         if chat_fn is not None:
             body = str(chat_fn(prompt) or "").strip()
         elif ai_configured("compose"):
             try:
-                res = chat_policed(
-                    [{"role": "user", "content": prompt}],
-                    task="compose",
-                    cache=False,
-                    timeout=90,
-                )
+                res = chat_policed([{"role": "user", "content": prompt}], task="compose", cache=False, timeout=90)
             except AIError as exc:
-                raise ValueError(f"资讯雷达 AI 起稿调用失败: {exc}") from None
+                raise ValueError(f"简报 AI 起稿调用失败: {exc}") from None
             body = str(res.get("text") or "").strip()
         else:
             raise ValueError("use_ai=true 但尚未配置可用的 AI 模型档案，请先在设置页配置或改用 use_ai=false")
-
         if not body:
-            raise ValueError("资讯雷达 AI 起稿返回空正文")
+            raise ValueError("简报 AI 起稿返回空正文")
         used_ai = True
 
     if not body:
         lines = [
-            f"# {title}",
-            "",
-            "> 本稿由资讯雷达半自动飞轮生成，当前为 `draft` 态，请人工审阅后定稿。",
-            "",
-            "## 核心信号与背景",
-            "",
-            mat_body or title,
-            "",
-            "## 深度拆解与实践建议",
-            "",
-            "- 结合实际业务场景评估落地成本与收益。",
-            "- 补充实测数据或对照案例以强化论证。",
+            f"# {title}", "", "> 本稿由简报半自动飞轮生成，当前为 `draft` 态，请人工审阅后定稿。", "",
+            "## 核心信号与背景", "", mat_body or title, "", "## 深度拆解与实践建议", "",
+            "- 结合实际业务场景评估落地成本与收益。", "- 补充实测数据或对照案例以强化论证。",
         ]
         if constraints:
             lines.extend(["", "## 本次生效的读者反馈约束清单", ""])
             for c in constraints[:8]:
-                rule_val = (c.get("rule_text") or c.get("rule") or "") if isinstance(c, dict) else ""
-                if rule_val:
-                    lines.append(f"- [ ] {rule_val}")
+                rv = (c.get("rule_text") or c.get("rule") or "") if isinstance(c, dict) else ""
+                if rv:
+                    lines.append(f"- [ ] {rv}")
         body = "\n".join(lines).strip()
 
     fm_lines = [
@@ -493,8 +391,8 @@ def draft_from_radar(
     if resolved_dna and resolved_dna.get("id"):
         fm_lines.append(f'style_dna_id: "{resolved_dna["id"]}"')
     if applied_constraint_ids:
-        ids_yaml = ", ".join(f'"{cid}"' for cid in applied_constraint_ids)
-        fm_lines.append(f"applied_constraint_ids: [{ids_yaml}]")
+        quoted_cids = ", ".join(f'"{cid}"' for cid in applied_constraint_ids)
+        fm_lines.append(f"applied_constraint_ids: [{quoted_cids}]")
     fm_lines.append("---")
 
     full_md = "\n".join(fm_lines) + "\n\n" + body + "\n"
@@ -528,7 +426,9 @@ __all__ = [
     "default_radar_dir",
     "draft_from_radar",
     "import_radar_digest",
+    "list_brief_sources",
     "list_radar_dates",
     "preview_radar_digest",
+    "resolve_brief_target",
     "resolve_radar_file",
 ]

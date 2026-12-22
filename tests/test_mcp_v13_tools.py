@@ -56,7 +56,7 @@ def test_mcp_v13_tools_registered_and_schema_strict() -> None:
     names = {t["name"] for t in TOOL_DEFINITIONS}
     assert "draft_from_radar" in names
     assert "manage_writing_constraint" in names
-    assert len(TOOL_DEFINITIONS) == 35
+    assert len(TOOL_DEFINITIONS) == 37
     for t in TOOL_DEFINITIONS:
         if t["name"] in ("draft_from_radar", "manage_writing_constraint"):
             assert t["inputSchema"].get("additionalProperties") is False

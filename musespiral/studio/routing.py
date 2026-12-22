@@ -267,6 +267,7 @@ _GET_ROUTES = _RouteSet(
             "/api/materials/iterations/diff",
             "/api/settings",  # 第十八期 F46/F47：设置面只读（kb+ai 两域，key 恒布尔）
             "/api/sources",  # 第二十期 F53（M4）：源清单+素材计数（设置「源连接」域同源）
+            "/api/sources/schema",  # v1.5 Wave 1：连接器自描述 Schema 读面（GET +1）
             "/api/compose",  # 第十八期 F48：创作台会话清单（M2；UI 归 M3）
             "/api/compose/session",  # 第十八期 F48：单会话详情（素材/当前稿/轮次）
             # FEAT-P1B（2026-11-23）：写作节奏读面——近 30 天字数增量/连续天数/
@@ -518,6 +519,10 @@ def _get_response(
         return 200, _JSON_CTYPE, _json_bytes(_settings_payload(ctx))
     if path == "/api/sources":
         return 200, _JSON_CTYPE, _json_bytes(_sources_list())
+    if path == "/api/sources/schema":
+        from ..services import sources_service as _src_svc
+
+        return 200, _JSON_CTYPE, _json_bytes(_src_svc.sources_schema_payload())
     if path == "/api/compose":
         return 200, _JSON_CTYPE, _json_bytes(_compose_sessions_payload(ctx))
     if path == "/api/compose/session":
